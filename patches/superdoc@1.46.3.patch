@@ -1,0 +1,56 @@
+diff --git a/dist/chunks/src-CZNV1SVe.es.js b/dist/chunks/src-CZNV1SVe.es.js
+--- a/dist/chunks/src-CZNV1SVe.es.js
++++ b/dist/chunks/src-CZNV1SVe.es.js
+@@ -9076,7 +9076,11 @@
+ 	const styleValue = formattingState?.styleRunProperties?.[markName];
+ 	const styleOn = isRunPropertyEnabled(styleValue);
+ 	const cmdChain = chain();
+-	if (hasNegation) return cmdChain.unsetMark(markName, { extendEmptyMarkRange }).run();
++	if (hasNegation) {
++		cmdChain.unsetMark(markName, { extendEmptyMarkRange });
++		if (!styleOn) cmdChain.setMark(markName, {}, { extendEmptyMarkRange });
++		return cmdChain.run();
++	}
+ 	if (hasInline && styleOn) return cmdChain.unsetMark(markName, { extendEmptyMarkRange }).setMark(markName, negationAttrs, { extendEmptyMarkRange }).run();
+ 	if (hasInline) return cmdChain.unsetMark(markName, { extendEmptyMarkRange }).run();
+ 	if (styleOn) return cmdChain.setMark(markName, negationAttrs, { extendEmptyMarkRange }).run();
+diff --git a/dist/chunks/src-_sFY8_fo.cjs b/dist/chunks/src-_sFY8_fo.cjs
+--- a/dist/chunks/src-_sFY8_fo.cjs
++++ b/dist/chunks/src-_sFY8_fo.cjs
+@@ -9097,7 +9097,11 @@
+ 	const styleValue = formattingState?.styleRunProperties?.[markName];
+ 	const styleOn = isRunPropertyEnabled(styleValue);
+ 	const cmdChain = chain();
+-	if (hasNegation) return cmdChain.unsetMark(markName, { extendEmptyMarkRange }).run();
++	if (hasNegation) {
++		cmdChain.unsetMark(markName, { extendEmptyMarkRange });
++		if (!styleOn) cmdChain.setMark(markName, {}, { extendEmptyMarkRange });
++		return cmdChain.run();
++	}
+ 	if (hasInline && styleOn) return cmdChain.unsetMark(markName, { extendEmptyMarkRange }).setMark(markName, negationAttrs, { extendEmptyMarkRange }).run();
+ 	if (hasInline) return cmdChain.unsetMark(markName, { extendEmptyMarkRange }).run();
+ 	if (styleOn) return cmdChain.setMark(markName, negationAttrs, { extendEmptyMarkRange }).run();
+diff --git a/dist/chunks/create-headless-toolbar-BET9KtBw.es.js b/dist/chunks/create-headless-toolbar-BET9KtBw.es.js
+--- a/dist/chunks/create-headless-toolbar-BET9KtBw.es.js
++++ b/dist/chunks/create-headless-toolbar-BET9KtBw.es.js
+@@ -10345,7 +10345,7 @@
+ 	const markNegated = hasNegatedFormattingMark(formatting, "bold");
+ 	const activeFromLinkedStyle = !isActiveFromMark && !markNegated ? isFormattingActivatedFromLinkedStyle(context, "bold") : false;
+ 	return {
+-		active: isActiveFromMark || activeFromLinkedStyle,
++		active: !markNegated && (isActiveFromMark || activeFromLinkedStyle),
+ 		disabled: false
+ 	};
+ };
+diff --git a/dist/chunks/create-headless-toolbar-DXE83z5F.cjs b/dist/chunks/create-headless-toolbar-DXE83z5F.cjs
+--- a/dist/chunks/create-headless-toolbar-DXE83z5F.cjs
++++ b/dist/chunks/create-headless-toolbar-DXE83z5F.cjs
+@@ -10366,7 +10366,7 @@
+ 	const markNegated = hasNegatedFormattingMark(formatting, "bold");
+ 	const activeFromLinkedStyle = !isActiveFromMark && !markNegated ? isFormattingActivatedFromLinkedStyle(context, "bold") : false;
+ 	return {
+-		active: isActiveFromMark || activeFromLinkedStyle,
++		active: !markNegated && (isActiveFromMark || activeFromLinkedStyle),
+ 		disabled: false
+ 	};
+ };

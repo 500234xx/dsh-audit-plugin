@@ -1,0 +1,661 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+import {randomUUID} from 'node:crypto';
+import {registerAuditEntry} from '../src/client/audit-entry.js';
+import {auditExecutionState,buildAuditNavigation} from '../src/client/audit-navigation.js';
+import {createAuditSidebar} from '../src/client/audit-sidebar.js';
+import {createAuditProcess} from '../src/client/audit-process.js';
+import {createAuditTaskDelete} from '../src/client/audit-task-delete.js';
+import {createAuditTaskActions} from '../src/client/audit-task-actions.js';
+import {EVIDENCE_PREVIEW_INJECT} from '../src/client/evidence-preview.js';
+import {workspaceDisplayTitle} from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
+
+// Portable VM handler/contract regression, not DOM, DOCX fidelity or native E2E.
+// Word, reference maintenance and preview have separately tested module boundaries. SuperDoc round trips
+// and Windows native preview/upload are verified separately.
+const sourceFlag=process.argv.indexOf('--client-source'),checkFlag=process.argv.indexOf('--check');
+let source=await readFile(sourceFlag>=0?process.argv[sourceFlag+1]:new URL('../src/client/client.js',import.meta.url),'utf8');
+const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
+for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+source=source.replace("import './audit-ui.css';",'');
+source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
+for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
+  {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
+  {path:'C:\\synthetic\\金额[甲].xlsx',locator:'明细表!B7',quote:'金额100元',support:'金额核查',receiptId:'read-excel',origin:'text',position:{sheet:'明细表',range:'B7:B7'}},
+  {path:'文件.ofd',locator:'第3页',quote:'',observation:'页图签章',support:'签章核查',receiptId:'read-ofd',origin:'visual',visualCallId:'image-ofd',position:{page:3}},
+  {path:'历史引用.pdf',locator:'第2页',quote:'旧未核验引用'},
+]}],workpapers:[{id:'w1',index:'01',title:'合成底稿',body:'底稿事实',recordIds:['r1'],policies:[{id:'old',name:'旧制度快照',documentNumber:'旧号',article:'第一条',text:'成稿时制度原文'}]}]};
+const originalChecklist={schemaVersion:1,path:'input/事项库.xlsx',name:'事项库.xlsx',digest:'source-digest',sheets:[{name:'原事项表',headerRow:1,columns:[{column:'A',label:'序号'},{column:'B',label:'审计事项'},{column:'C',label:'核查要求'}],merges:[],rows:[{key:'source-row2',itemId:'i1',sheet:'原事项表',row:2,range:'A2:C2',title:'原 Excel 事项名称',sequence:'01',cells:[],fields:[{column:'A',label:'序号',value:'01'},{column:'B',label:'审计事项',value:'原 Excel 事项名称'},{column:'C',label:'核查要求',value:'原表要求\n保留换行'}]}]}]};
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const plain=value=>JSON.parse(JSON.stringify(value));
+const text=node=>node==null?'':Array.isArray(node)?node.map(text).join(''):typeof node==='object'?text(node.children):String(node);
+function nodes(node,test){if(node==null||typeof node!=='object')return [];if(Array.isArray(node))return node.flatMap(n=>nodes(n,test));return [...(test(node)?[node]:[]),...(node.children||[]).flatMap(n=>nodes(n,test))];}
+
+async function harness(storage={launch:null,accepted:new Set(),receipts:new Set()}){
+  const requests=[],navigation=[],registrations=new Map(),registrationSpecs=new Map(),effects=[],hooks=new Map(),intervals=new Set(),windowEvents=new Map(),downloads=[],editors=[],hostCleanups=[],previews=[];
+  const nativeFileSaves=[],fileSaveState={status:'saved',error:null};
+  let activeHook,captured,confirm=true,legacy=false,missingResult=false,exportError=false,promptFailures=0,uploadFailures=0,saveError=false,wordLoadFailures=0,newWorkspaceError=false,holdGet,promptAckLoss=false,saveAckLoss=false,navigationProps,auditVisible=true;
+  let result=structuredClone(base),live={running:false,pendingSubmissions:[],awaitingFirstTurn:false},nativeSubscriber;
+  let nativeList={phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:{id:base.sessionId,running:false}},projectionsBySession:{}};
+  let auditRows,selectModelFailures=0,projectFailures=0;
+  let deleteError='',holdDelete,listError='',nativeArchivePanelSwitch=false,activePanel='audit-desktop';
+  let modelCatalog={default:{provider:'audit-intranet',model:'qwen36-27b'},groups:[{id:'audit-intranet',name:'内网',models:[{id:'qwen36-27b',name:'qwen36-27b'}]},{id:'volces',name:'火山引擎',models:[{id:'ark-code-latest',name:'ark-code-latest',reasoning:{defaultEffort:'high',efforts:[{id:'high',name:'高'}]}}]}],failures:[]};
+  const nativeBindings=new Map();
+  const run={name:'合成项目',status:'running',workspace:'C:/synthetic',inputDirectory:'C:/synthetic/input',inputs:[],reads:[],errors:[]};
+  const React={Fragment:'fragment',createElement:(type,props,...children)=>({type,props:props||{},children}),useSyncExternalStore(subscribe,get){const value=get();React.useEffect(()=>subscribe(()=>{}),[subscribe]);return value;},
+    useState(initial){const i=activeHook.index++,store=activeHook.store;if(!store[i])store[i]={value:typeof initial==='function'?initial():initial};return [store[i].value,value=>{store[i].value=typeof value==='function'?value(store[i].value):value;}];},
+    useRef(initial){const i=activeHook.index++,store=activeHook.store;return (store[i]??={value:{current:initial}}).value;},
+    useEffect(fn,deps){const i=activeHook.index++,store=activeHook.store,old=store[i];if(!old||deps.some((value,index)=>!Object.is(value,old.deps[index]))){store[i]={deps,cleanup:old?.cleanup};effects.push(()=>{store[i].cleanup?.();store[i].cleanup=fn();});}},
+  };
+  React.useLayoutEffect=React.useEffect;
+  const createPortal=(child,target)=>React.createElement('portal',{target},child);
+  function render(node,path='root',seen=new Set()){
+    if(node==null||typeof node!=='object')return node;
+    if(Array.isArray(node))return node.map((n,i)=>render(n,path+'/'+i,seen));
+    if(typeof node.type==='function'){
+      if(node.type.name==='AuditSidebar')navigationProps=node.props;
+      const key=path+':'+node.type.name+':'+(node.props.key||'');seen.add(key);const previous=activeHook;activeHook={store:hooks.get(key)||[],index:0};hooks.set(key,activeHook.store);
+      const child=node.type({...node.props,children:node.children.length===1?node.children[0]:node.children});activeHook=previous;return render(child,key,seen);
+    }
+    if(node.props.ref)node.props.ref.current??=element(node.type);
+    return {...node,children:node.children.map((n,i)=>render(n,path+'/'+i,seen))};
+  }
+  const workspaceSnapshot={phase:'ready',archivedSessionIds:[],items:[{workspaceId:'ws',path:'C:\\synthetic',title:'合成项目',sessionIds:[base.sessionId]}]};
+  // Native WorkspaceSource methods are prototype methods and require their receiver.
+  class NativeSource {
+    constructor(readSnapshot){this.readSnapshot=readSnapshot;this.listeners=new Set();this.subscriptions=0;}
+    getSnapshot(){return this.readSnapshot();}
+    subscribe(listener){this.subscriptions++;this.listeners.add(listener);return()=>this.listeners.delete(listener);}
+  }
+  const workspaceSource=new NativeSource(()=>workspaceSnapshot),sessionSource=new NativeSource(()=>nativeList);
+  function tree(slot='all'){
+    const seen=new Set();
+    const bound=key=>{const spec=registrationSpecs.get(key),injected=spec?.inject?.()||{},props={...injected,SessionProvider:({children})=>children,renderSlot:()=>null,wide:true,expandSidebar(){},useWorkspaces:select=>select(workspaceSnapshot),useSessions:select=>select(nativeList),usePanelInfo:select=>select({activePanelId:'audit-desktop'})};for(const [name,source]of Object.entries(injected.hooks||{}))props['use'+name[0].toUpperCase()+name.slice(1)]=select=>select(source.getSnapshot());return render(React.createElement(registrations.get(key),props),key,seen);};
+    const output=slot==='all'||slot==='main'?[...(auditVisible?[bound('main')]:[]),...(registrations.has('shell.overlay')?[bound('shell.overlay')]:[])]:bound(slot);
+    if(slot==='main'||slot==='all')for(const [key,store]of hooks)if((key.startsWith('main')||key.startsWith('shell.overlay'))&&!seen.has(key)){for(const hook of store)hook?.cleanup?.();hooks.delete(key);}
+    return output;
+  }
+  async function settle(){for(let i=0;i<8;i++){tree();for(const effect of effects.splice(0))effect();await sleep(2);}return tree();}
+  function button(label){const found=nodes(tree(),n=>n.type==='button'&&(text(n)===label||n.props['aria-label']===label))[0];assert.ok(found,'button '+label);return found;}
+  async function click(label){await button(label).props.onClick();await settle();}
+  function field(label){const direct=nodes(tree(),n=>(n.type==='input'||n.type==='textarea')&&n.props['aria-label']===label)[0];if(direct)return direct;const row=nodes(tree(),n=>(n.type==='label'&&text(n).startsWith(label))||(n.props.role==='group'&&n.props['aria-label']===label))[0];assert.ok(row,'field '+label);return nodes(row,n=>n.type==='input'||n.type==='textarea')[0];}
+  const ok=value=>({ok:true,value});
+  const context={slots:{inject:(_name,fn)=>{const value=fn();if(value?.[Symbol.iterator])return [...value];return value;},register:(spec,component)=>{registrations.set(spec.name,component);registrationSpecs.set(spec.name,spec);return()=>{};}},effect:fn=>{const cleanup=fn();if(cleanup)hostCleanups.push(cleanup);},
+    fileActions:{save:async(source,mode)=>{const blob=await source.read(new AbortController().signal);nativeFileSaves.push({name:source.name,mode,bytes:Array.from(new Uint8Array(await blob.arrayBuffer()))});if(fileSaveState.error)throw Error(fileSaveState.error);if(fileSaveState.status==='saved')downloads.push(source.name);return {status:fileSaveState.status,...(fileSaveState.status==='saved'?{path:'C:/synthetic/downloads/'+source.name}:{})};}},
+    layout:{selectPanel:id=>{activePanel=id;navigation.push(['panel',id]);}},uiWorkspace:{openSession:async id=>{requests.push({action:'nativeOpenSession',body:{sessionId:id}});if(newWorkspaceError)throw new Error('合成原生会话打开失败');navigation.push(['session',id]);}},
+    sidebarRight:{openResource:(...args)=>{navigation.push(['resource',...plain(args)]);}},
+    workspaces:{list:workspaceSource,async archiveSession(id){requests.push({action:'nativeArchive',body:{sessionId:id}});if(id==='orphan')throw new Error('原会话不存在');workspaceSnapshot.archivedSessionIds=[...new Set([...workspaceSnapshot.archivedSessionIds,id])];},async unarchiveSession(id){requests.push({action:'nativeUnarchive',body:{sessionId:id}});workspaceSnapshot.archivedSessionIds=workspaceSnapshot.archivedSessionIds.filter(value=>value!==id);}},sessions:{list:sessionSource,refresh:async()=>{},retain:id=>({ready:legacy?Promise.reject(new Error('旧会话不存在')):Promise.resolve({session:{getSnapshot:()=>live},eventSource:{subscribe:fn=>{nativeSubscriber=fn;return()=>{};}}}),release(){navigation.push(['release',id]);}})},
+    remote:{workspace:{create:async payload=>(requests.push({action:'nativeWorkspace',body:plain(payload)}),ok({workspace:{workspaceId:'ws',path:payload.path}}))},session:{create:async payload=>(requests.push({action:'nativeSession',body:plain(payload)}),ok({sessionId:payload.sessionId||'new-session'})),prompt:async payload=>{requests.push({action:'nativePrompt',body:plain(payload)});if(promptFailures-->0)return {ok:false,error:{message:'合成启动失败'}};storage.accepted.add(payload.requestId);if(promptAckLoss){promptAckLoss=false;return {ok:false,error:{message:'合成提交应答丢失'}};}return ok({accepted:true});},cancel:async()=>{live={...live,running:false};nativeSubscriber?.();return ok({});}}},
+    fileUpload:{upload:async(s,file,name,signal,progress)=>{assert.equal(signal.aborted,false);progress({loaded:file.size,total:file.size});requests.push({action:'nativeUpload',body:{session:s,name}});if(name.endsWith('.zip')&&uploadFailures-->0)return {ok:false,error:{message:'合成上传失败'}};storage.receipts.add('receipt-'+name);return ok({receiptId:'receipt-'+name,file:{}});}},
+  };
+  context.remote.session.modelCatalog=async()=>ok(plain(modelCatalog));
+  context.remote.session.selectModel=async payload=>{requests.push({action:'nativeSelectModel',body:plain(payload)});if(selectModelFailures-->0)return {ok:false,error:{message:'合成模型选择失败'}};return ok({selected:payload});};
+  async function fetchStub(url,options={}){
+    const u=new URL(url,'http://synthetic'),body=typeof options.body==='string'?JSON.parse(options.body):undefined,action=body?.action||u.searchParams.get('action');
+    requests.push({action:action||u.pathname,body:body?plain(body):undefined,method:options.method||'GET',url:u.href,headers:options.headers,bytes:options.body instanceof Uint8Array?Array.from(options.body):undefined});
+    const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
+    const recover=()=>{if(!storage.launch)return null;const launch=plain(storage.launch);launch.sent=storage.accepted.has(launch.requestId);launch.missingFiles=[];if(!launch.sent)launch.files.forEach((file,index)=>{if(!storage.receipts.has(file.receiptId)){delete file.receiptId;launch.missingFiles.push(index);}});return launch;};
+    if(action==='launchRecover')return json({launch:recover()});
+    if(action==='launchBegin'){storage.launch={version:1,revision:1,requestId:body.requestId,sessionId:'session-'+body.requestId,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,files:body.files,prepared:false,sent:false};return json({launch:storage.launch});}
+    if(action==='launchRevise'){
+      assert.equal(body.requestId,storage.launch.requestId);assert.equal(body.revision,storage.launch.revision);
+      assert.ok(!storage.launch.workspacePath&&!storage.launch.workspaceId&&!storage.launch.prepared&&!storage.launch.sent&&!storage.launch.files.some(file=>file.receiptId||file.attachmentId));
+      storage.launch={...storage.launch,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,revision:storage.launch.revision+1};return json({launch:recover()});
+    }
+    if(action==='launchAbandon'){assert.equal(body.requestId,storage.launch.requestId);assert.ok(!storage.accepted.has(body.requestId));storage.launch=null;return json({abandoned:true});}
+    if(action==='launchSave'){
+      assert.equal(body.requestId,storage.launch.requestId);assert.equal(body.revision,storage.launch.revision);
+      if(body.fileIndex!==undefined)storage.launch.files[body.fileIndex].receiptId=body.receiptId;
+      storage.launch={...storage.launch,...recover(),...(body.model?{model:body.model}:{}),workspacePath:'C:/synthetic',workspaceId:body.workspaceId,prepared:true,revision:storage.launch.revision+1};if(saveAckLoss&&body.fileIndex===0){saveAckLoss=false;throw new Error('合成阶段应答丢失');}return json({launch:storage.launch});
+    }
+    if(u.pathname.endsWith('/document')){
+      if(options.method==='POST')return saveError?json({error:{message:'合成Word冲突'}},409):json({digest:'saved',edited:true,sourceRevision:result.revision,analysisChanged:false});
+      if(wordLoadFailures>0){wordLoadFailures--;return json({error:{message:'合成Word读取失败'}},500);}
+      return new Response(new Uint8Array([80,75,3,4]),{headers:{etag:'"old"','x-document-edited':'false','x-source-revision':String(result.revision),'x-analysis-changed':'false'}});
+    }
+    if(u.pathname.endsWith('/download'))return new Response(new Uint8Array([80,75,3,4]));
+    if(action==='list')return listError?json({error:{message:listError}},500):json({items:auditRows??[{sessionId:result.sessionId,workspace:result.workspace,projectName:result.project.name,recordCount:1,workpaperCount:1,createdAt:'2026-01-01',updatedAt:'2026-05-01',status:'running'}],warnings:[]});
+    if(action==='deleteRun'){
+      if(holdDelete)await holdDelete;
+      if(deleteError)return json({error:{code:'DELETE_FAILED',message:deleteError}},409);
+      auditRows=(auditRows||[]).filter(run=>run.sessionId!==body.sessionId);
+      workspaceSnapshot.archivedSessionIds=[...new Set([...workspaceSnapshot.archivedSessionIds,body.sessionId])];
+      if(nativeArchivePanelSwitch)activePanel='sessions';
+      return json({deleted:true,sessionId:body.sessionId,archived:true});
+    }
+    if(action==='session')return legacy?json({error:{code:'RUN_NOT_FOUND',message:'旧轮次不存在'}},404):json({run,checklists:[originalChecklist],checklistWarnings:[]});
+    if(action==='get'){const capturedResult=structuredClone(result);if(holdGet){const wait=holdGet;holdGet=null;await wait;}return missingResult?json({error:{code:'NOT_FOUND',message:'尚无记录'}},404):json({result:capturedResult,warnings:[]});}
+    if(action==='documentVersions')return json({versions:[]});
+    if(action==='save'){result={...body.result,revision:result.revision+1};return json({result,warnings:[]});}
+    if(action==='export')return exportError?json({error:{message:'合成导出失败'}},500):json({directory:'C:/synthetic/result',warnings:[]});
+    if(action==='createProject'){if(projectFailures-->0)return json({error:{code:'PROJECT_EXISTS',message:'同名项目工作区已存在，请选择该工作区或使用其他名称'}},409);if(body.requestId){storage.launch={...storage.launch,workspacePath:'C:/synthetic',revision:storage.launch.revision+1};return json({workspacePath:'C:/synthetic',launch:storage.launch});}return json({workspacePath:'C:/synthetic'});}
+    if(action==='prepareRun')return json({run});
+    if(action==='references')return json({results:[]});
+    throw new Error('Unexpected request '+action);
+  }
+  function element(type){return {type,textContent:'',parentNode:null,children:[],appendChild(child){child.remove();this.children.push(child);child.parentNode=this;},remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;},click(){if(type==='a')downloads.push(this.download);if(type==='input')requests.push({action:'nativeFileDialog'});}};}
+  const document={createElement:element,head:{append(){}},body:{append(){}}};
+  const window={__ModuleLoader__:{load:value=>{captured=value;}},confirm:()=>confirm,history:{replaceState(_state,_title,url){location.hash=String(url).slice(String(url).indexOf('#'));}},addEventListener:(name,fn)=>windowEvents.set(name,fn),removeEventListener:name=>windowEvents.delete(name)};
+  const location={hash:''};class TestURL extends URL{static createObjectURL(){return 'blob:synthetic';}static revokeObjectURL(){}}
+  async function mountWord(_container,options){let dirty=false;const editor={destroyed:false,options,get dirty(){return dirty;},change(){dirty=true;options.onDirty(true);},async save(){await options.onSave(new Uint8Array([80,75,9,9]));dirty=false;options.onDirty(false);},destroy(){this.destroyed=true;}};editors.push(editor);return editor;}
+  function createEvidencePreview(R,{ctx,api}){
+    assert.equal(R,React);assert.equal(ctx,context);assert.equal(typeof api,'function');
+    return {children:{'audit.evidence.preview':{kind:'single',scope:'session'}},register(){},EvidencePreviewModal(props){
+      assert.equal(typeof props.SessionProvider,'function');assert.equal(typeof props.renderSlot,'function');
+      previews.push({sessionId:props.sessionId,itemTitle:props.itemTitle,evidence:plain(props.evidence)});
+      return React.createElement('section',{role:'dialog','aria-label':'证据原文'},props.itemTitle,React.createElement('button',{type:'button',onClick:props.onClose},'关闭证据弹窗'));
+    }};
+  }
+  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:()=>()=>React.createElement('p',{},'参考库模块独立测试'),__AUDIT_WORD_CSS__:'',fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
+  context.sessions.binding=id=>nativeBindings.get(id);
+  const plugin=captured.factory(name=>{
+    if(name==='react')return React;
+    if(name==='react-dom')return {createPortal};
+    if(name==='@deepseek-ai/dsh-client-ui-primitives'){
+      const names=['FileTypeIcon','ReferenceIconRegular','IconChecklistOutlineRegular','IconTrashOutlineRegular','IconProjectAddOutlineRegular','IconClockOutlineRegular','IconDatabaseOutlineRegular','IconChevronRightOutlineRegular','IconArchiveOutlineRegular','IconSaveOutlineRegular','IconDownloadOutlineRegular'];
+      return {Modal:({children,...props})=>React.createElement('dialog',props,children),Tooltip:({children})=>children,
+        ...Object.fromEntries(names.map(icon=>[icon,()=>React.createElement('svg',{'aria-hidden':true})]))};
+    }
+    throw new Error('Unexpected native platform dependency '+name);
+  });plugin.apply(context);await settle();
+  return {plugin,requests,navigation,registrations,registrationSpecs,downloads,nativeFileSaves,fileSaveState,editors,previews,tree,settle,button,click,field,run,storage,nativeSources:{workspace:workspaceSource,session:sessionSource},
+    async open(id=result.sessionId){location.hash='#audit-desktop?session='+encodeURIComponent(id);windowEvents.get('hashchange')();await settle();},
+    async poll(){for(const fn of intervals)fn();await settle();},
+    set(values){if('wordLoadFailures'in values)wordLoadFailures=values.wordLoadFailures;if('confirm'in values)confirm=values.confirm;if('legacy'in values)legacy=values.legacy;if('missingResult'in values)missingResult=values.missingResult;if('exportError'in values)exportError=values.exportError;if('saveError'in values)saveError=values.saveError;if('newWorkspaceError'in values)newWorkspaceError=values.newWorkspaceError;if('promptFailures'in values)promptFailures=values.promptFailures;if('uploadFailures'in values)uploadFailures=values.uploadFailures;if('promptAckLoss'in values)promptAckLoss=values.promptAckLoss;if('saveAckLoss'in values)saveAckLoss=values.saveAckLoss;if('holdGet'in values)holdGet=values.holdGet;if(values.result)result=values.result;if(values.live){live=values.live;nativeSubscriber?.();}},
+    route:()=>location.hash,setRoute:value=>{location.hash=value;},
+    deletionFailures(values){if('error'in values)deleteError=values.error;if('hold'in values)holdDelete=values.hold;if('listError'in values)listError=values.listError;if('nativePanelSwitch'in values)nativeArchivePanelSwitch=values.nativePanelSwitch;},
+    activePanel:()=>activePanel,
+    unload(){let prevented=false;windowEvents.get('beforeunload')({preventDefault(){prevented=true;}});return prevented;},
+    setCatalog(value){nativeList=value;},
+    setModels(value){modelCatalog=value;},
+    failModelSelection(){selectModelFailures++;},
+    failProjectCreation(){projectFailures++;},
+    selectNativePanel(active){auditVisible=active;},
+    workspaceSnapshot,nativeBindings,
+    historyActions(){tree();return {...navigationProps,hooks:{audit:{getSnapshot:()=>{tree();return navigationProps.useAudit(value=>value);}}}};},
+    async setAuditRows(value){auditRows=value;for(const fn of intervals)fn();await settle();},
+    cleanup(){for(const store of hooks.values())for(const hook of store)hook?.cleanup?.();for(const cleanup of hostCleanups.reverse())cleanup();},
+  };
+}
+
+function deleteDialog(h){return nodes(h.tree(),node=>node.type==='dialog'&&node.props.title==='删除审计任务')[0];}
+function deleteButton(dialog,label){const button=nodes(dialog,node=>node.type==='button'&&text(node)===label)[0];assert.ok(button,'deletion dialog button '+label);return button;}
+let checks=0;async function check(name,fn){if(selectedCheck&&name!==selectedCheck)return;const h=await harness();try{await fn(h);checks++;console.log('PASS '+name);}finally{h.cleanup();}}
+await check('page audit applies the chosen native model before upload and admission',async h=>{
+  const model=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
+  assert.ok(model,'发起审计必须提供模型选择');
+  assert.equal(model.props.value,JSON.stringify(['audit-intranet','qwen36-27b']));
+  model.props.onChange({target:{value:JSON.stringify(['volces','ark-code-latest'])}});await h.settle();
+  const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  const selection=h.requests.find(r=>r.action==='nativeSelectModel'),prompt=h.requests.find(r=>r.action==='nativePrompt');
+  assert.ok(selection&&prompt);assert.equal(selection.body.sessionId,prompt.body.sessionId);
+  assert.deepEqual({...selection.body,sessionId:undefined},{provider:'volces',model:'ark-code-latest',reasoningEffort:'high',sessionId:undefined});
+  assert.equal(h.requests.find(r=>r.action==='nativeSession').body.model,undefined,'原生create不接受model');
+  assert.ok(h.requests.indexOf(selection)<h.requests.findIndex(r=>r.action==='nativeUpload'));
+  assert.deepEqual(h.storage.launch.model,{provider:'volces',model:'ark-code-latest',reasoningEffort:'high'});
+});
+await check('failed model selection preserves one prepared session and cannot submit silently',async h=>{
+  h.failModelSelection();const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('合成模型选择失败'));
+  assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,0);
+  assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,0);
+  await h.click('继续上传并开始');
+  assert.equal(h.requests.filter(r=>r.action==='nativeSession').length,1);
+  assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
+});
+await check('pending model missing from refreshed catalog remains explicitly labelled',async h=>{
+  h.set({promptFailures:1});const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  h.setModels({default:{provider:'other',model:'other'},groups:[{id:'other',name:'其他',models:[{id:'other',name:'other'}]}],failures:[]});
+  await h.click('参考库');await h.click('发起审计');
+  const select=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
+  const option=nodes(select,n=>n.type==='option'&&n.props.value===select.props.value)[0];
+  assert.ok(option,'冻结模型不在目录时仍须显示真实选择');assert.match(text(option),/qwen36-27b/);
+  assert.equal(option.props.disabled,true);assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
+});
+await check('failed run opens its original chat for model change without resubmitting',async h=>{
+  h.run.status='failed';h.set({live:{running:false,lastAgentError:'no API key'}});await h.open();
+  await h.click('打开会话');
+  assert.equal(h.requests.find(r=>r.action==='nativeOpenSession').body.sessionId,base.sessionId);
+  assert.equal(h.requests.filter(r=>['nativeSession','nativeUpload','nativePrompt'].includes(r.action)).length,0);
+});
+await check('audit extension preserves native DSH workspace and conversation renderers',async h=>{
+  assert.equal(h.registrations.has('sidebar.workspaces'),false,'审计不得替换原生工作区列表');
+  assert.equal(h.registrations.has('conversation.chat.node'),false,'审计不得隐藏原生工具调用卡片');
+  assert.equal(h.registrations.has('sidebar.brand.mark'),false,'保留原生品牌');
+  assert.equal(h.registrations.has('sidebar.panellist'),true,'仅追加审计面板入口');
+});
+await check('native panel navigation preserves the same unsaved audit Word editor',async h=>{
+  await h.open();await h.click('审计成果');const editor=h.editors.at(-1);editor.change();await h.settle();
+  h.selectNativePanel(false);await h.settle();assert.equal(editor.destroyed,false,'原生导航切出审计不能销毁未保存Word');
+  h.selectNativePanel(true);await h.settle();assert.equal(h.editors.at(-1),editor,'返回审计应继续同一个编辑实例');assert.equal(editor.dirty,true);
+  assert.equal(h.requests.filter(row=>row.action==='/api/audit-desktop/document'&&row.method==='POST').length,0,'切原生面板不自动保存或丢弃');
+});
+await check('project name conflict allows correction without reselecting files or duplicating the task',async h=>{
+  h.failProjectCreation();const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'已存在的项目.zip',size:20}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('同名项目工作区已存在'));
+  const first=plain(h.storage.launch),name=h.field('项目名称');
+  assert.equal(Boolean(name.props.readOnly||name.props.disabled),false,'An uncreated task must allow name correction');
+  assert.equal(nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file').length,2,'Recovery must not duplicate the file choosers');
+  name.props.onChange({target:{value:'修正后的项目'}});await h.settle();
+  assert.equal(h.requests.filter(row=>row.action==='createProject').length,1,'Editing does not automatically retry');
+  await h.click('继续上传并开始');
+  assert.equal(h.storage.launch.title,'修正后的项目');assert.equal(h.storage.launch.requestId,first.requestId);assert.equal(h.storage.launch.sessionId,first.sessionId);
+  assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,1);assert.equal(h.requests.filter(row=>row.action==='nativeSession').length,1);assert.equal(h.requests.filter(row=>row.action==='nativeUpload').length,2);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
+});
+await check('project conflict can be resumed in an existing workspace with a newly selected model',async h=>{
+  h.failProjectCreation();const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'已有项目.zip',size:20}]}});await h.settle();
+  const project=nodes(h.tree(),node=>node.type==='select'&&node.props['aria-label']==='审计项目')[0];assert.ok(project);assert.equal(Boolean(project.props.disabled),false);
+  project.props.onChange({target:{value:'ws'}});
+  const model=nodes(h.tree(),node=>node.type==='select'&&node.props['aria-label']==='审计模型')[0];assert.equal(Boolean(model.props.disabled),false);model.props.onChange({target:{value:JSON.stringify(['volces','ark-code-latest'])}});await h.settle();
+  await h.click('继续上传并开始');
+  assert.equal(h.storage.launch.target,'ws');assert.equal(h.storage.launch.title,'合成项目');assert.equal(h.requests.filter(row=>row.action==='createProject').length,1);
+  assert.deepEqual(h.requests.find(row=>row.action==='nativeSelectModel').body.provider,'volces');assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
+});
+await check('file selection requires its button and cancelled dialogs retain selected files',async h=>{
+  const pickers=nodes(h.tree(),node=>node.props.className==='ad-file-picker');assert.equal(pickers.length,2);
+  assert.ok(pickers.every(picker=>picker.type!=='label'&&!picker.props.onClick),'Card headings and filenames must not activate uploads');
+  const input=nodes(pickers[0],node=>node.type==='input')[0];assert.equal(input.props.hidden,true);assert.equal(input.props.tabIndex,-1);
+  const choose=nodes(pickers[0],node=>node.type==='button')[0];assert.ok(choose);assert.equal(choose.props.type,'button');await choose.props.onClick();
+  assert.equal(h.requests.filter(row=>row.action==='nativeFileDialog').length,1);
+  input.props.onChange({target:{files:[{name:'选中的事项.xlsx',size:10}]}});await h.settle();
+  h.field('事项库 Excel').props.onChange({target:{files:[]}});await h.settle();
+  assert.ok(text(h.tree()).includes('选中的事项.xlsx'),'Cancelling selection must not clear the prior file');assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,0);
+});
+await check('reopened project conflict permits rename and original file reselection before one submission',async h=>{
+  h.failProjectCreation();const files=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  files[0].props.onChange({target:{files:[{name:'原事项.xlsx',size:10}]}});files[1].props.onChange({target:{files:[{name:'原资料.zip',size:20}]}});await h.settle();
+  const first=plain(h.storage.launch),fresh=await harness(h.storage);
+  try{
+    const name=fresh.field('项目名称');assert.equal(name.props.readOnly,false);name.props.onChange({target:{value:'重开后更正名称'}});await fresh.settle();
+    assert.equal(fresh.button('继续上传并开始').props.disabled,true);
+    fresh.field('补选 原事项.xlsx').props.onChange({target:{files:[{name:'其他事项.xlsx',size:10}]}});await fresh.settle();
+    assert.ok(text(fresh.tree()).includes('请选择原文件：原事项.xlsx'));assert.equal(fresh.requests.filter(row=>row.action==='nativeUpload').length,0);
+    fresh.field('补选 原事项.xlsx').props.onChange({target:{files:[{name:'原事项.xlsx',size:10}]}});await fresh.settle();
+    fresh.field('补选 原资料.zip').props.onChange({target:{files:[{name:'原资料.zip',size:20}]}});await fresh.settle();await fresh.click('继续上传并开始');
+    assert.equal(fresh.storage.launch.requestId,first.requestId);assert.equal(fresh.storage.launch.sessionId,first.sessionId);assert.equal(fresh.storage.launch.title,'重开后更正名称');assert.equal(fresh.requests.filter(row=>row.action==='nativePrompt').length,1);
+  }finally{fresh.cleanup();}
+});
+await check('bound upload recovery keeps project fixed and offers only the missing attachment',async h=>{
+  h.set({uploadFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'原资料.zip',size:20}]}});await h.settle();
+  assert.equal(h.field('项目名称').props.readOnly,true);
+  const pickers=nodes(h.tree(),node=>node.props.className==='ad-file-picker');assert.equal(pickers.length,2);
+  assert.equal(nodes(pickers[0],node=>node.type==='input')[0].props.disabled,true);
+  await h.click('继续上传并开始');assert.equal(h.requests.filter(row=>row.action==='launchRevise').length,0);assert.equal(h.requests.filter(row=>row.action==='nativeUpload'&&row.body.name==='事项库.xlsx').length,1);
+});
+await check('host restart restores original pending identity and requires original file reselection',async h=>{
+  h.set({promptFailures:1});let inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  const first=h.requests.find(request=>request.action==='nativePrompt').body;h.storage.receipts.clear();
+  const fresh=await harness(h.storage);try{
+    assert.ok(text(fresh.tree()).includes('请补选原文件'));assert.ok(fresh.field('补选 事项库.xlsx'));assert.equal(fresh.requests.filter(row=>row.action==='nativePrompt'||row.action==='nativeSession').length,0,'启动恢复只核对事实，不自动提交');
+    fresh.field('补选 事项库.xlsx').props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});fresh.field('补选 真实项目.zip').props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await fresh.settle();await fresh.click('继续上传并开始');
+    const second=fresh.requests.find(request=>request.action==='nativePrompt').body;
+    assert.equal(second.requestId,first.requestId);assert.equal(second.sessionId,first.sessionId);assert.equal(fresh.requests.filter(row=>row.action==='nativeSession').length,0);assert.equal(fresh.requests.filter(row=>row.action==='nativeUpload').length,2);
+  }finally{fresh.cleanup();}
+});
+await check('lost prompt acknowledgement recovers native admission without a second model submission',async h=>{
+  h.set({promptAckLoss:true});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('合成提交应答丢失'));await h.click('继续上传并开始');
+  assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);assert.equal(h.requests.filter(row=>row.action==='nativeUpload').length,2);assert.ok(text(h.tree()).includes('上传完成，审计任务已提交'));
+});
+await check('lost persisted stage acknowledgement refreshes revision and preserves already uploaded receipt',async h=>{
+  h.set({saveAckLoss:true});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('合成阶段应答丢失'));await h.click('继续上传并开始');
+  assert.equal(h.requests.filter(row=>row.action==='nativeUpload'&&row.body.name==='事项库.xlsx').length,1);assert.equal(h.requests.filter(row=>row.action==='nativeSession').length,1);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
+});
+await check('abandoning failed preparation permits a new project while retaining native originals',async h=>{
+  h.set({uploadFailures:1});let inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  const oldId=h.storage.launch.sessionId;await h.click('放弃本次准备');assert.equal(h.storage.launch,null);assert.ok(h.storage.receipts.has('receipt-事项库.xlsx'));assert.equal(h.requests.filter(row=>row.action==='nativeArchive'||row.action==='nativePrompt').length,0);
+  h.field('项目名称').props.onChange({target:{value:'另一个正确项目'}});inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  assert.notEqual(h.storage.launch.sessionId,oldId);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
+});
+await check('accepted preparation permits a second independent task without changing the first request',async h=>{
+  const start=async()=>{const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();};
+  await start();const first=plain(h.requests.find(row=>row.action==='nativePrompt').body);await h.click('发起审计');h.field('项目名称').props.onChange({target:{value:'第二个独立项目'}});await start();
+  const prompts=h.requests.filter(row=>row.action==='nativePrompt');assert.equal(prompts.length,2);assert.notEqual(prompts[1].body.sessionId,first.sessionId);assert.notEqual(prompts[1].body.requestId,first.requestId);assert.equal(h.storage.accepted.has(first.requestId),true);
+});
+await check('audit history shows archived native conversations without archive menus',async h=>{
+  h.workspaceSnapshot.archivedSessionIds.push(base.sessionId);await h.open();
+  const labels=nodes(h.tree(),n=>n.type==='button').map(text);
+  for(const label of ['移出历史','已移出历史','全部移出历史','恢复'])assert.equal(labels.includes(label),false);
+  assert.ok(nodes(h.tree(),n=>n.type==='button'&&n.props.className?.startsWith('ad-project')).length);
+  assert.ok(h.button('打开会话'));assert.ok(h.button('删除任务'));
+  assert.equal(h.requests.filter(r=>r.action==='nativeArchive'||r.action==='nativeUnarchive'||r.action==='save').length,0);
+});
+
+await check('history navigation protects unsaved Word and returns a real history overview',async h=>{
+  await h.open();await h.click('审计成果');const editor=h.editors.at(-1);editor.change();h.set({confirm:false});await h.click('审计历史');
+  assert.equal(editor.destroyed,false);assert.equal(h.unload(),true);assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,base.sessionId);
+  h.set({confirm:true});await h.click('审计历史');
+  assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,null);
+  assert.equal(h.historyActions().hooks.audit.getSnapshot().result,null);
+  assert.equal(new URLSearchParams(h.route().split('?')[1]||'').has('session'),false,'历史总览清除旧任务深链，刷新不会重新进入已退出任务');
+  assert.equal(h.requests.filter(r=>r.action==='nativeArchive'||r.action==='nativePrompt').length,0);
+});
+
+await check('task timestamps select details without opening a conversation',async h=>{
+  await h.click('审计历史');const row=nodes(h.tree(),n=>n.type==='button'&&n.props.className?.startsWith('ad-project'))[0];
+  await row.props.onClick();await h.settle();
+  assert.equal(text(nodes(h.tree(),n=>n.type==='h1')[0]),'审计过程');
+  assert.equal(h.requests.filter(r=>r.action==='nativeOpenSession').length,0);
+  await h.click('打开会话');
+  assert.equal(h.requests.filter(r=>r.action==='nativeOpenSession').length,1);
+});
+
+await check('native idle after natural end stays consistent selected unselected and after reload',async h=>{
+  await h.click('审计历史');
+  const row=()=>nodes(h.tree(),n=>n.type==='button'&&n.props.className?.startsWith('ad-project'))[0];
+  assert.ok(text(row()).includes('当前未执行 · 待继续'),'重新加载后未选列表不能把未收尾run当作正在执行');
+  await h.setAuditRows([{sessionId:base.sessionId,workspace:base.workspace,projectName:'原轮次',status:'running',createdAt:'2026-01-01',recordCount:1,workpaperCount:1}]);
+  await h.open();assert.ok(text(row()).includes('当前未执行 · 待继续'));
+  const other={...structuredClone(base),sessionId:'其他会话'};h.set({result:other});await h.open(other.sessionId);
+  assert.ok(text(row()).includes('当前未执行 · 待继续'),'切换后原轮次仍显示原生闲置状态');
+});
+await check('catalog pending missing running and durable inbox retain distinct status meanings',async h=>{
+  await h.click('审计历史');
+  const row=()=>nodes(h.tree(),n=>n.type==='button'&&n.props.className?.startsWith('ad-project'))[0];
+  h.setCatalog({phase:'pending',ids:[],byId:{},projectionsBySession:{}});
+  assert.ok(text(row()).includes('待确认执行状态'));assert.ok(!text(row()).includes('审计中'));
+  h.setCatalog({phase:'ready',ids:[],byId:{},projectionsBySession:{}});
+  assert.ok(text(row()).includes('原会话不可用 · 待继续'));
+  const entry={id:base.sessionId,running:false};
+  h.setCatalog({phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:entry},projectionsBySession:{[base.sessionId]:{values:{inbox:{'next-turn':[{}],'next-step':[]}},state:'ready'}}});
+  assert.ok(text(row()).includes('等待执行 · 1 条待执行消息'));
+  for(const [status,label] of [['completed','已完成'],['paused','已暂停'],['cancelled','已结束']]){
+    await h.setAuditRows([{sessionId:base.sessionId,workspace:base.workspace,projectName:'原轮次',status,createdAt:'2026-01-01',recordCount:1,workpaperCount:1}]);
+    h.setCatalog({phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:entry},projectionsBySession:{}});
+    assert.ok(text(row()).includes(label));
+    h.setCatalog({phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:{...entry,running:true}},projectionsBySession:{}});
+    assert.ok(text(row()).includes('审计中'),'实际原生执行优先于历史业务状态');
+  }
+  assert.equal(h.navigation.filter(value=>value[0]==='release').length,0,'列表读取不retain全部会话');
+});
+await check('single audit entry with native services and preserved tool rendering',async h=>{
+  assert.deepEqual([...h.plugin.inject].sort(),['slots','layout','uiWorkspace','remote','remote.session','remote.workspace','remote.workspaceFiles','sessions','workspaces','fileUpload','fileActions'].sort());
+  assert.equal(nodes(h.tree(),n=>n.type==='button'&&text(n)==='发起审计').length,1);assert.equal(h.registrations.has('conversation.chat.node'),false,'原生工具卡片由DSH保留');
+  await h.click('参考库');assert.ok(text(h.tree()).includes('参考库模块独立测试'));
+});
+await check('old results remain readable/exportable when native session and run are absent',async h=>{
+  h.set({legacy:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('原会话不可用'));assert.ok(h.button('导出Word'));assert.ok(h.editors.length);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);await h.click('审计过程');assert.ok(text(h.tree()).includes('等待读取上传的事项库 Excel。'));
+});
+await check('new unregistered run shows preparation without false missing-result error',async h=>{
+  h.set({missingResult:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('审计记录保存后'));assert.ok(!text(h.tree()).includes('尚无记录'));
+});
+await check('process shows original Excel fields and only verified evidence buttons',async h=>{
+  await h.open();await h.click('审计过程');
+  assert.ok(text(h.tree('main')).includes('原 Excel 事项名称'));
+  assert.ok(text(h.tree('main')).includes('原表要求\n保留换行'));
+  assert.ok(!text(h.tree('main')).includes('已保存正文'),'过程页不展示模型分析全文');
+  assert.ok(h.button('查看证据（3）'));
+  assert.equal(nodes(h.tree(),n=>n.type==='button'&&text(n)==='项目资料').length,0);
+  assert.equal(nodes(h.tree(),n=>n.type==='button'&&text(n)==='审计会话').length,0);
+});
+await check('strong evidence opens and closes current process dialog without native session or right preview navigation',async h=>{
+  await h.open();await h.click('审计过程');
+  const before=h.navigation.length,prompts=h.requests.filter(request=>request.action==='nativePrompt').length;
+  assert.deepEqual(h.registrationSpecs.get('shell.overlay').children,{'audit.evidence.preview':{kind:'single',scope:'session'}});
+  assert.equal(h.registrationSpecs.get('shell.overlay').id,'audit-desktop-host','稳定portal持有本页编辑，不接管原生root/sidebar');
+  await h.click('查看证据（3）');
+  assert.equal(nodes(h.tree('main'),n=>n.props.role==='dialog').length,1);
+  const preview=h.previews.at(-1);
+  assert.equal(preview.sessionId,base.sessionId);assert.equal(preview.itemTitle,'原 Excel 事项名称');
+  assert.equal(preview.evidence.length,3);assert.equal(preview.evidence.some(e=>e.path==='历史引用.pdf'),false);
+  assert.deepEqual(preview.evidence[1].position,{sheet:'明细表',range:'B7:B7'});
+  assert.equal(h.navigation.length,before,'打开弹窗不跳转原生会话或右栏资源');
+  await h.click('关闭证据弹窗');
+  assert.equal(nodes(h.tree('main'),n=>n.props.role==='dialog').length,0);
+  assert.equal(text(nodes(h.tree('main'),n=>n.type==='h1')[0]),'审计过程');
+  assert.ok(text(h.tree('main')).includes('原 Excel 事项名称'));
+  assert.equal(h.navigation.length,before);assert.equal(h.requests.filter(request=>request.action==='nativePrompt').length,prompts);
+});
+await check('audit process is read only while original requirements and evidence stay available',async h=>{
+  await h.open();await h.click('审计过程');
+  const content=nodes(h.tree(),node=>node.type==='main'&&node.props.className==='audit-desktop')[0];
+  assert.equal(nodes(content,node=>node.type==='button'&&text(node)==='编辑').length,0);
+  assert.equal(nodes(content,node=>node.type==='input'||node.type==='textarea'||node.type==='select').length,0);
+  assert.ok(text(content).includes('原 Excel 事项名称'));
+  assert.ok(text(content).includes('原表要求\n保留换行'));
+  await h.click('查看证据（3）');assert.equal(h.previews.at(-1).evidence.length,3);
+  await h.click('关闭证据弹窗');assert.equal(h.unload(),false);
+  assert.equal(h.requests.filter(r=>r.action==='save'||r.action==='nativePrompt').length,0);
+});
+
+await check('Word save is POST exact bytes and selected export downloads one document',async h=>{
+  await h.open();await h.click('审计成果');const editor=h.editors.at(-1);editor.change();await h.settle();assert.equal(h.unload(),true);await h.click('保存Word');const saved=h.requests.find(r=>r.action==='/api/audit-desktop/document'&&r.method==='POST');assert.equal(saved.headers['If-Match'],'"old"');assert.deepEqual(saved.bytes,[80,75,9,9]);assert.equal(h.unload(),false);
+  const select=nodes(h.tree(),n=>n.type==='select'&&n.props.value==='record')[0];select.props.onChange({target:{value:'workpaper'}});await h.settle();await h.click('导出Word');assert.deepEqual(h.downloads,['审计底稿.docx']);assert.ok(h.requests.filter(r=>r.action==='/api/audit-desktop/download').every(r=>r.url.includes('kind=workpaper')));
+});
+await check('Word export uses official file actions and confirms native completion',async h=>{
+  await h.open();await h.click('审计成果');await h.click('导出Word');
+  assert.equal(h.nativeFileSaves.length,1);assert.deepEqual(h.nativeFileSaves[0],{name:'审计记录.docx',mode:'download',bytes:[80,75,3,4]});
+  assert.ok(text(h.tree()).includes('C:/synthetic/downloads/审计记录.docx'));
+});
+await check('retry after a Word load failure really opens the saved document without leaving the task',async h=>{
+  h.set({wordLoadFailures:1});await h.open();await h.click('审计成果');
+  assert.ok(text(h.tree()).includes('合成Word读取失败'));assert.equal(h.editors.length,0);
+  await h.click('重新读取');
+  assert.equal(h.editors.length,1,'The retry action must retry the document request, not just refresh records');
+  assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,base.sessionId);
+  assert.equal(h.requests.filter(r=>r.action==='/api/audit-desktop/document'&&r.method==='GET').length,2);
+  assert.equal(h.requests.filter(r=>r.action==='nativePrompt'||r.action==='save').length,0);
+});
+await check('native file cancellation and failure never claim a successful export',async h=>{
+  await h.open();await h.click('审计成果');h.fileSaveState.status='cancelled';await h.click('导出Word');
+  assert.ok(text(h.tree()).includes('已取消导出'));assert.equal(h.downloads.length,0);
+  h.fileSaveState.error='合成文件保存失败';await h.click('导出Word');assert.ok(text(h.tree()).includes('合成文件保存失败'));assert.equal(h.downloads.length,0);
+});
+await check('zero records wait without requesting Word and partial records enable export',async h=>{
+  h.set({result:{...structuredClone(base),records:[],workpapers:[]}});await h.open();await h.click('审计成果');
+  assert.equal(h.editors.length,0);assert.equal(h.button('导出Word').props.disabled,true);assert.equal(h.requests.filter(r=>r.action==='/api/audit-desktop/document').length,0);
+  await h.click('导出Word');assert.equal(h.requests.filter(r=>r.action==='export').length,0);assert.equal(h.downloads.length,0);assert.equal(nodes(h.tree(),n=>n.props.role==='alert').length,0);
+  h.set({result:{...structuredClone(base),revision:8,completedAt:undefined,records:structuredClone(base.records),workpapers:[]}});await h.poll();assert.equal(h.editors.length,1);assert.equal(h.button('导出Word').props.disabled,false);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);
+});
+await check('Word save/export errors remain visible and prevent accidental download',async h=>{
+  await h.open();await h.click('审计成果');h.editors.at(-1).change();h.set({saveError:true});await h.settle();await h.click('导出Word');assert.ok(text(h.tree()).includes('合成Word冲突'));assert.equal(h.unload(),true);assert.equal(h.downloads.length,0);h.set({saveError:false,exportError:true});await h.click('导出Word');assert.ok(text(h.tree()).includes('合成导出失败'));assert.equal(h.downloads.length,0);
+});
+await check('analysis updates reload untouched Word but never destroy a dirty human document',async h=>{
+  await h.open();await h.click('审计成果');const first=h.editors.at(-1);h.set({result:{...structuredClone(base),revision:8}});await h.poll();assert.equal(first.destroyed,true);const second=h.editors.at(-1);second.change();await h.settle();h.set({result:{...structuredClone(base),revision:9}});await h.poll();assert.equal(second.destroyed,false);assert.ok(text(h.tree()).includes('当前人工文稿保留'));
+});
+await check('native idle never claims completed and reading errors stay visible',async h=>{
+  h.run.errors.push({id:'err',operation:'read',path:'坏文件.pdf',message:'文件读取失败',resolved:false});await h.open();assert.ok(text(h.tree()).includes('当前未执行 · 待继续'));assert.ok(text(h.tree()).includes('坏文件.pdf'));h.set({live:{running:true}});await h.settle();assert.ok(text(h.tree()).includes('审计中'));
+});
+await check('late polling response cannot replace a newly selected project',async h=>{
+  await h.open();let release;h.set({holdGet:new Promise(resolve=>{release=resolve;})});await h.poll();
+  const next={...structuredClone(base),sessionId:'session/乙',project:{...base.project,name:'新项目乙'}};h.set({result:next});await h.open(next.sessionId);release();await h.settle();
+  const main=nodes(h.tree(),node=>node.type==='main')[0];assert.match(main.props['aria-label'],/新项目乙/);assert.equal(h.requests.filter(request=>request.action==='get').at(-1).url.includes('session=session%2F%E4%B9%99'),true);
+});
+await check('automatic native start and retry keep one session, receipts and requestId',async h=>{
+  h.set({promptFailures:1});let inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();assert.ok(h.button('继续上传并开始'));await h.click('继续上传并开始');
+  assert.equal(h.requests.filter(r=>r.action==='nativeWorkspace').length,1);assert.equal(h.requests.filter(r=>r.action==='nativeSession').length,1);assert.equal(h.requests.find(r=>r.action==='nativeSession').body.agentPreset,'audit-desktop');assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,2);const prompts=h.requests.filter(r=>r.action==='nativePrompt');assert.equal(prompts.length,2);assert.equal(prompts[0].body.requestId,prompts[1].body.requestId);assert.equal(prompts[1].body.mode,'queue');assert.deepEqual(prompts[1].body.content.filter(p=>p.type==='file'),[{type:'file',receiptId:'receipt-事项库.xlsx'},{type:'file',receiptId:'receipt-真实项目.zip'}]);assert.ok(text(h.tree()).includes('上传完成，审计任务已提交'));
+});
+await check('audit navigation belongs to its own panel and preserves native workspace browsing',async h=>{
+  assert.equal(h.registrations.has('sidebar.workspaces'),false,'保留原生工作区列表');assert.equal(nodes(h.tree('main'),node=>node.type==='nav'&&node.props.className==='ad-sidebar').length,1,'项目导航归属审计主面板');
+  assert.equal(nodes(h.tree(),n=>n.type==='aside'&&n.props['aria-label']==='项目与审计轮次').length,0,'main pane must not have another project list');
+});
+await check('task icons belong to the sidebar task and never the content heading',async h=>{
+  await h.open();
+  const sidebar=nodes(h.tree(),node=>node.type==='nav'&&node.props.className==='ad-sidebar')[0];
+  for(const label of ['打开会话','删除任务'])assert.equal(nodes(sidebar,node=>node.type==='button'&&node.props['aria-label']===label).length,1);
+  const main=nodes(h.tree(),node=>node.type==='main')[0];
+  assert.equal(nodes(main,node=>node.type==='header'&&node.props.className==='ad-top').length,0);
+  assert.equal(nodes(main,node=>node.type==='h1'&&node.props.className==='ad-sr-only').length,1);
+  assert.equal(nodes(main,node=>node.type==='button'&&['打开会话','删除任务'].includes(node.props['aria-label'])).length,0);
+  const task=nodes(sidebar,node=>node.props.className==='ad-sidebar-task selected')[0];assert.ok(task);
+  const selection=nodes(task,node=>node.type==='button'&&node.props.className?.startsWith('ad-project'))[0];
+  assert.equal(nodes(selection,node=>node.type==='button').length,1,'Icon buttons are siblings, never nested in task selection');
+  assert.equal(h.requests.filter(r=>r.action==='nativeOpenSession'||r.action==='deleteRun').length,0);
+});
+
+await check('another task chat icon targets that task without changing the audit selection',async h=>{
+  const other={sessionId:'other-task',workspace:base.workspace,projectName:'同一项目',createdAt:'2026-01-02',recordCount:1,workpaperCount:0,status:'completed'};
+  await h.setAuditRows([{...other,sessionId:base.sessionId,createdAt:'2026-01-01'},other]);await h.open();
+  const task=nodes(h.tree(),node=>node.props.className==='ad-sidebar-task')[0];assert.ok(task,'Another task must expose its own actions');
+  const chat=nodes(task,node=>node.type==='button'&&node.props['aria-label']==='打开会话')[0];assert.ok(chat);
+  await chat.props.onClick();await h.settle();
+  assert.deepEqual(h.navigation.filter(row=>row[0]==='session'),[['session',other.sessionId]]);
+  assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,base.sessionId);
+  assert.equal(h.requests.filter(request=>request.action==='nativeSession'||request.action==='nativePrompt'||request.action==='deleteRun').length,0);
+});
+
+await check('deleting another sidebar task retains the current unsaved Word and selection',async h=>{
+  const other={sessionId:'other-task',workspace:base.workspace,projectName:'同一项目',createdAt:'2026-01-02',recordCount:1,workpaperCount:0,status:'completed'};
+  await h.setAuditRows([{...other,sessionId:base.sessionId,createdAt:'2026-01-01'},other]);await h.open();await h.click('审计成果');
+  const editor=h.editors.at(-1);editor.change();await h.settle();h.set({confirm:false});h.deletionFailures({nativePanelSwitch:true});
+  const task=nodes(h.tree(),node=>node.props.className==='ad-sidebar-task')[0];assert.ok(task);
+  const remove=nodes(task,node=>node.type==='button'&&node.props['aria-label']==='删除任务')[0];assert.ok(remove);
+  await remove.props.onClick();await h.settle();
+  await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();
+  const deletion=h.requests.find(request=>request.action==='deleteRun');assert.ok(deletion,'Deleting another task must not ask to discard this Word');
+  assert.equal(deletion.body.sessionId,other.sessionId);assert.equal(deletion.body.createdAt,other.createdAt);
+  assert.equal(editor.destroyed,false);assert.equal(editor.dirty,true);assert.equal(h.unload(),true);
+  const state=h.historyActions().hooks.audit.getSnapshot();assert.equal(state.sessionId,base.sessionId);assert.equal(state.view,'word');
+  assert.deepEqual(state.list.map(row=>row.sessionId),[base.sessionId]);
+  assert.equal(h.activePanel(),'audit-desktop','Native archiving must not leave the user on the chat home');
+  assert.equal(h.requests.filter(request=>request.action==='/api/audit-desktop/document'&&request.method==='POST').length,0);
+});
+
+await check('task deletion while browsing references keeps the reference page open',async h=>{
+  await h.open();await h.click('参考库');await h.click('删除任务');h.deletionFailures({nativePanelSwitch:true});
+  await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();
+  const state=h.historyActions().hooks.audit.getSnapshot();assert.equal(state.sessionId,null);assert.equal(state.page,'references');
+  assert.ok(text(h.tree()).includes('参考库模块独立测试'));
+  assert.equal(h.activePanel(),'audit-desktop');
+});
+
+await check('process results and task chat share one round without creating or prompting a session',async h=>{
+  await h.open();
+  for(const label of ['审计过程','审计成果','审计过程'])await h.click(label);
+  const row=nodes(h.tree(),node=>node.type==='button'&&node.props.className?.startsWith('ad-project'))[0];await row.props.onClick();await h.settle();await h.click('打开会话');
+  await h.click('审计成果');
+  assert.equal(h.requests.filter(request=>request.action==='nativeSession'||request.action==='nativePrompt'||request.action==='prepareRun').length,0);
+  assert.equal(h.navigation.filter(row=>row[0]==='newSession').length,0);
+  assert.deepEqual(h.navigation.filter(row=>row[0]==='session'),[['session',base.sessionId]]);
+  assert.ok(h.requests.filter(request=>request.action==='get'||request.action==='session'||request.action==='/api/audit-desktop/document').every(request=>new URL(request.url).searchParams.get('session')===base.sessionId));
+  assert.equal(nodes(h.tree(),n=>n.type==='summary'&&text(n)==='修订审计分析').length,0);
+});
+await check('failed native audit chat restores discarded Word and export never saves abandoned bytes',async h=>{
+  await h.open();await h.click('审计成果');const abandoned=h.editors.at(-1);abandoned.change();await h.settle();
+  h.set({confirm:false,newWorkspaceError:true});await h.click('打开会话');await h.settle();
+  assert.equal(h.requests.filter(request=>request.action==='nativeOpenSession').length,0,'拒绝放弃Word不得切换审计会话');
+  assert.equal(h.navigation.filter(row=>row[0]==='newSession').length,0);
+  assert.equal(abandoned.destroyed,false);assert.equal(h.unload(),true);
+  h.set({confirm:true});await h.click('打开会话');await h.settle();
+  assert.equal(abandoned.destroyed,true,'确认放弃后即使原生打开会话失败也必须销毁未保存编辑器');
+  assert.notEqual(h.editors.at(-1),abandoned);assert.equal(h.editors.at(-1).dirty,false);
+  assert.equal(h.unload(),false);assert.ok(text(h.tree()).includes('合成原生会话打开失败'),'原生打开失败应显示错误');
+  assert.equal(h.navigation.filter(row=>row[0]==='newSession').length,0,'创建失败应留在原页面');
+  await h.click('导出Word');
+  assert.equal(h.requests.filter(request=>request.action==='/api/audit-desktop/document'&&request.method==='POST').length,0,'后续导出不得保存已放弃的Word字节');
+  assert.deepEqual(h.downloads,['审计记录.docx']);
+});
+await check('Panel renders with receiver-dependent native sources and cleans subscriptions',async h=>{
+  assert.equal(text(nodes(h.tree('main'),node=>node.type==='h1')[0]),'发起审计');
+  await h.open();await h.click('审计过程');
+  assert.equal(text(nodes(h.tree('main'),node=>node.type==='h1')[0]),'审计过程');
+  assert.match(nodes(h.tree('main'),node=>node.type==='main')[0].props['aria-label'],/合成项目/);
+  assert.ok(text(h.tree('main')).includes('原 Excel 事项名称'));
+  for(const source of Object.values(h.nativeSources)){assert.ok(source.subscriptions>0);assert.ok(source.listeners.size>0);}
+  h.cleanup();
+  for(const source of Object.values(h.nativeSources))assert.equal(source.listeners.size,0,'卸载应取消原生source订阅');
+});
+await check('business navigation is reachable through one additive native panel entry',async h=>{
+  assert.equal(h.registrations.has('sidebar.panellist'),true,'原生全局侧栏追加审计面板入口');assert.equal(h.registrationSpecs.get('sidebar.panellist').id,'audit-desktop');
+  for(const label of ['发起审计','审计历史','参考库']){assert.equal(nodes(h.tree(),node=>node.type==='button'&&text(node)===label).length,1);await h.click(label);assert.deepEqual(h.navigation.at(-1),['panel','audit-desktop']);}
+});
+await check('same round retains Word type when its task opens native chat',async h=>{
+  await h.open();await h.click('审计成果');
+  const kind=nodes(h.tree(),n=>n.type==='select'&&n.props.value==='record')[0];kind.props.onChange({target:{value:'workpaper'}});await h.settle();
+  await h.click('审计成果');const row=nodes(h.tree(),node=>node.type==='button'&&node.props.className?.startsWith('ad-project'))[0];await row.props.onClick();await h.settle();await h.click('打开会话');
+  assert.deepEqual(h.navigation.at(-1),['session',base.sessionId]);
+  await h.click('审计成果');
+  assert.equal(text(nodes(h.tree('main'),node=>node.type==='h1')[0]),'审计成果');
+  assert.ok(nodes(h.tree(),n=>n.type==='select'&&n.props.value==='workpaper').length);
+  assert.equal(h.requests.filter(request=>request.action==='files').length,0,'已删除资料页不再读取目录分页');
+});
+await check('failed startup survives leaving the form and reuses uploaded receipts session and requestId',async h=>{
+  h.set({promptFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  const first=h.requests.find(request=>request.action==='nativePrompt');assert.ok(first);
+  await h.click('参考库');await h.click('发起审计');assert.ok(h.button('继续上传并开始'));await h.click('继续上传并开始');
+  assert.equal(h.requests.filter(request=>request.action==='nativeSession').length,1);assert.equal(h.requests.filter(request=>request.action==='nativeUpload').length,2);
+  const prompts=h.requests.filter(request=>request.action==='nativePrompt');assert.equal(prompts.length,2);assert.equal(prompts[1].body.requestId,first.body.requestId);assert.deepEqual(prompts[1].body.content,first.body.content);
+  assert.equal(text(nodes(h.tree('main'),node=>node.type==='h1')[0]),'审计过程');
+});
+await check('partial upload retries only missing files after form remount and does not hide the failed step',async h=>{
+  h.set({uploadFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('合成上传失败'));assert.equal(nodes(h.tree(),node=>node.type==='button'&&text(node)==='重新读取').length,1,'错误只在主区显示一次');
+  await h.click('参考库');await h.click('发起审计');assert.ok(text(h.tree()).includes('已上传 1/2 个文件'));
+  await h.click('继续上传并开始');
+  assert.equal(h.requests.filter(request=>request.action==='nativeSession').length,1);
+  assert.equal(h.requests.filter(request=>request.action==='nativeUpload'&&request.body.name==='事项库.xlsx').length,1);
+  assert.equal(h.requests.filter(request=>request.action==='nativeUpload'&&request.body.name==='真实项目.zip').length,2);
+  assert.equal(h.requests.filter(request=>request.action==='nativePrompt').length,1);
+});
+await check('same task selection restores audit page after reference browsing without duplicating the project header',async h=>{
+  await h.open();await h.click('参考库');
+  const row=nodes(h.tree(),n=>n.type==='button'&&n.props.className?.startsWith('ad-project'))[0];await row.props.onClick();await h.settle();
+  assert.equal(text(nodes(h.tree(),n=>n.type==='h1')[0]),'审计过程');
+  assert.equal(nodes(h.tree(),n=>n.type==='h2'&&text(n)==='合成项目').length,0);
+  await h.click('审计成果');assert.equal(nodes(h.tree(),n=>n.type==='summary'&&text(n)==='修订审计分析').length,0);
+  assert.ok(h.editors.length);assert.ok(h.button('保存Word'));assert.ok(h.button('导出Word'));
+});
+
+await check('task deletion is explicit and cancellation never sends a destructive request',async h=>{
+  await h.open();h.button('删除任务').props.onClick();await h.settle();
+  const dialog=deleteDialog(h);assert.ok(dialog);assert.match(text(dialog),/人工编辑的 Word/);assert.match(text(dialog),/无法恢复/);
+  deleteButton(dialog,'取消').props.onClick();await h.settle();assert.equal(deleteDialog(h),undefined);
+  assert.equal(h.requests.filter(request=>request.action==='deleteRun').length,0);
+  assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,base.sessionId);
+});
+await check('failed physical deletion retains the original task dialog and generation for retry',async h=>{
+  await h.open();h.deletionFailures({error:'合成文件占用，未完成删除'});
+  h.button('删除任务').props.onClick();await h.settle();
+  await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();
+  const dialog=deleteDialog(h);assert.ok(dialog);assert.match(text(dialog),/合成文件占用/);
+  const state=h.historyActions().hooks.audit.getSnapshot();assert.equal(state.sessionId,base.sessionId);assert.equal(state.list.length,1);
+  assert.deepEqual(h.requests.find(request=>request.action==='deleteRun').body,{action:'deleteRun',sessionId:base.sessionId,createdAt:'2026-01-01'});
+  assert.equal(deleteButton(dialog,'删除审计任务').props.disabled,false,'Failed deletion can be retried');
+});
+await check('confirmed task deletion locks the modal and removes the task only after server success',async h=>{
+  await h.open();let release;h.deletionFailures({hold:new Promise(resolve=>{release=resolve;})});
+  h.button('删除任务').props.onClick();await h.settle();
+  const pending=deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();
+  let dialog=deleteDialog(h);assert.ok(dialog);assert.ok(deleteButton(dialog,'取消').props.disabled);assert.ok(deleteButton(dialog,'正在删除…').props.disabled);
+  dialog.props.onClose();await h.settle();assert.ok(deleteDialog(h),'Escape/backdrop cannot dismiss an in-flight deletion');
+  assert.equal(h.historyActions().hooks.audit.getSnapshot().list.length,1,'The row remains until complete server deletion');
+  release();await pending;await h.settle();assert.equal(deleteDialog(h),undefined);
+  const state=h.historyActions().hooks.audit.getSnapshot();assert.equal(state.sessionId,null);assert.equal(state.list.length,0);assert.ok(h.workspaceSnapshot.items.length,'Native workspace remains');
+});
+await check('completed physical deletion cannot reappear when the subsequent history refresh fails',async h=>{
+  await h.open();h.button('删除任务').props.onClick();await h.settle();h.deletionFailures({listError:'合成历史刷新失败'});
+  await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();
+  const state=h.historyActions().hooks.audit.getSnapshot();assert.equal(state.list.length,0);assert.equal(state.sessionId,null);assert.match(state.error,/合成历史刷新失败/);
+});
+await check('audit workspace choices use the official default display name without changing identity',async h=>{
+  h.workspaceSnapshot.items.push({workspaceId:'default-id',title:'default-workspace',path:'C:/synthetic/default-workspace',sessionIds:[]},{workspaceId:'named-id',title:'用户项目名称',path:'C:/synthetic/user',sessionIds:[]});
+  await h.settle();const options=nodes(h.tree(),node=>node.type==='option');
+  assert.equal(text(options.find(option=>option.props.value==='default-id')),'默认工作区');
+  assert.equal(text(options.find(option=>option.props.value==='named-id')),'用户项目名称');
+  assert.equal(h.workspaceSnapshot.items.find(item=>item.workspaceId==='default-id').title,'default-workspace','Stored Workspace title remains unchanged');
+});
+await check('physical deletion clears its published audit editor deep link without losing other query values',async h=>{
+  await h.open();h.setRoute(h.route()+'&source=review');h.button('删除任务').props.onClick();await h.settle();
+  await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();assert.equal(h.route(),'#audit-desktop?source=review');
+});
+await check('physical deletion preserves an unrelated native route',async h=>{
+  await h.open();h.setRoute('#settings');h.button('删除任务').props.onClick();await h.settle();
+  await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();assert.equal(h.route(),'#settings');
+});
+assert.ok(checks>0,'At least one requested behavior check must execute.');
+console.log(`client-check: ${checks} passed (VM handlers; not DOM/native E2E)`);

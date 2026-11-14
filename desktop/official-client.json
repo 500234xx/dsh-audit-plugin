@@ -1,0 +1,9 @@
+{
+  "version": "0.2.2-rc.1",
+  "tag": "dsh-v0.2.2-rc.1",
+  "commit": "66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db",
+  "url": "https://download.deepseek.com/desktop/dsh-latest-windows-x64.exe",
+  "filename": "deepseek-harness-0.2.2-rc.1-win-x64.exe",
+  "bytes": 293425336,
+  "sha256": "830947f8996dc05d991ca9133fff4d3400073e47b9cfa6507754867e79482b23"
+}

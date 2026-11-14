@@ -1,0 +1,9 @@
+{
+  "name": "@formulajs/formulajs",
+  "version": "2.9.3",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git@github.com:formulajs/formulajs.git"
+  }
+}

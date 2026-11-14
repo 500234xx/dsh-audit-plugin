@@ -1,0 +1,77 @@
+# 接入依据与接口
+
+审计以独立 TGZ 在未经修改的官方 DSH Desktop `0.2.2-rc.1` 上附加 Host、preset、工具、Skill 和页面；模型由原生DSH配置。原生界面、导航、工作区、会话、工具、设置及账户继续复用，网络接线使用官方Host。本页描述接口与数据边界，实际运行及交付状态见[状态页](../docs/MAINTENANCE.md)。
+
+## 原生接入
+
+| 接缝 | 当前使用方式 |
+|---|---|
+| 插件bundle/preset | `cordis.patch.yml` 正式附加审计插件；原生 `llm-pi-ai` entry 不替换，审计作用域只增加自己的能力 |
+| `sidebar.panellist`、layout/main | 新增唯一“审计”入口及Panel，内部发起/历史/参考库；不覆盖brand、workspaces或conversation渲染 |
+| `uiWorkspace`、sessions、fileUpload | 页面和聊天共用原生Workspace/Session、附件收据、prompt、状态、取消和归档 |
+| 原生 `fileActions` | Word及CSV通过公开文件保存服务导出，原生完成后提示实际路径；取消、浏览器请求与本机已保存分别反馈，不仅发起Blob链接就称成功 |
+| `skills.register` | 在审计scope注册`audit-project`，content直接复用`AUDIT_PROMPT`，不维护第二份方法文本 |
+| `connection.fetch`、原生Connection/Gateway | 相对接口用于上传、下载、客户端资源和流；复用官方Host回环连接，插件不另开监听 |
+| 原生文档预览组件 | 证据弹窗复用同版公开PDF/Excel绘制与原会话文件读取，传递页、表格区域或文本位置；Office统一复用审计既有离线转换链生成PDF，不新增转换器/fallback，不修改官方预览核心 |
+| 模型与compaction | 原生Models维护模型、能力和凭据；预配200000/100000与两项600000ms超时，压缩使用目标官方实现，不继承旧底座额外门控 |
+
+## 业务Fetch协议
+
+以下是通过原生 Connection Fetch 注册的相对接口，不是插件另行提供的服务地址。
+
+```text
+GET /api/audit-desktop/data?action=list
+GET /api/audit-desktop/data?action=get&session=...
+GET /api/audit-desktop/data?action=session&session=...
+GET /api/audit-desktop/data?action=files&session=...&directory=...&offset=0&limit=300
+GET /api/audit-desktop/data?action=references&kind=classification&q=...&offset=0&limit=12&session=...
+GET /api/audit-desktop/data?action=referenceStatus
+GET /api/audit-desktop/data?action=referenceExport&kind=policy
+GET /api/audit-desktop/data?action=launchRecover
+GET /api/audit-desktop/data?action=documentVersions&session=...&kind=record|workpaper
+POST /api/audit-desktop/data {action:'createProject',name}
+POST /api/audit-desktop/data {action:'launchBegin',requestId,title,target,workspacePath?,files:[{name,bytes,role:'items'|'materials'}]}
+POST /api/audit-desktop/data {action:'launchSave',requestId,revision,workspaceId?,fileIndex?,receiptId?}
+POST /api/audit-desktop/data {action:'launchAbandon',requestId,revision}
+POST /api/audit-desktop/data {action:'prepareRun',session,projectName}
+POST /api/audit-desktop/data {action:'deleteRun',sessionId,createdAt}
+POST /api/audit-desktop/data {action:'referenceImport',kind,csv,digest}
+POST /api/audit-desktop/data {action:'referenceUpsert',kind,entry,digest}
+POST /api/audit-desktop/data {action:'referenceRemove',kind,id,digest}
+POST /api/audit-desktop/data {action:'save',sessionId,revision,result}
+POST /api/audit-desktop/data {action:'export',sessionId,revision}
+POST /api/audit-desktop/data {action:'createWordVersion',sessionId,revision,kind,digest}
+POST /api/audit-desktop/data {action:'previewOFD',sessionId,path,page:1}
+GET /api/audit-desktop/download?session=...&kind=record|workpaper&version=<optional-version-id>
+GET /api/audit-desktop/document?session=...&kind=record|workpaper&version=<optional-version-id>
+POST /api/audit-desktop/document?session=...&kind=record|workpaper
+    If-Match: <opened digest>; body: actual DOCX bytes
+```
+
+错误返回结构化code/message及状态码。事项人工save检查revision及冻结事项、核查点、证据回执，允许补建原事项记录和人工问题；参考维护检查digest，DOCX保存检查If-Match，409保留编辑并要求核对。document GET返回ETag及人工修订/来源分析信息；download读取同一DOCX字节。历史version由本任务元数据定位并校验摘要，只读；生成新版同时核对revision与当前DOCX摘要，保留旧稿原始字节后生成新稿。
+
+## 事项登记与证据契约
+
+`registrationItems`在有明确原Excel时调用`itemsFromChecklists`，按原行回填字段和程序核查点；无Excel时用`normalizeRegistrationItems`清洗外部输入，丢弃模型自带points。`AuditService.begin`只通过独立内部可信参数接受冻结定义，普通tool参数不能造点。工具返回`checkpointDefinitions`，每项包含itemId与checkpoints，既有数量概要保持。
+
+`audit_record.checks`逐一给出checkpointId、status、evidenceLinks、gap与checkedScope。索引只指当前record.evidence，不能指finding、其他事项或数组中的任意历史版本；支持和反证标明直接关系。原文依然经receipt/位置/内容或原生视觉调用校验，来源真实不等于语义强相关。finding必须有自己的直接证据，不再回退整个事项。
+
+新任务有pending/blocked时保留阶段记录但不finish全轮完成；missing可形成说明实际已查范围及有限命题的待补结论。旧无points记录保持旧读回，不猜映射。人工证据删除/换序/来源变更须同步调整关联，系统拒绝静默错位。完整字段见[数据模型](../docs/MAINTENANCE.md)。
+
+## 文件、恢复与页面生命周期
+
+原附件按摘要保存本轮副本，`sourcePaths`只作内部精确来源关联，工具只返回项目快照路径。请求别名先核对本轮输入及摘要；未知路径不通过文件名或缓存根放行。成功内容只恢复先前同原件/页/模式/查询/范围错误并保留回执；缺结构化身份的旧报错继续待核对，不从message猜参数清除。
+
+Panel切换由原生插槽及业务导航协调。Word/参考编辑缓冲在普通导航切换时保留；业务切换和显式放弃复用dirty/busy保护，失败保持原页。历史时间只选中任务；页头原生图标分别打开既有会话或确认删除，悬浮及键盘聚焦显示解释。会话归档不隐藏审计任务，不提供移出／恢复历史。事项编辑中打开原文弹窗保留未保存输入，保存后标记人工修订并保护该事项。
+
+单任务 `deleteRun` 同时核对session、固定开始时间与实际工作区；先通过原生归档停止活动并等待空闲，再物理删除该轮快照、记录、成果和人工Word，清理该轮索引。外部原件、原生共享附件、工作区根目录及其他任务不在删除范围。失败保留重试身份，不能只隐藏条目后返回成功；归档恢复不能找回已经删除的审计文件。
+
+每轮目录固定开始时间，run保存输入/回执/异常，result保存分析/点关系/参考快照，两份实际DOCX及documents元数据独立跟踪人工文稿。分析更新不自动写入人工稿；政策/分类维护不改本轮快照。坏一份成果独立提示，不隐藏其他项目。
+
+## 发行与验证
+
+官方签名EXE与审计TGZ分别保留身份。安装工具只安装审计插件，不初始化模型；正常启动不回装、不改写用户设置。模型配置仍在标准llm-pi-ai，密钥仅在原生credentials及受控部署资源中。
+
+对应源码位于交付根目录，保留精确编辑器上游原件、AGPL许可、本地补丁及锁文件。资源白名单、生成的客户端许可索引和实际成品须一致；T071原组件取得/制作链缺口不能用摘要或格式检查替代。项目资料、会话、金标、凭据和内部验证不属于公开源包输入。[历史失败和验收证据](../docs/MAINTENANCE.md)继续保留原身份。
+
+业务实现位置见[源码地图](../docs/MAINTENANCE.md)，重建见[安装说明](INSTALL-OFFLINE.md)，用户操作见[手册](USER-GUIDE.md)。源码/夹具、Windows构建、实际GUI、安装、内网协议与内容质量分别报告，不能将静态接线说明当作任一层验收通过。

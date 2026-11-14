@@ -1,0 +1,9 @@
+{
+  "name": "fast-xml-parser",
+  "version": "5.11.1",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NaturalIntelligence/fast-xml-parser.git"
+  }
+}

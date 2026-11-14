@@ -1,0 +1,10 @@
+{
+  "name": "@deepseek-ai/dsh-api-workspace-controller",
+  "version": "0.2.2-rc.1",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/api/workspace-controller"
+  }
+}

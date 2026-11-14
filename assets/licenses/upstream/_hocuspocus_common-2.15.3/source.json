@@ -1,0 +1,9 @@
+{
+  "name": "@hocuspocus/common",
+  "version": "2.15.3",
+  "tag": "v2.15.3",
+  "commit": "229196774a2e0960b3e1d953687483bdc71bd148",
+  "licenseURL": "https://github.com/ueberdosis/hocuspocus/blob/v2.15.3/LICENSE.md",
+  "packageURL": "https://github.com/ueberdosis/hocuspocus/blob/v2.15.3/packages/common/package.json",
+  "sha256": "dce30f7f8fff923e74d41b44a620714e928dd7708064c807d94f50210a1179d7"
+}

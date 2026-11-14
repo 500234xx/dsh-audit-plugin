@@ -1,0 +1,4 @@
+# Audit adds one business extension. DSH retains its own presets, tools, navigation and settings.
+- insert:
+    - id: audit-desktop
+      name: '@dsh-audit/desktop-plugin'

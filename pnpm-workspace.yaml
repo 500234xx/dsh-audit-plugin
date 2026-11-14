@@ -1,0 +1,2 @@
+patchedDependencies:
+  superdoc@1.46.3: patches/superdoc@1.46.3.patch

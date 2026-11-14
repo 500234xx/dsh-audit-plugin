@@ -1,0 +1,9 @@
+{
+  "name": "lib0",
+  "version": "0.2.119",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dmonad/lib0.git"
+  }
+}

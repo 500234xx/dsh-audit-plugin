@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>cn.dsh.audit</groupId>
+  <artifactId>ofdrw-renderer</artifactId>
+  <version>0.1.0</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.ofdrw</groupId>
+      <artifactId>ofdrw-converter</artifactId>
+      <version>2.4.0</version>
+      <exclusions>
+        <!-- The audit renderer only uses ImageExporter/TextExporter. Keep the
+             unused AGPL iText PDF exporter and non-free JSON.org helper out of
+             both the runtime graph and the shaded delivery. -->
+        <exclusion>
+          <groupId>com.itextpdf</groupId>
+          <artifactId>kernel</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>com.itextpdf</groupId>
+          <artifactId>layout</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>com.itextpdf</groupId>
+          <artifactId>font-asian</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>org.json</groupId>
+          <artifactId>json</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.ofdrw</groupId>
+      <artifactId>ofdrw-layout</artifactId>
+      <version>2.4.0</version>
+    </dependency>
+    <!-- OFDRW's AWT renderer calls the SLF4J API but only obtained it
+         accidentally through the excluded iText branch. Declare the actual
+         runtime contract explicitly. -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+      <version>1.7.36</version>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-nop</artifactId>
+      <version>1.7.36</version>
+      <scope>runtime</scope>
+    </dependency>
+  </dependencies>
+  <build>
+    <finalName>ofdrw-renderer</finalName>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.14.1</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>3.6.1</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals><goal>shade</goal></goals>
+            <configuration>
+              <createDependencyReducedPom>false</createDependencyReducedPom>
+              <shadedArtifactAttached>false</shadedArtifactAttached>
+              <filters>
+                <filter>
+                  <artifact>org.ofdrw:ofdrw-converter</artifact>
+                  <excludes>
+                    <exclude>com/itextpdf/**</exclude>
+                    <exclude>org/ofdrw/converter/ColorConvert.class</exclude>
+                    <exclude>org/ofdrw/converter/ConvertHelper.class</exclude>
+                    <exclude>org/ofdrw/converter/FontLoader.class</exclude>
+                    <exclude>org/ofdrw/converter/ItextMaker*.class</exclude>
+                    <exclude>org/ofdrw/converter/export/PDFExporterIText.class</exclude>
+                    <exclude>org/ofdrw/converter/font/PdfFontWrapper.class</exclude>
+                    <exclude>org/ofdrw/converter/utils/CommonUtil.class</exclude>
+                  </excludes>
+                </filter>
+                <filter>
+                  <artifact>org.ujmp:ujmp-core</artifact>
+                  <excludes>
+                    <exclude>org/ujmp/core/util/JsonUtil.class</exclude>
+                  </excludes>
+                </filter>
+                <filter>
+                  <artifact>*:*</artifact>
+                  <excludes>
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                  </excludes>
+                </filter>
+              </filters>
+              <transformers>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <mainClass>cn.dsh.audit.ofd.RenderMain</mainClass>
+                </transformer>
+              </transformers>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

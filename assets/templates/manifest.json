@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "source": "用户提供的审计记录和审计底稿样式；已整理为标准DOCX，去除样例事实、日期与人员",
+  "files": {
+    "record": {
+      "filename": "record.docx",
+      "sha256": "b83c1b66ed7b61b0dd1caa0c1c67c808f2a1b915ca5668ebbc76a68c4805b1ae"
+    },
+    "workpaper": {
+      "filename": "workpaper.docx",
+      "sha256": "a8821d1f673a0253031a2fb96e59ba1c58befb294294e3230c0ae98ccb39b880"
+    }
+  }
+}

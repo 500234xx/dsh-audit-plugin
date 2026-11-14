@@ -1,0 +1,14 @@
+node_modules/
+lib/
+*.tgz
+runtime/
+components/**/target/
+.runtime-build/
+*.log
+.env
+.env.*
+model-settings.json
+.credentials*
+private/
+evidence/
+*.bundle

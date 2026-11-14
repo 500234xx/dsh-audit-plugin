@@ -1,0 +1,9 @@
+{
+  "name": "xlsx",
+  "version": "0.20.3",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://git.sheetjs.com/SheetJS/sheetjs"
+  }
+}
