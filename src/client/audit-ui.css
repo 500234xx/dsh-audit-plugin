@@ -5,7 +5,7 @@
 .audit-desktop,.ad-sidebar{color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:14px;line-height:22px;box-sizing:border-box}
 .audit-desktop{--ad-line:var(--dsw-alias-border-l2);--ad-soft:var(--dsw-alias-settings-card-fill);height:100%;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:var(--dsw-alias-bg-layer-1);container-type:inline-size;container-name:audit-content}
 .audit-desktop *,.ad-sidebar *{box-sizing:border-box}
-.audit-desktop h1{margin:0;font-size:20px;line-height:28px;font-weight:500}
+.audit-desktop h1{margin:0;font-size:18px;line-height:26px;font-weight:500}
 .audit-desktop h2{font-size:16px;line-height:24px;font-weight:500}
 .audit-desktop h3{font-size:14px;line-height:22px;font-weight:500}
 .audit-desktop p{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -54,7 +54,7 @@
 .ad-reference-search{flex:1 1 260px;display:flex;align-items:center;gap:8px}
 .ad-reference-search input{flex:1;min-width:0}
 .ad-reference-search>button{flex:none}
-.ad-btn,.ad-reference-panel button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:36px;padding:6px 14px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer}
+.ad-btn,.ad-reference-panel button{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:36px;padding:0 14px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer}
 .ad-btn:hover:not(:disabled),.ad-reference-panel button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
 .ad-btn.ad-primary,.ad-reference-panel button.ad-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);border-color:transparent}
 .ad-btn.ad-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
@@ -70,7 +70,8 @@
 .audit-desktop :is(button,input,textarea,select,summary):focus-visible,.ad-sidebar :is(button,input):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .ad-field{display:flex;flex-direction:column;gap:6px;padding:12px 0;min-width:0}
 .ad-field>span{font-size:13px;line-height:20px;font-weight:500}
-.ad-field :is(input,textarea),.audit-desktop select,.ad-reference-panel input:not([type=file]),.ad-reference-panel textarea,.ad-sidebar input{width:100%;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);padding:8px 10px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-settings-card-fill);font:inherit;line-height:22px}
+.ad-field input,.audit-desktop select,.ad-reference-panel input:not([type=file]),.ad-sidebar input{width:100%;height:32px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);padding:0 10px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-settings-card-fill);font:inherit;line-height:22px}
+.ad-field textarea,.ad-reference-panel textarea{width:100%;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);padding:8px 10px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-settings-card-fill);font:inherit;line-height:22px}
 .ad-field textarea{resize:vertical;min-height:80px}
 .audit-desktop summary{font-size:13px;font-weight:500;padding:8px 0;cursor:pointer}
 .ad-message{flex:none;padding:10px 24px;border-bottom:.5px solid var(--ad-line);white-space:pre-wrap}
