@@ -43,7 +43,9 @@ export class LaunchStore {
         if(!current||current.requestId!==requestId)throw new AuditError('LAUNCH_NOT_FOUND','待继续任务已变更',404);
         if(current.revision!==revision)throw new AuditError('LAUNCH_CONFLICT','待继续任务已更新，请重新读取',409);
         const model=patch.model===undefined?current.model:launchModel(patch.model);
-        if(current.model&&JSON.stringify(current.model)!==JSON.stringify(model))throw new AuditError('LAUNCH_MODEL_FROZEN','本次准备任务的模型已确定，如需重选请放弃本次准备；也可在原会话直接调整模型并继续',409);
+        // Before admission the model may follow a catalog change; after the native
+        // prompt is accepted the Session owns the model, so staging must not rewrite it.
+        if(current.sent&&current.model&&JSON.stringify(current.model)!==JSON.stringify(model))throw new AuditError('LAUNCH_MODEL_FROZEN','任务已提交，请在原会话中调整模型；如需其他模型请另起任务',409);
         const next={...current,...patch,...(model?{model}:{}),requestId:current.requestId,sessionId:current.sessionId,version:1 as const,revision:current.revision+1};
         await this.persist(next);return next;
     });}

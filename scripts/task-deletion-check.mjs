@@ -133,8 +133,13 @@ test('the Host waits for native stop settlement and archives before physical del
     launches: new LaunchStore(f.app),
     exporter: new WordExporter('unused-in-this-ordering-fixture', {}),
     checklistCache: new Map(),
+    nativeHeader: AuditDesktop.prototype.nativeHeader,
+    sessionState: AuditDesktop.prototype.sessionState,
+    sessions: { get: () => undefined },
     nativeContext: async () => ({ sessionId: f.run.sessionId, workspace: f.workspace }),
-    ctx: { get: name => name === 'workspaceRegistry' ? { archiveSession: async () => { order.push('archive'); } }
+    ctx: { sessions: { get: () => undefined },
+      get: name => name === 'workspaceRegistry' ? { archiveSession: async () => { order.push('archive'); } }
+      : name === 'sessionPersistence' ? { stat: async () => ({ header: { cwd: f.workspace } }) }
       : name === 'agents' ? { get: () => live } : undefined },
     service: { deleteRun: async (sessionId, createdAt, cleanup) => {
       order.push('delete'); await f.store.deleteRun(sessionId, createdAt, cleanup);
@@ -146,9 +151,54 @@ test('the Host waits for native stop settlement and archives before physical del
   assert.deepEqual(order, ['archive', 'cancel', 'wait']);
   assert.equal(await exists(f.run.directory), true);
   settle();
-  assert.deepEqual(await deletion, { deleted: true, sessionId: f.run.sessionId, archived: true });
+  assert.deepEqual(await deletion, { deleted: true, sessionId: f.run.sessionId, archived: true, sessionPresent: true });
   assert.deepEqual(order, ['archive', 'cancel', 'wait', 'delete']);
   assert.equal(await exists(f.run.directory), false);
+}));
+
+test('deletion still removes audit-owned files when the native conversation is already gone', () => fixture(async f => {
+  const order = [];
+  const host = {
+    runs: f.store,
+    launches: new LaunchStore(f.app),
+    exporter: new WordExporter('unused-in-this-missing-session-fixture', {}),
+    checklistCache: new Map(),
+    nativeHeader: AuditDesktop.prototype.nativeHeader,
+    sessionState: AuditDesktop.prototype.sessionState,
+    ctx: { sessions: { get: () => undefined },
+      get: name => name === 'sessionPersistence' ? { stat: async () => undefined }
+        : name === 'workspaceRegistry' ? { archiveSession: async () => { order.push('archive'); } } : undefined },
+    service: { deleteRun: async (sessionId, createdAt, cleanup) => {
+      order.push('delete'); await f.store.deleteRun(sessionId, createdAt, cleanup);
+    } },
+  };
+  assert.deepEqual(await AuditDesktop.prototype.deleteRun.call(host, f.run.sessionId, f.run.createdAt),
+    { deleted: true, sessionId: f.run.sessionId, archived: false, sessionPresent: false });
+  assert.deepEqual(order, ['delete'], 'A missing Session must not require or attempt native archiving');
+  assert.equal(await exists(f.run.directory), false);
+  assert.equal(await exists(f.run.inputDirectory), false);
+}));
+
+test('deletion proceeds without the native workspace registry instead of reporting a false native outage', () => fixture(async f => {
+  const order = [];
+  const host = {
+    runs: f.store,
+    launches: new LaunchStore(f.app),
+    exporter: new WordExporter('unused-in-this-no-registry-fixture', {}),
+    checklistCache: new Map(),
+    nativeHeader: AuditDesktop.prototype.nativeHeader,
+    sessionState: AuditDesktop.prototype.sessionState,
+    ctx: { sessions: { get: () => undefined },
+      get: name => name === 'sessionPersistence' ? { stat: async () => ({ header: { cwd: f.workspace } }) } : undefined },
+    service: { deleteRun: async (sessionId, createdAt, cleanup) => {
+      order.push('delete'); await f.store.deleteRun(sessionId, createdAt, cleanup);
+    } },
+  };
+  assert.deepEqual(await AuditDesktop.prototype.deleteRun.call(host, f.run.sessionId, f.run.createdAt),
+    { deleted: true, sessionId: f.run.sessionId, archived: false, sessionPresent: true });
+  assert.deepEqual(order, ['delete']);
+  assert.equal(await exists(f.run.directory), false);
+  assert.equal(await exists(f.run.inputDirectory), false);
 }));
 
 test('successful deletion clears only the owner writer recovery siblings and cannot restore its pointer', () => fixture(async f => {

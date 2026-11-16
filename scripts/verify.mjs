@@ -21,11 +21,12 @@ const environment = { ...process.env, DSH_CARRIER_ROOT: carrier,
   NO_PROXY: [process.env.NO_PROXY, '127.0.0.1', 'localhost', '::1'].filter(Boolean).join(',') };
 const sourceCases = [
   ['typecheck', ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', '--noEmit']],
+  ['client-typecheck', ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.client.json', '--noEmit']],
   ['host-build', ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json']],
   ['client-build', ['scripts/build-client.mjs']],
   ...[
     'core-maintenance-check', 'launch-recovery-check', 'archive-limits-check',
-    'release-resource-check',
+    'release-resource-check', 'setup-artifacts-check', 'client-state-check',
     'checklist-snapshot-check', 'begin-reentry-check', 'run-storage-check', 'service-fix-check',
     'document-edit-check', 'manual-review-check', 'evidence-provenance-check', 'evidence-preview-check', 'evidence-injection-check', 'office-preview-check',
     'material-absence-check', 'stop-state-check', 'read-recovery-check', 'native-visual-errors-check', 'checkpoint-evidence-check', 'pdf-assets-check',

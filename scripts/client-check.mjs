@@ -9,6 +9,8 @@ import {createAuditProcess} from '../src/client/audit-process.js';
 import {createAuditTaskDelete} from '../src/client/audit-task-delete.js';
 import {createAuditTaskActions} from '../src/client/audit-task-actions.js';
 import {EVIDENCE_PREVIEW_INJECT} from '../src/client/evidence-preview.js';
+import * as stateModule from '../src/client/state.js';
+import * as errorModule from '../src/client/errors.js';
 import {workspaceDisplayTitle} from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 
 // Portable VM handler/contract regression, not DOM, DOCX fidelity or native E2E.
@@ -20,6 +22,7 @@ const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
 for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
+for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
   {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
@@ -36,7 +39,7 @@ function nodes(node,test){if(node==null||typeof node!=='object')return [];if(Arr
 async function harness(storage={launch:null,accepted:new Set(),receipts:new Set()}){
   const requests=[],navigation=[],registrations=new Map(),registrationSpecs=new Map(),effects=[],hooks=new Map(),intervals=new Set(),windowEvents=new Map(),downloads=[],editors=[],hostCleanups=[],previews=[];
   const nativeFileSaves=[],fileSaveState={status:'saved',error:null};
-  let activeHook,captured,confirm=true,legacy=false,missingResult=false,exportError=false,promptFailures=0,uploadFailures=0,saveError=false,wordLoadFailures=0,newWorkspaceError=false,holdGet,promptAckLoss=false,saveAckLoss=false,navigationProps,auditVisible=true;
+  let activeHook,captured,confirm=true,legacy=false,missingResult=false,exportError=false,promptFailures=0,uploadFailures=0,beginFailures=0,saveError=false,wordLoadFailures=0,newWorkspaceError=false,holdGet,promptAckLoss=false,saveAckLoss=false,navigationProps,auditVisible=true;
   let result=structuredClone(base),live={running:false,pendingSubmissions:[],awaitingFirstTurn:false},nativeSubscriber;
   let nativeList={phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:{id:base.sessionId,running:false}},projectionsBySession:{}};
   let auditRows,selectModelFailures=0,projectFailures=0;
@@ -87,7 +90,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     layout:{selectPanel:id=>{activePanel=id;navigation.push(['panel',id]);}},uiWorkspace:{openSession:async id=>{requests.push({action:'nativeOpenSession',body:{sessionId:id}});if(newWorkspaceError)throw new Error('合成原生会话打开失败');navigation.push(['session',id]);}},
     sidebarRight:{openResource:(...args)=>{navigation.push(['resource',...plain(args)]);}},
     workspaces:{list:workspaceSource,async archiveSession(id){requests.push({action:'nativeArchive',body:{sessionId:id}});if(id==='orphan')throw new Error('原会话不存在');workspaceSnapshot.archivedSessionIds=[...new Set([...workspaceSnapshot.archivedSessionIds,id])];},async unarchiveSession(id){requests.push({action:'nativeUnarchive',body:{sessionId:id}});workspaceSnapshot.archivedSessionIds=workspaceSnapshot.archivedSessionIds.filter(value=>value!==id);}},sessions:{list:sessionSource,refresh:async()=>{},retain:id=>({ready:legacy?Promise.reject(new Error('旧会话不存在')):Promise.resolve({session:{getSnapshot:()=>live},eventSource:{subscribe:fn=>{nativeSubscriber=fn;return()=>{};}}}),release(){navigation.push(['release',id]);}})},
-    remote:{workspace:{create:async payload=>(requests.push({action:'nativeWorkspace',body:plain(payload)}),ok({workspace:{workspaceId:'ws',path:payload.path}}))},session:{create:async payload=>(requests.push({action:'nativeSession',body:plain(payload)}),ok({sessionId:payload.sessionId||'new-session'})),prompt:async payload=>{requests.push({action:'nativePrompt',body:plain(payload)});if(promptFailures-->0)return {ok:false,error:{message:'合成启动失败'}};storage.accepted.add(payload.requestId);if(promptAckLoss){promptAckLoss=false;return {ok:false,error:{message:'合成提交应答丢失'}};}return ok({accepted:true});},cancel:async()=>{live={...live,running:false};nativeSubscriber?.();return ok({});}}},
+    remote:{workspace:{create:async payload=>(requests.push({action:'nativeWorkspace',body:plain(payload)}),ok({workspace:{workspaceId:'ws',path:payload.path}}))},session:{create:async payload=>{requests.push({action:'nativeSession',body:plain(payload)});storage.sessionAvailable=true;return ok({sessionId:payload.sessionId||'new-session'});},prompt:async payload=>{requests.push({action:'nativePrompt',body:plain(payload)});if(promptFailures-->0)return {ok:false,error:{message:'合成启动失败'}};storage.accepted.add(payload.requestId);if(promptAckLoss){promptAckLoss=false;return {ok:false,error:{message:'合成提交应答丢失'}};}return ok({accepted:true});},cancel:async()=>{live={...live,running:false};nativeSubscriber?.();return ok({});}}},
     fileUpload:{upload:async(s,file,name,signal,progress)=>{assert.equal(signal.aborted,false);progress({loaded:file.size,total:file.size});requests.push({action:'nativeUpload',body:{session:s,name}});if(name.endsWith('.zip')&&uploadFailures-->0)return {ok:false,error:{message:'合成上传失败'}};storage.receipts.add('receipt-'+name);return ok({receiptId:'receipt-'+name,file:{}});}},
   };
   context.remote.session.modelCatalog=async()=>ok(plain(modelCatalog));
@@ -96,9 +99,11 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     const u=new URL(url,'http://synthetic'),body=typeof options.body==='string'?JSON.parse(options.body):undefined,action=body?.action||u.searchParams.get('action');
     requests.push({action:action||u.pathname,body:body?plain(body):undefined,method:options.method||'GET',url:u.href,headers:options.headers,bytes:options.body instanceof Uint8Array?Array.from(options.body):undefined});
     const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
-    const recover=()=>{if(!storage.launch)return null;const launch=plain(storage.launch);launch.sent=storage.accepted.has(launch.requestId);launch.missingFiles=[];if(!launch.sent)launch.files.forEach((file,index)=>{if(!storage.receipts.has(file.receiptId)){delete file.receiptId;launch.missingFiles.push(index);}});return launch;};
+    const recover=()=>{if(!storage.launch)return null;const launch=plain(storage.launch);launch.sent=storage.accepted.has(launch.requestId);launch.missingFiles=[];if(storage.sessionAvailable!==undefined)launch.sessionAvailable=storage.sessionAvailable;if(!launch.sent)launch.files.forEach((file,index)=>{if(!storage.receipts.has(file.receiptId)){delete file.receiptId;launch.missingFiles.push(index);}});return launch;};
     if(action==='launchRecover')return json({launch:recover()});
-    if(action==='launchBegin'){storage.launch={version:1,revision:1,requestId:body.requestId,sessionId:'session-'+body.requestId,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,files:body.files,prepared:false,sent:false};return json({launch:storage.launch});}
+    if(action==='launchBegin'){
+      if(beginFailures-->0)return json({error:{code:'LAUNCH_PENDING',message:'合成准备冲突'}},409);
+      storage.launch={version:1,revision:1,requestId:body.requestId,sessionId:'session-'+body.requestId,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,files:body.files,prepared:false,sent:false};return json({launch:storage.launch});}
     if(action==='launchRevise'){
       assert.equal(body.requestId,storage.launch.requestId);assert.equal(body.revision,storage.launch.revision);
       assert.ok(!storage.launch.workspacePath&&!storage.launch.workspaceId&&!storage.launch.prepared&&!storage.launch.sent&&!storage.launch.files.some(file=>file.receiptId||file.attachmentId));
@@ -148,7 +153,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
       return React.createElement('section',{role:'dialog','aria-label':'证据原文'},props.itemTitle,React.createElement('button',{type:'button',onClick:props.onClose},'关闭证据弹窗'));
     }};
   }
-  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:()=>()=>React.createElement('p',{},'参考库模块独立测试'),__AUDIT_WORD_CSS__:'',fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
+  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:()=>()=>React.createElement('p',{},'参考库模块独立测试'),__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
   context.sessions.binding=id=>nativeBindings.get(id);
   const plugin=captured.factory(name=>{
     if(name==='react')return React;
@@ -163,7 +168,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   return {plugin,requests,navigation,registrations,registrationSpecs,downloads,nativeFileSaves,fileSaveState,editors,previews,tree,settle,button,click,field,run,storage,nativeSources:{workspace:workspaceSource,session:sessionSource},
     async open(id=result.sessionId){location.hash='#audit-desktop?session='+encodeURIComponent(id);windowEvents.get('hashchange')();await settle();},
     async poll(){for(const fn of intervals)fn();await settle();},
-    set(values){if('wordLoadFailures'in values)wordLoadFailures=values.wordLoadFailures;if('confirm'in values)confirm=values.confirm;if('legacy'in values)legacy=values.legacy;if('missingResult'in values)missingResult=values.missingResult;if('exportError'in values)exportError=values.exportError;if('saveError'in values)saveError=values.saveError;if('newWorkspaceError'in values)newWorkspaceError=values.newWorkspaceError;if('promptFailures'in values)promptFailures=values.promptFailures;if('uploadFailures'in values)uploadFailures=values.uploadFailures;if('promptAckLoss'in values)promptAckLoss=values.promptAckLoss;if('saveAckLoss'in values)saveAckLoss=values.saveAckLoss;if('holdGet'in values)holdGet=values.holdGet;if(values.result)result=values.result;if(values.live){live=values.live;nativeSubscriber?.();}},
+    set(values){if('beginFailures'in values)beginFailures=values.beginFailures;if('wordLoadFailures'in values)wordLoadFailures=values.wordLoadFailures;if('confirm'in values)confirm=values.confirm;if('legacy'in values)legacy=values.legacy;if('missingResult'in values)missingResult=values.missingResult;if('exportError'in values)exportError=values.exportError;if('saveError'in values)saveError=values.saveError;if('newWorkspaceError'in values)newWorkspaceError=values.newWorkspaceError;if('promptFailures'in values)promptFailures=values.promptFailures;if('uploadFailures'in values)uploadFailures=values.uploadFailures;if('promptAckLoss'in values)promptAckLoss=values.promptAckLoss;if('saveAckLoss'in values)saveAckLoss=values.saveAckLoss;if('holdGet'in values)holdGet=values.holdGet;if(values.result)result=values.result;if(values.live){live=values.live;nativeSubscriber?.();}},
     route:()=>location.hash,setRoute:value=>{location.hash=value;},
     deletionFailures(values){if('error'in values)deleteError=values.error;if('hold'in values)holdDelete=values.hold;if('listError'in values)listError=values.listError;if('nativePanelSwitch'in values)nativeArchivePanelSwitch=values.nativePanelSwitch;},
     activePanel:()=>activePanel,
@@ -207,15 +212,35 @@ await check('failed model selection preserves one prepared session and cannot su
   assert.equal(h.requests.filter(r=>r.action==='nativeSession').length,1);
   assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
 });
-await check('pending model missing from refreshed catalog remains explicitly labelled',async h=>{
+await check('pending model missing from refreshed catalog stays visible and reselectable before admission',async h=>{
   h.set({promptFailures:1});const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
   h.setModels({default:{provider:'other',model:'other'},groups:[{id:'other',name:'其他',models:[{id:'other',name:'other'}]}],failures:[]});
   await h.click('参考库');await h.click('发起审计');
   const select=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
-  const option=nodes(select,n=>n.type==='option'&&n.props.value===select.props.value)[0];
-  assert.ok(option,'冻结模型不在目录时仍须显示真实选择');assert.match(text(option),/qwen36-27b/);
-  assert.equal(option.props.disabled,true);assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
+  assert.equal(select.props.value,'','失效模型不得继续作为可提交值');
+  assert.equal(Boolean(select.props.disabled),false,'未提交的任务必须允许重新选择模型');
+  const placeholder=nodes(select,n=>n.type==='option'&&n.props.value==='')[0];
+  assert.match(text(placeholder),/原模型已不可用/);
+  const option=nodes(select,n=>n.type==='option'&&n.props.value===JSON.stringify(['audit-intranet','qwen36-27b']))[0];
+  assert.ok(option,'仍须显示原模型身份供用户识别');assert.match(text(option),/qwen36-27b/);
+  assert.equal(option.props.disabled,true);assert.ok(text(h.tree()).includes('原审计模型已不在当前模型列表中'));
+  assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
+});
+await check('prepared task can replace a vanished model and retry without duplicating receipts or identity',async h=>{
+  h.set({promptFailures:1});const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  h.setModels({default:{provider:'other',model:'other'},groups:[{id:'other',name:'其他',models:[{id:'other',name:'other'}]}],failures:[]});
+  await h.click('参考库');await h.click('发起审计');
+  const select=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
+  select.props.onChange({target:{value:JSON.stringify(['other','other'])}});await h.settle();
+  await h.click('继续上传并开始');
+  const modelSave=h.requests.filter(r=>r.action==='launchSave'&&r.body.model).at(-1);
+  assert.deepEqual(modelSave.body.model,{provider:'other',model:'other'});
+  assert.equal(h.requests.filter(r=>r.action==='nativeSelectModel').at(-1).body.model,'other');
+  const prompts=h.requests.filter(r=>r.action==='nativePrompt');assert.equal(prompts.length,2);
+  assert.equal(prompts[1].body.sessionId,prompts[0].body.sessionId);assert.equal(prompts[1].body.requestId,prompts[0].body.requestId);
+  assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,2,'Replacing a model must not re-upload admitted receipts');
 });
 await check('failed run opens its original chat for model change without resubmitting',async h=>{
   h.run.status='failed';h.set({live:{running:false,lastAgentError:'no API key'}});await h.open();
@@ -299,6 +324,27 @@ await check('host restart restores original pending identity and requires origin
     fresh.field('补选 事项库.xlsx').props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});fresh.field('补选 真实项目.zip').props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await fresh.settle();await fresh.click('继续上传并开始');
     const second=fresh.requests.find(request=>request.action==='nativePrompt').body;
     assert.equal(second.requestId,first.requestId);assert.equal(second.sessionId,first.sessionId);assert.equal(fresh.requests.filter(row=>row.action==='nativeSession').length,0);assert.equal(fresh.requests.filter(row=>row.action==='nativeUpload').length,2);
+  }finally{fresh.cleanup();}
+});
+await check('missing native conversation is recreated for the same staged task and lost receipts are re-requested',async h=>{
+  h.set({promptFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  const first=h.requests.find(request=>request.action==='nativePrompt').body,launch=plain(h.storage.launch);
+  h.storage.receipts.clear();h.storage.sessionAvailable=false;
+  const fresh=await harness(h.storage);try{
+    assert.ok(text(fresh.tree()).includes('原会话记录已不存在'),'恢复时必须说明原生会话缺失');
+    assert.ok(fresh.field('补选 事项库.xlsx'));assert.ok(fresh.field('补选 真实项目.zip'));
+    fresh.field('补选 事项库.xlsx').props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});
+    fresh.field('补选 真实项目.zip').props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await fresh.settle();
+    await fresh.click('继续上传并开始');
+    const sessions=fresh.requests.filter(request=>request.action==='nativeSession');
+    assert.equal(sessions.length,1,'缺失的原生会话必须用原身份重建一次');
+    assert.equal(sessions[0].body.sessionId,launch.sessionId);
+    assert.ok(fresh.requests.filter(request=>request.action==='nativeWorkspace').length>=1,'工作区注册也要重新核对');
+    assert.equal(fresh.requests.filter(request=>request.action==='nativeUpload').length,2,'原会话丢失后上传收据必须重新提交附件');
+    const second=fresh.requests.find(request=>request.action==='nativePrompt').body;
+    assert.equal(second.sessionId,first.sessionId);assert.equal(second.requestId,first.requestId);
+    assert.equal(fresh.storage.launch.requestId,launch.requestId);assert.equal(fresh.storage.launch.sessionId,launch.sessionId);
   }finally{fresh.cleanup();}
 });
 await check('lost prompt acknowledgement recovers native admission without a second model submission',async h=>{
@@ -387,7 +433,7 @@ await check('single audit entry with native services and preserved tool renderin
   await h.click('参考库');assert.ok(text(h.tree()).includes('参考库模块独立测试'));
 });
 await check('old results remain readable/exportable when native session and run are absent',async h=>{
-  h.set({legacy:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('原会话不可用'));assert.ok(h.button('导出Word'));assert.ok(h.editors.length);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);await h.click('审计过程');assert.ok(text(h.tree()).includes('等待读取上传的事项库 Excel。'));
+  h.set({legacy:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('原会话记录已不存在'));assert.ok(text(h.tree()).includes('仍可查看本机审计成果'));assert.ok(h.button('导出Word'));assert.ok(h.editors.length);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);await h.click('审计过程');assert.ok(text(h.tree()).includes('等待读取上传的事项库 Excel。'));
 });
 await check('new unregistered run shows preparation without false missing-result error',async h=>{
   h.set({missingResult:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('审计记录保存后'));assert.ok(!text(h.tree()).includes('尚无记录'));
@@ -498,13 +544,22 @@ await check('task icons belong to the sidebar task and never the content heading
 
 await check('another task chat icon targets that task without changing the audit selection',async h=>{
   const other={sessionId:'other-task',workspace:base.workspace,projectName:'同一项目',createdAt:'2026-01-02',recordCount:1,workpaperCount:0,status:'completed'};
+  h.setCatalog({phase:'ready',ids:[base.sessionId,other.sessionId],byId:{[base.sessionId]:{id:base.sessionId,running:false},[other.sessionId]:{id:other.sessionId,running:false}},projectionsBySession:{}});
   await h.setAuditRows([{...other,sessionId:base.sessionId,createdAt:'2026-01-01'},other]);await h.open();
   const task=nodes(h.tree(),node=>node.props.className==='ad-sidebar-task')[0];assert.ok(task,'Another task must expose its own actions');
-  const chat=nodes(task,node=>node.type==='button'&&node.props['aria-label']==='打开会话')[0];assert.ok(chat);
+  const chat=nodes(task,node=>node.type==='button'&&node.props['aria-label']==='打开会话')[0];assert.ok(chat);assert.equal(chat.props.disabled,false);
   await chat.props.onClick();await h.settle();
   assert.deepEqual(h.navigation.filter(row=>row[0]==='session'),[['session',other.sessionId]]);
   assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,base.sessionId);
   assert.equal(h.requests.filter(request=>request.action==='nativeSession'||request.action==='nativePrompt'||request.action==='deleteRun').length,0);
+});
+await check('removed native conversation disables its chat action instead of failing on click',async h=>{
+  const other={sessionId:'orphan-task',workspace:base.workspace,projectName:'同一项目',createdAt:'2026-01-02',recordCount:1,workpaperCount:0,status:'completed'};
+  await h.setAuditRows([{...other,sessionId:base.sessionId,createdAt:'2026-01-01'},other]);await h.open();
+  const task=nodes(h.tree(),node=>node.props.className==='ad-sidebar-task'&&node.props['data-session-id']==='orphan-task')[0];assert.ok(task);
+  const chat=nodes(task,node=>node.type==='button'&&node.props['aria-label']==='打开会话')[0];assert.ok(chat);
+  assert.equal(chat.props.disabled,true,'原会话缺失时不得提供会失败的打开入口');
+  assert.equal(h.requests.filter(request=>request.action==='nativeOpenSession').length,0);
 });
 
 await check('deleting another sidebar task retains the current unsaved Word and selection',async h=>{
@@ -640,7 +695,7 @@ await check('confirmed task deletion locks the modal and removes the task only a
 await check('completed physical deletion cannot reappear when the subsequent history refresh fails',async h=>{
   await h.open();h.button('删除任务').props.onClick();await h.settle();h.deletionFailures({listError:'合成历史刷新失败'});
   await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();
-  const state=h.historyActions().hooks.audit.getSnapshot();assert.equal(state.list.length,0);assert.equal(state.sessionId,null);assert.match(state.error,/合成历史刷新失败/);
+  const state=h.historyActions().hooks.audit.getSnapshot();assert.equal(state.list.length,0);assert.equal(state.sessionId,null);assert.match(state.syncError,/合成历史刷新失败/);
 });
 await check('audit workspace choices use the official default display name without changing identity',async h=>{
   h.workspaceSnapshot.items.push({workspaceId:'default-id',title:'default-workspace',path:'C:/synthetic/default-workspace',sessionIds:[]},{workspaceId:'named-id',title:'用户项目名称',path:'C:/synthetic/user',sessionIds:[]});
@@ -656,6 +711,73 @@ await check('physical deletion clears its published audit editor deep link witho
 await check('physical deletion preserves an unrelated native route',async h=>{
   await h.open();h.setRoute('#settings');h.button('删除任务').props.onClick();await h.settle();
   await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();assert.equal(h.route(),'#settings');
+});
+await check('background refresh failures never replace a foreground action error',async h=>{
+  await h.open();await h.click('审计成果');h.editors.at(-1).change();h.set({saveError:true});await h.settle();
+  await h.click('导出Word');assert.ok(text(h.tree()).includes('合成Word冲突'),'foreground error is visible');
+  h.deletionFailures({listError:'合成历史刷新失败'});await h.poll();
+  const state=h.historyActions().hooks.audit.getSnapshot();
+  assert.match(state.error,/合成Word冲突/,'background refresh must not clobber the action error');
+  assert.match(state.syncError,/合成历史刷新失败/,'background failure gets its own channel');
+  assert.ok(text(h.tree()).includes('合成Word冲突'));assert.ok(text(h.tree()).includes('合成历史刷新失败'));
+  h.deletionFailures({listError:''});await h.poll();
+  assert.equal(h.historyActions().hooks.audit.getSnapshot().syncError,'','sync channel clears after recovery');
+});
+await check('clicking the active navigation entry clears stale messages',async h=>{
+  await h.open();await h.click('审计成果');h.editors.at(-1).change();h.set({saveError:true});await h.settle();await h.click('导出Word');
+  assert.ok(text(h.tree()).includes('合成Word冲突'));
+  await h.click('审计成果');
+  const state=h.historyActions().hooks.audit.getSnapshot();
+  assert.equal(state.error,'');assert.equal(state.notice,'');assert.ok(!text(h.tree()).includes('合成Word冲突'));
+});
+await check('a deep link arriving while a destructive action is busy is refused without desynchronising the URL',async h=>{
+  await h.open();h.button('删除任务').props.onClick();await h.settle();
+  let release;const hold=new Promise(resolve=>{release=resolve;});h.deletionFailures({hold});
+  const deletion=deleteButton(deleteDialog(h),'删除审计任务').props.onClick();
+  await h.open('another-task');
+  const state=h.historyActions().hooks.audit.getSnapshot();
+  assert.equal(state.notice,'当前操作尚未完成，已保留原来的审计任务。');
+  assert.match(h.route(),new RegExp(encodeURIComponent(base.sessionId).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')),'route is restored to the still-open task');
+  release();await deletion;await h.settle();
+});
+await check('evidence preview closes when the user leaves the task view',async h=>{
+  await h.open();await h.click('查看证据（3）');
+  assert.ok(nodes(h.tree(),node=>node.type==='section'&&node.props.role==='dialog'&&node.props['aria-label']==='证据原文').length);
+  await h.click('参考库');
+  const state=h.historyActions().hooks.audit.getSnapshot();
+  assert.equal(state.preview,null);assert.equal(nodes(h.tree(),node=>node.type==='section'&&node.props['aria-label']==='证据原文').length,0);
+});
+await check('a failed preparation is not retried merely by remounting the start page',async h=>{
+  h.set({beginFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('合成准备冲突'));assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,1);
+  await h.click('参考库');await h.click('发起审计');
+  assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,1,'remount must not auto-retry a user-triggered failure');
+  assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,0);
+});
+await check('a failed Word reload does not loop on the same revision and an explicit retry recovers',async h=>{
+  await h.open();await h.click('审计成果');
+  const loads=()=>h.requests.filter(row=>row.action==='/api/audit-desktop/document'&&row.method==='GET').length;
+  assert.equal(loads(),1);
+  h.set({wordLoadFailures:1,result:{...structuredClone(base),revision:8}});await h.poll();
+  assert.equal(loads(),2,'the newer analysis revision triggers exactly one reload');assert.ok(text(h.tree()).includes('合成Word读取失败'));
+  await h.poll();await h.poll();
+  assert.equal(loads(),2,'same-revision failure must not auto-loop document requests');
+  await h.click('重新读取');
+  assert.equal(loads(),3);assert.equal(h.editors.length,2);
+});
+await check('a failed preparation keeps an explicit start affordance instead of stranding the form',async h=>{
+  h.set({beginFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('合成准备冲突'));assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,1);
+  const start=h.button('开始审计');assert.equal(start.props.disabled,false,'complete form must remain startable after a failed attempt');
+  await h.click('开始审计');
+  assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,2);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
+});
+await check('opening a task asks for one workspace recovery scan and polling never repeats it',async h=>{
+  const recoveries=()=>h.requests.filter(row=>row.action==='session'&&String(row.url).includes('recover=1')).length;
+  await h.open();assert.equal(recoveries(),1,'the explicit open asks the host to restore the index once');
+  await h.poll();await h.poll();assert.equal(recoveries(),1,'six-second polling must not rescan the workspace every tick');
 });
 assert.ok(checks>0,'At least one requested behavior check must execute.');
 console.log(`client-check: ${checks} passed (VM handlers; not DOM/native E2E)`);

@@ -12,7 +12,7 @@ let tree=Dialog({task,busy:false,error:'',onClose:()=>actions.push('cancel'),onC
 assert.equal(tree.type,Modal,'The confirmation must use the official DSH Modal');
 assert.equal(tree.props.open,true);
 assert.match(text(tree),/合成测试项目/);
-for(const fact of ['审计资料','审计记录','审计成果','人工编辑的 Word','无法恢复','关联会话将归档','工作区目录','外部原件'])assert.ok(text(tree).includes(fact),'Deletion scope must explicitly include '+fact);
+for(const fact of ['审计资料','审计记录','审计成果','人工编辑的 Word','无法恢复','如原会话仍存在','原会话已不存在时不影响删除','工作区目录','外部原件'])assert.ok(text(tree).includes(fact),'Deletion scope must explicitly include '+fact);
 let cancel=nodes(tree,node=>node.type==='button'&&node.children.includes('取消'))[0];
 let confirm=nodes(tree,node=>node.type==='button'&&node.children.includes('删除审计任务'))[0];
 assert.equal(cancel.props['data-modal-autofocus'],true,'Safe cancellation is focused initially');

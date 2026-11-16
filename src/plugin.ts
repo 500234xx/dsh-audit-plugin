@@ -10,13 +10,13 @@ import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection';
 import { homedir } from 'node:os';
 import { join, basename, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, stat, realpath } from 'node:fs/promises';
+import { mkdir, stat, realpath, readdir } from 'node:fs/promises';
 import { AuditService, normalizeRegistrationItems, qualityWarnings } from './core/service.js';
 import { References } from './core/references.js';
 import { WordExporter } from './core/exporter.js';
 import { AuditError, array, int, object, safeName, text, hash, existingInside, inside, isMissing, KeyedWrites } from './core/util.js';
-import { RunStore, type Run, type RunRequest } from './core/runs.js';
-import { LaunchStore, recoverLaunch, declaredChecklistPaths, type Launch } from './core/launches.js';
+import { RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core/runs.js';
+import { LaunchStore, recoverLaunch, declaredChecklistPaths, requestWasAccepted, type Launch } from './core/launches.js';
 import { captureChecklist, bindChecklistItems, itemsFromChecklists, selectedChecklistSources, freezeChecklistScope, validateChecklistScope, type ChecklistSnapshot } from './core/checklist.js';
 import { DocumentReader, type ReadOptions } from './io/reader.js';
 import { runtimePaths } from './io/process.js';
@@ -25,6 +25,8 @@ import type { Item, SessionContext } from './core/types.js';
 export interface Config {
     dataRoot?: string;
     runtimeRoot?: string;
+    /** Project root scanned once at startup to restore runs whose index was lost. */
+    workspaceRoot?: string;
 }
 declare module '@deepseek-ai/cordis' {
     interface Context {
@@ -50,7 +52,16 @@ export class AuditDesktop extends Service {
         await this.refs.load();
         this.runs = new RunStore(root);
         this.launches = new LaunchStore(root);
-        await this.runs.load();
+        // The local index can be lost with a profile reset while 审计成果 remains.
+        // Scan only the plugin's own bounded project root; per-run identity is still
+        // verified by RunStore before any pointer is recreated.
+        const workspaceRoot = this.config.workspaceRoot ?? join(homedir(), 'Documents', '审计工作区');
+        const workspaces = await auditWorkspaceRoots(workspaceRoot).catch(error => {
+            // An unreadable project root must degrade history, not disable the plugin.
+            this.ctx.logger.warn(`审计工作区扫描失败（${workspaceRoot}）：${error instanceof Error ? error.message : String(error)}`);
+            return [];
+        });
+        await this.runs.load(workspaces);
         this.service = new AuditService(root, this.refs, this.runs);
         this.registerRunLifecycle();
         this.reader = new DocumentReader(runtimePaths(runtime));
@@ -234,27 +245,58 @@ export class AuditDesktop extends Service {
     async ensureRun(ctx: SessionContext, name = '') {
         return this.runs.ensure(ctx, name, this.refs.snapshot());
     }
-    /** Archive through native services and wait for real quiescence before deleting audit-owned files. */
-    async deleteRun(sessionId: string, createdAt: string): Promise<{ deleted: true; sessionId: string; archived: true }> {
+    /**
+     * Delete one audit task even when its native Session is gone. The run directory
+     * is the durable owner of the task; a Session is only a companion whose workspace
+     * must match when it still exists. Archiving is best-effort for that reason.
+     */
+    async deleteRun(sessionId: string, createdAt: string): Promise<{ deleted: true; sessionId: string; archived: boolean; sessionPresent: boolean }> {
         const run = await this.runs.deletionTarget(sessionId, createdAt);
-        const context = await this.nativeContext(sessionId);
-        if (await realpath(context.workspace) !== await realpath(run.workspace))
-            throw new AuditError('RUN_WORKSPACE_CONFLICT', '原生会话与审计任务不属于同一工作区，未执行删除', 409);
-        const registry = this.ctx.get('workspaceRegistry');
-        if (!registry) throw new AuditError('NATIVE_UNAVAILABLE', '原生工作区服务不可用，未执行删除', 503);
+        const header = await this.nativeHeader(sessionId).catch(() => undefined);
+        if (header?.cwd) {
+            const native = await realpath(header.cwd).catch(() => undefined);
+            const owned = await realpath(run.workspace).catch(() => resolve(run.workspace));
+            if (native && native !== owned)
+                throw new AuditError('RUN_WORKSPACE_CONFLICT', '原生会话与审计任务不属于同一工作区，未执行删除', 409);
+        }
         const id = sessionId as SessionId;
-        await registry.archiveSession(id, { stopActivity: true });
+        const state = await this.sessionState(sessionId);
+        let archived = false;
+        // Archiving is a companion bookmark, not a prerequisite. When the registry
+        // is unavailable we still stop a live Agent below and delete the run.
+        const registry = this.ctx.get('workspaceRegistry');
+        if (state !== 'missing' && registry) {
+            try {
+                await registry.archiveSession(id, { stopActivity: true });
+                archived = true;
+            } catch (error) {
+                // A Session removed between the probe and the archive call is already
+                // effectively archived; audit-owned files must still be cleaned up.
+                if (!(error instanceof Error && error.name === 'WorkspaceUnknownSessionError')) throw error;
+            }
+        }
         const live = this.ctx.get('agents')?.get(id);
         if (live) { live.cancel({ kind: 'user' }); await live.whenIdle(); }
         await this.exporter.cleanupTask(sessionId, async () => {
             await this.service.deleteRun(sessionId, createdAt, async () => { await this.launches.deleteSession(sessionId); });
         });
         for (const key of this.checklistCache.keys()) if (key.startsWith(sessionId + '\0')) this.checklistCache.delete(key);
-        return { deleted: true, sessionId, archived: true };
+        return { deleted: true, sessionId, archived, sessionPresent: state !== 'missing' };
+    }
+    /** Live or persisted native header; a removed Session is not a storage fault. */
+    private async nativeHeader(sessionId: string, signal?: AbortSignal) {
+        return nativeHeaderOf(this.ctx, sessionId, signal);
+    }
+    /** Distinguish a definitively removed Session from a storage fault that must surface. */
+    private async sessionState(sessionId: string): Promise<'present' | 'missing' | 'unknown'> {
+        if (this.ctx.sessions?.get?.(sessionId as SessionId)) return 'present';
+        const persistence = this.ctx.get('sessionPersistence');
+        if (!persistence) return 'unknown';
+        try { return (await persistence.stat(sessionId as SessionId))?.header ? 'present' : 'missing'; }
+        catch { return 'unknown'; }
     }
     async nativeContext(sessionId: string, signal?: AbortSignal): Promise<SessionContext> {
-        const id = sessionId as SessionId;
-        const header = this.ctx.sessions.get(id)?.header ?? (await this.ctx.get('sessionPersistence')?.stat(id, { signal }))?.header;
+        const header = await this.nativeHeader(sessionId, signal);
         if (!header?.cwd) throw new AuditError('NO_WORKSPACE', '请先选择原生会话的项目工作区');
         return { sessionId, workspace: header.cwd };
     }
@@ -273,10 +315,27 @@ export class AuditDesktop extends Service {
         // native receipt checks retain Agent scope without requiring its preset to inject fileUploads.
         return agent?.ctx.get('fileUploads')?.resolve(agent,receiptId as never);
     }
-    private async launchRecovery():Promise<(Launch&{missingFiles:number[]})|null> {
+    private async launchRecovery():Promise<(Launch&{missingFiles:number[];sessionAvailable?:boolean})|null> {
         const launch=await this.launches.read();if(!launch)return null;
         const events=await this.launchEvents(launch.sessionId);
-        return recoverLaunch(launch,{events,resolveReceipt:receiptId=>this.resolveLaunchReceipt(launch.sessionId,receiptId)});
+        // Before preparation no Session is expected; only a lost prepared Session is news.
+        const state=launch.prepared?await this.sessionState(launch.sessionId):'unknown';
+        const recovered=await recoverLaunch(launch,{events,resolveReceipt:receiptId=>this.resolveLaunchReceipt(launch.sessionId,receiptId)});
+        return {...recovered, ...(state==='unknown'?{}:{sessionAvailable:state==='present'})};
+    }
+    /**
+     * Staging-only admission probe. Editing or abandoning an unsubmitted preparation
+     * must not fail just because the native event log is temporarily unreadable; the
+     * persisted `sent` flag is the conservative fallback in that case.
+     */
+    private async launchAdmission():Promise<{launch:Launch;sent:boolean}> {
+        const launch=await this.launches.read();
+        if(!launch)throw new AuditError('LAUNCH_NOT_FOUND','待继续任务已变更',404);
+        try{return {launch,sent:requestWasAccepted(launch.requestId,await this.launchEvents(launch.sessionId))};}
+        catch(error){
+            if(error instanceof AuditError&&error.code==='NATIVE_UNAVAILABLE')return {launch,sent:launch.sent};
+            throw error;
+        }
     }
     async sourceSnapshot(ctx: SessionContext, path: string): Promise<string> {
         const run = await this.ensureRun(ctx);
@@ -481,9 +540,22 @@ export class AuditDesktop extends Service {
                 if (action === 'session') {
                     try {
                         const sid = text(url.searchParams.get('session'), 'session', true), loaded = this.ctx.sessions.get(sid as SessionId);
-                        try{const context=await this.nativeContext(sid,request.signal);await this.runs.recoverWorkspace(context.workspace);}
-                        catch(error){if(!(error instanceof AuditError&&error.code==='NO_WORKSPACE'))throw error;}
-                        const run = loaded ? await this.runs.reconcileVisualErrors(sid, loaded.snapshotEvents()) ?? await this.runs.read(sid) : await this.runs.read(sid);
+                        let recovered = false;
+                        // Explicit opens ask for one workspace scan; the six-second poll
+                        // must not re-read every run directory on each tick.
+                        if (url.searchParams.get('recover') === '1') {
+                            try{const context=await this.nativeContext(sid,request.signal);await this.runs.recoverWorkspace(context.workspace);recovered=true;}
+                            catch(error){if(!(error instanceof AuditError&&error.code==='NO_WORKSPACE'))throw error;}
+                        }
+                        const readRun = () => loaded ? this.runs.reconcileVisualErrors(sid, loaded.snapshotEvents()).then(value => value ?? this.runs.read(sid)) : this.runs.read(sid);
+                        let run;
+                        try { run = await readRun(); }
+                        catch (error) {
+                            if (!(error instanceof AuditError && error.code === 'RUN_NOT_FOUND') || recovered) throw error;
+                            try{const context=await this.nativeContext(sid,request.signal);await this.runs.recoverWorkspace(context.workspace);}
+                            catch(recoverError){if(!(recoverError instanceof AuditError&&recoverError.code==='NO_WORKSPACE'))throw recoverError;}
+                            run = await readRun();
+                        }
                         const result = await this.service.get(sid).catch(error => { if (error instanceof AuditError && error.code === 'NOT_FOUND') return null; throw error; });
                         const originalItems = await this.checklistsForRun(run, result?.items || [], request.signal);
                         return json({ run, checklists: originalItems.checklists, checklistWarnings: originalItems.warnings });
@@ -536,15 +608,15 @@ export class AuditDesktop extends Service {
                 return json({launch:{...saved,missingFiles:recovery.missingFiles}});
             }
             if(action==='launchRevise'){
-                const recovery=await this.launchRecovery();
-                if(recovery?.sent)throw new AuditError('LAUNCH_ACCEPTED','任务已进入原生会话，请从审计历史继续',409);
+                const admission=await this.launchAdmission();
+                if(admission.sent)throw new AuditError('LAUNCH_ACCEPTED','任务已进入原生会话，请从审计历史继续',409);
                 return json({launch:await this.launches.revise(text(v.requestId,'requestId',true,200),int(v.revision,0,Number.MAX_SAFE_INTEGER),v)});
             }
             if(action==='launchAbandon'){
-                const recovery=await this.launchRecovery();
-                if(!recovery||recovery.requestId!==v.requestId)throw new AuditError('LAUNCH_NOT_FOUND','待继续任务已变更',404);
-                if(recovery.sent)throw new AuditError('LAUNCH_ACCEPTED','任务已进入原生会话，请从审计历史继续；不能放弃已提交任务',409);
-                await this.launches.abandon(recovery.requestId,int(v.revision,0,Number.MAX_SAFE_INTEGER));
+                const admission=await this.launchAdmission();
+                if(admission.launch.requestId!==text(v.requestId,'requestId',true,200))throw new AuditError('LAUNCH_NOT_FOUND','待继续任务已变更',404);
+                if(admission.sent)throw new AuditError('LAUNCH_ACCEPTED','任务已进入原生会话，请从审计历史继续；不能放弃已提交任务',409);
+                await this.launches.abandon(admission.launch.requestId,int(v.revision,0,Number.MAX_SAFE_INTEGER));
                 return json({abandoned:true});
             }
             if (action === 'createProject') {
@@ -582,9 +654,7 @@ export class AuditDesktop extends Service {
             const sid = text(v.sessionId, 'sessionId', true), revision = int(v.revision, 0, Number.MAX_SAFE_INTEGER);
             if (action === 'previewOFD' || action === 'previewOffice') {
                 request.signal.throwIfAborted();
-                const id = sid as SessionId;
-                const header = this.ctx.sessions.get(id)?.header
-                    ?? (await this.ctx.get('sessionPersistence')?.stat(id, { signal: request.signal }))?.header;
+                const header = await nativeHeaderOf(this.ctx, sid, request.signal);
                 if (!header?.cwd)
                     throw new AuditError('NO_WORKSPACE', '请在原生DSH中为原会话选择工作目录');
                 const workspace = await realpath(header.cwd);
@@ -624,10 +694,22 @@ export class AuditDesktop extends Service {
             throw new AuditError('UNKNOWN_ACTION', '未知操作');
         }
         catch (e) {
-            const error = e instanceof AuditError ? e : new AuditError('IO_ERROR', e instanceof Error ? e.message : String(e), 500);
-            return json({ error: { code: error.code, message: error.message } }, error.status);
+            if (e instanceof AuditError) return json({ error: { code: e.code, message: e.message } }, e.status);
+            const message = e instanceof Error ? e.message : String(e);
+            // Native session-manager wording is an implementation detail; surface the
+            // durable-run truth instead of a raw UUID-bearing exception.
+            if (/unknown session|no such session|sessions\.retain/i.test(message))
+                return json({ error: { code: 'SESSION_UNAVAILABLE', message: '原会话记录已不存在（可能已被清理）；仍可查看本机审计成果。' } }, 404);
+            return json({ error: { code: 'IO_ERROR', message } }, 500);
         }
     }
+}
+/** Shared live-or-persisted header lookup; host fixtures may call the route directly. */
+async function nativeHeaderOf(ctx: Context, sessionId: string, signal?: AbortSignal) {
+    const id = sessionId as SessionId;
+    const live = ctx.sessions?.get?.(id)?.header;
+    if (live) return live;
+    return (await ctx.get('sessionPersistence')?.stat(id, { signal }))?.header;
 }
 function referenceKind(value: unknown): 'policy' | 'classification' {
     if (value !== 'policy' && value !== 'classification') throw new AuditError('INVALID_KIND', '参考资料种类无效');

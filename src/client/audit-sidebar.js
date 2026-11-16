@@ -53,7 +53,9 @@ export function createAuditSidebar(React, TaskActions, icons) {
                     h('strong',{className:'ad-task-date'},timestamp.day,timestamp.time?h('time',{dateTime:run.createdAt},timestamp.time):null),
                     h('span',{className:'ad-task-counts',title:total ? recordCount+'/'+total+' 个登记事项有记录，'+workpaperCount+' 份底稿' : undefined},counts),
                     h('small',{className:'ad-task-state','data-running':execution.canStop||undefined},execution.label)),
-                  TaskActions?h(TaskActions,{task:{...run,projectName:project.title},busy:s.busy||s.referenceBusy,onChat,onDelete:onDeleteTask}):null),
+                  TaskActions?h(TaskActions,{task:{...run,projectName:project.title,
+                    chatUnavailable:sessions.phase==='ready'&&!(sessions.ids||[]).includes(run.sessionId)&&!(selected&&s.live)},
+                    busy:s.busy||s.referenceBusy,onChat,onDelete:onDeleteTask}):null),
                 selected?h('div',{className:'ad-sidebar-context','aria-label':'本次审计功能'},
                   button('审计过程',()=>onNavigate({page:'results',view:'review'}),s.page==='results'&&s.view==='review'),
                   button('审计成果',()=>onNavigate({page:'results',view:'word'}),s.page==='results'&&s.view==='word')):null);

@@ -40,6 +40,8 @@ async function fixture(operation, work) {
     // Only native archive admission is a boundary fixture; all audit writes/deletion/Word methods are real.
     const registry = { archiveSession: async id => { archived.push(id); } };
     const host = { runs, launches, service, exporter, checklistCache: new Map(),
+      nativeHeader: AuditDesktop.prototype.nativeHeader,
+      sessionState: AuditDesktop.prototype.sessionState,
       nativeContext: async () => sc,
       ctx: { get: name => name === 'workspaceRegistry' || name === 'workspaces' ? registry : undefined } };
     await work({ root, workspace, original, runs, service, exporter, host, sc, run, other, archived });
@@ -91,7 +93,7 @@ for (const operation of ['open', 'export', 'save', 'new-version']) {
     assert.equal(first, 'word-writer-queued', 'Deletion must join the owner Word writer before claiming physical deletion completed');
     assert.equal(wordResult.status, 'fulfilled', `The admitted ${operation} must finish before physical cleanup: ${wordResult.reason?.message || ''}`);
     assert.equal(deleteResult.status, 'fulfilled', deleteResult.reason?.message);
-    assert.deepEqual(deleteResult.value, { deleted: true, sessionId: f.sc.sessionId, archived: true });
+    assert.deepEqual(deleteResult.value, { deleted: true, sessionId: f.sc.sessionId, archived: true, sessionPresent: true });
     assert.deepEqual(f.archived, [f.sc.sessionId]);
     assert.equal(await exists(f.run.directory), false);
     assert.equal(await exists(join(f.run.directory,'文稿历史')),false,'Retained historical DOCX belongs to the deleted task');

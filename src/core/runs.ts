@@ -46,8 +46,17 @@ export class RunStore {
                 directories.set(run.sessionId, run.directory);
             } catch (e) { warnings.push(`有一次审计无法读取（${name}）：${e instanceof Error ? e.message : String(e)}`); }
         }
-        this.directories = directories; this.deletions = deletions; this.warnings = warnings;
-        for (const workspace of [...new Set(workspaces)]) await this.recoverWorkspace(workspace);
+        // Recovery warnings describe durable history, not this particular pointer read.
+        // `list()` reloads pointers frequently, so retain them across reloads.
+        const recovered = this.warnings.filter(warning => warning.startsWith('工作区 ') || warning.startsWith('成果目录 '));
+        this.directories = directories; this.deletions = deletions; this.warnings = [...new Set([...warnings, ...recovered])];
+        for (const workspace of [...new Set(workspaces)]) {
+            // One unreadable project must not prevent the remaining history from loading.
+            try { await this.recoverWorkspace(workspace); }
+            catch (error) {
+                if (!isMissing(error)) this.warnings.push(`工作区 ${basename(workspace)} 未恢复索引：${error instanceof Error ? error.message : String(error)}`);
+            }
+        }
     }
     /** Only caller-supplied native workspace roots are searched; run payloads never supply scan roots. */
     async recoverWorkspace(workspace: string): Promise<void> {
@@ -457,6 +466,11 @@ export class RunStore {
             if (changed) await this.persist(run);
         });
     }
+}
+/** Immediate project directories under the plugin-owned audit root; missing root is empty. */
+export async function auditWorkspaceRoots(root: string): Promise<string[]> {
+    const entries = await readdir(root, { withFileTypes: true }).catch(error => { if (isMissing(error)) return []; throw error; });
+    return entries.filter(entry => entry.isDirectory()).map(entry => join(root, entry.name));
 }
 async function fileDigest(path: string): Promise<string> {
     const digest = createHash('sha256'); for await (const chunk of createReadStream(path)) digest.update(chunk); return digest.digest('hex');
