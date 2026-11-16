@@ -15,7 +15,7 @@ import { AuditService, normalizeRegistrationItems, qualityWarnings } from './cor
 import { References } from './core/references.js';
 import { WordExporter } from './core/exporter.js';
 import { AuditError, array, int, object, safeName, text, hash, existingInside, inside, isMissing, KeyedWrites } from './core/util.js';
-import { RunStore, type Run, type RunRequest } from './core/runs.js';
+import { RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core/runs.js';
 import { LaunchStore, recoverLaunch, declaredChecklistPaths, requestWasAccepted, type Launch } from './core/launches.js';
 import { captureChecklist, bindChecklistItems, itemsFromChecklists, selectedChecklistSources, freezeChecklistScope, validateChecklistScope, type ChecklistSnapshot } from './core/checklist.js';
 import { DocumentReader, type ReadOptions } from './io/reader.js';
@@ -56,9 +56,11 @@ export class AuditDesktop extends Service {
         // Scan only the plugin's own bounded project root; per-run identity is still
         // verified by RunStore before any pointer is recreated.
         const workspaceRoot = this.config.workspaceRoot ?? join(homedir(), 'Documents', '审计工作区');
-        const workspaces = await readdir(workspaceRoot, { withFileTypes: true })
-            .then(entries => entries.filter(entry => entry.isDirectory()).map(entry => join(workspaceRoot, entry.name)))
-            .catch(error => { if (isMissing(error)) return []; throw error; });
+        const workspaces = await auditWorkspaceRoots(workspaceRoot).catch(error => {
+            // An unreadable project root must degrade history, not disable the plugin.
+            this.ctx.logger.warn(`审计工作区扫描失败（${workspaceRoot}）：${error instanceof Error ? error.message : String(error)}`);
+            return [];
+        });
         await this.runs.load(workspaces);
         this.service = new AuditService(root, this.refs, this.runs);
         this.registerRunLifecycle();
@@ -248,7 +250,7 @@ export class AuditDesktop extends Service {
      * is the durable owner of the task; a Session is only a companion whose workspace
      * must match when it still exists. Archiving is best-effort for that reason.
      */
-    async deleteRun(sessionId: string, createdAt: string): Promise<{ deleted: true; sessionId: string; archived: boolean }> {
+    async deleteRun(sessionId: string, createdAt: string): Promise<{ deleted: true; sessionId: string; archived: boolean; sessionPresent: boolean }> {
         const run = await this.runs.deletionTarget(sessionId, createdAt);
         const header = await this.nativeHeader(sessionId).catch(() => undefined);
         if (header?.cwd) {
@@ -279,7 +281,7 @@ export class AuditDesktop extends Service {
             await this.service.deleteRun(sessionId, createdAt, async () => { await this.launches.deleteSession(sessionId); });
         });
         for (const key of this.checklistCache.keys()) if (key.startsWith(sessionId + '\0')) this.checklistCache.delete(key);
-        return { deleted: true, sessionId, archived };
+        return { deleted: true, sessionId, archived, sessionPresent: state !== 'missing' };
     }
     /** Live or persisted native header; a removed Session is not a storage fault. */
     private async nativeHeader(sessionId: string, signal?: AbortSignal) {
@@ -696,7 +698,7 @@ export class AuditDesktop extends Service {
             const message = e instanceof Error ? e.message : String(e);
             // Native session-manager wording is an implementation detail; surface the
             // durable-run truth instead of a raw UUID-bearing exception.
-            if (/unknown session|no such session|sessions\.retain|session\b.*\bnot found/i.test(message))
+            if (/unknown session|no such session|sessions\.retain/i.test(message))
                 return json({ error: { code: 'SESSION_UNAVAILABLE', message: '原会话记录已不存在（可能已被清理）；仍可查看本机审计成果。' } }, 404);
             return json({ error: { code: 'IO_ERROR', message } }, 500);
         }

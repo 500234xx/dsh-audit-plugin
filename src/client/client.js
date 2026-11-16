@@ -54,7 +54,9 @@ window.__ModuleLoader__.load({
         if(selected)clearHistorySelection(state.page);
         viewContexts.delete(task.sessionId);
         commit({deleteTask:null,deleteError:'',list:state.list.filter(run=>run.sessionId!==task.sessionId),...(state.start.attempt?.sessionId===task.sessionId?{start:startDefaults()}:{}),
-          notice:deleted.archived===false?'审计任务已删除；原会话记录已不存在。':'审计任务已删除；关联会话已归档。'});
+          notice:deleted.archived===false
+            ? deleted.sessionPresent===true?'审计任务已删除；原生会话仍存在，但未能归档。':'审计任务已删除；原会话记录已不存在。'
+            :'审计任务已删除；关联会话已归档。'});
         await refresh();
         // Native archiving can reset the main panel when its active conversation is removed.
         ctx.layout.selectPanel(PANEL);
@@ -77,10 +79,20 @@ window.__ModuleLoader__.load({
     const startDefaults=()=>defaultStart(state);
     // Editing a field is a new attempt; a previous action error must not survive it.
     // `auto` is only passed from an explicit user selection, never from a mount effect.
-    function updateStart(patch,auto=false){commit({...startPatch(state,patch),error:''});if(auto)queueMicrotask(maybeAutoStart);}
-    function maybeAutoStart(){
-      if(state.busy||modelLoading||!canAutoStart(state.start)||!catalogModel(state.start.model))return;
-      void startAudit();
+    function updateStart(patch,auto=false){commit({...startPatch(state,patch),error:''});if(auto)queueMicrotask(requestAutoStart);}
+    function requestAutoStart(){
+      const s=state.start;
+      if(state.busy||!canAutoStart(s))return;
+      if(s.model&&catalogModel(s.model)){if(s.autoPending)updateStart({autoPending:false});void startAudit();return;}
+      // Files are complete but the catalog is still arriving; remember one pending start.
+      if(modelLoading&&!s.autoPending)updateStart({autoPending:true});
+    }
+    function resumeAutoStart(){
+      const s=state.start;
+      if(!s.autoPending)return;
+      if(state.busy||!canAutoStart(s)){updateStart({autoPending:false});return;}
+      if(s.model&&catalogModel(s.model)){updateStart({autoPending:false});void startAudit();return;}
+      if(!modelLoading)updateStart({autoPending:false});
     }
     const canReviseStart=attempt=>!attempt||!(attempt.workspacePath||attempt.workspaceId||attempt.prepared||attempt.sent||attempt.files.some(file=>file.receiptId||file.attachmentId));
     const modelKey=selection=>selection?JSON.stringify([selection.provider,selection.model]):'';
@@ -92,7 +104,12 @@ window.__ModuleLoader__.load({
         modelCatalog=remoteValue(await ctx.remote.session.modelCatalog());
         if(!state.start.model&&catalogModel(modelCatalog.default))updateStart({model:clone(modelCatalog.default)});
       }catch(error){modelError='模型列表读取失败：'+describe(error);}
-      finally{modelLoading=false;commit({});}
+      finally{
+        modelLoading=false;commit({});
+        // Files may have been chosen before the catalog arrived. Only an explicit
+        // pending selection starts here; a plain remount must not retry a failure.
+        queueMicrotask(resumeAutoStart);
+      }
     }
     async function recoverStart(force=false){
       const {launch}=await api({action:'launchRecover'});
@@ -174,15 +191,19 @@ window.__ModuleLoader__.load({
       commit(taskOpenPatch(sessionId, context));
       const ticket = ++requestNumber;
       const busy = beginBusy('读取中');
-      commit({ error: '', notice: '' });
       try {
         await retainSession(sessionId).catch(error=>commit({nativeSessionError:sessionFailure(error)}));
-        const run = await api({action:'session',session:sessionId,recover:'1'}).catch(error=>{if(['NOT_FOUND','RUN_NOT_FOUND'].includes(error.code))return {run:null};throw error;});
+        const run = await api({action:'session',session:sessionId,recover:'1'}).catch(error=>{
+          if(['NOT_FOUND','RUN_NOT_FOUND','SESSION_UNAVAILABLE'].includes(error.code)){
+            if(error.code==='SESSION_UNAVAILABLE')commit({nativeSessionError:sessionFailure(error)});
+            return {run:null};
+          }
+          throw error;
+        });
         const value = await api({ action: 'get', session: sessionId }).catch(error=>{if(error.code==='NOT_FOUND')return {result:null,warnings:[]};throw error;});
         if (ticket !== requestNumber) return;
         if(!run.run&&!value.result){
-          clearHistorySelection('results');
-          commit({notice:'该审计任务在本机已不存在，可能已被删除或清理。'});
+          clearHistorySelection('results','该审计任务在本机已不存在，可能已被删除或清理。');
           await refresh();
           return;
         }
@@ -242,10 +263,10 @@ window.__ModuleLoader__.load({
       catch (error) { commit({ error: displayError(error) }); }
       finally { endBusy(busy); }
     }
-    function clearHistorySelection(page='results'){
+    function clearHistorySelection(page='results',notice=''){
       rememberView();requestNumber++;stopEvents?.();stopEvents=null;retained?.release();retained=null;
       updateAuditRoute(null);
-      commit(clearTaskPatch(page));
+      commit({...clearTaskPatch(page),...(notice?{notice}:{})});
       ctx.layout.selectPanel(PANEL);
     }
     function exportDocuments() {
@@ -435,6 +456,7 @@ window.__ModuleLoader__.load({
               updateStart({packages:files,...(!name.trim()&&files[0]?{name:files[0].name.replace(/\.(zip|rar)$/i,'')}:{})},true);
             }})])),
         progress || !attempt ? h('p',{className:'ad-start-status',role:'status','aria-live':'polite'},progress||'事项库和资料包选齐后自动开始审计。') : null,
+        !attempt&&library&&packages.length?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:Boolean(state.busy)||!catalogModel(model)},'开始审计'),h(Button,{onClick:()=>updateStart({library:null,packages:[]})},'清空选择')):null,
         attempt&&!attempt.sent?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:attempt.files.some((file,index)=>!file.receiptId&&!attempt.browserFiles[index])},'继续上传并开始'),h(Button,{onClick:abandonStart},'放弃本次准备')):null);
     }
     function WordEditor({sessionId,kind}){
@@ -467,7 +489,12 @@ window.__ModuleLoader__.load({
             if(!response.ok||value.error)throw new Error(value.error?.message||'Word保存失败');etag=response.headers.get('etag')||value.digest;if(active)commit({documentMeta:value,notice:'Word已保存，导出使用此文件。'});
           }});
           if(!active){handle.destroy();return;}word=handle;loadedRevision.current=targetRevision;commit({wordLoading:false});
-        })().catch(error=>{if(active&&!controller.signal.aborted){failedRevision.current=targetRevision;commit({error:describe(error),wordLoading:false});}});
+        })().catch(error=>{if(active&&!controller.signal.aborted){
+          failedRevision.current=targetRevision;
+          // A background reload must not replace a foreground action error.
+          const message=describe(error);
+          commit(state.error?{syncError:'Word加载失败：'+message,wordLoading:false}:{error:message,wordLoading:false});
+        }});
         return()=>{active=false;controller.abort();handle?.destroy();if(word===handle)word=undefined;};
       },[sessionId,kind,version,reload,state.wordGeneration]);
       return h('section',{className:'ad-word'},versions.length?h('label',{className:'ad-word-versions'},h('span',null,'文稿版本'),h('select',{'aria-label':'文稿版本',value:version,disabled:Boolean(state.busy)||state.wordLoading,onChange:event=>navigate({wordVersion:event.target.value})},h('option',{value:''},'当前文稿'),...versions.map(entry=>h('option',{key:entry.id,value:entry.id},entry.fileName)))):null,
@@ -583,7 +610,7 @@ window.__ModuleLoader__.load({
       const protect=event=>{if(state.wordDirty||referenceState().dirty){event.preventDefault();event.returnValue='';}};
       const follow=()=>{if(!/^#audit-desktop(?:\?|$)/.test(location.hash))return;ctx.layout.selectPanel(PANEL);const id=new URLSearchParams(location.hash.split('?')[1]||'').get('session');if(id&&state.result?.sessionId!==id)void open(id);};
       window.addEventListener('beforeunload',protect);window.addEventListener('hashchange',follow);window.addEventListener('popstate',follow);
-      ctx.effect(()=>{void ctx.sessions.refresh().catch(error=>commit({notice:'原生会话状态暂不可读：'+describe(error)}));void refresh();void recoverStart().catch(error=>commit({error:'准备状态暂不可读，请先核对审计历史：'+describe(error)}));
+      ctx.effect(()=>{void ctx.sessions.refresh().catch(error=>commit({notice:'原生会话状态暂不可读：'+describe(error)}));void refresh();void recoverStart().catch(error=>commit({syncError:'准备状态暂不可读，请先核对审计历史：'+describe(error)}));
         const timer=setInterval(()=>{void (async()=>{
           await refresh();
           try{await pollSelected();}

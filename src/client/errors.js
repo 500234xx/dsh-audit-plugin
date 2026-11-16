@@ -18,15 +18,17 @@ export function describeError(error) {
  */
 export function sessionFailure(error) {
   const text = describeError(error);
-  if (/unknown session|not found|不存在|no such session/i.test(text))
+  const code = /** @type {ErrorLike} */ (error)?.code;
+  if (code === 'SESSION_UNAVAILABLE' || /unknown session|not found|不存在|no such session/i.test(text))
     return '原会话记录已不存在（可能已被清理）；仍可查看本机审计成果。';
   return '原会话暂时不可用；仍可查看本机审计成果。' + (text && !/sessions\.retain/i.test(text) ? '（' + text + '）' : '');
 }
 
 /** @param {unknown} error */
 export function displayError(error) {
-  if (/** @type {ErrorLike} */ (error)?.code === 'NO_WORKSPACE')
-    return '原会话未绑定项目工作区；请先在 DSH 会话中选择工作区后重试。';
+  const code = /** @type {ErrorLike} */ (error)?.code;
+  if (code === 'NO_WORKSPACE') return '原会话未绑定项目工作区；请先在 DSH 会话中选择工作区后重试。';
+  if (code === 'SESSION_UNAVAILABLE') return sessionFailure(error);
   return describeError(error);
 }
 

@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import {
-  createInitialState, defaultStart, taskOpenPatch, taskMissingPatch, clearTaskPatch,
+  createInitialState, defaultStart, taskOpenPatch, clearTaskPatch,
   navigatedPatch, canAutoStart, startPatch,
 } from '../src/client/state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from '../src/client/errors.js';
@@ -22,8 +22,6 @@ assert.equal(opened.sessionId, 'session-1'); assert.equal(opened.page, 'results'
 assert.equal(opened.wordKind, 'workpaper'); assert.equal(opened.wordVersion, 'v2');
 assert.equal(opened.preview, null); assert.equal(opened.run, null); assert.equal(opened.result, null);
 
-const missing = taskMissingPatch();
-assert.equal(missing.page, 'results'); assert.equal(missing.sessionId, null); assert.equal(missing.result, null); assert.equal(missing.preview, null);
 const cleared = clearTaskPatch('references');
 assert.equal(cleared.page, 'references'); assert.equal(cleared.sessionId, null); assert.equal(cleared.wordDirty, false);
 
@@ -50,6 +48,7 @@ assert.match(sessionFailure(new Error('sessions.retain: unknown session session-
 assert.ok(!sessionFailure(new Error('sessions.retain: unknown session session-73ac')).includes('session-73ac'));
 assert.match(sessionFailure(new Error('temporary failure')), /原会话暂时不可用.*temporary failure/);
 assert.match(displayError(Object.assign(new Error('x'), { code: 'NO_WORKSPACE' })), /未绑定项目工作区/);
+assert.match(displayError(Object.assign(new Error('x'), { code: 'SESSION_UNAVAILABLE' })), /原会话记录已不存在/);
 assert.equal(displayError(new Error('other')), 'other');
 assert.match(deleteFailure(Object.assign(new Error('x'), { code: 'RUN_WORKSPACE_CONFLICT' })), /工作区记录不一致/);
 assert.match(deleteFailure(new Error('EPERM: operation not permitted')), /文件正被其他程序占用/);

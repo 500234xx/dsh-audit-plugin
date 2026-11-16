@@ -766,6 +766,14 @@ await check('a failed Word reload does not loop on the same revision and an expl
   await h.click('重新读取');
   assert.equal(loads(),3);assert.equal(h.editors.length,2);
 });
+await check('a failed preparation keeps an explicit start affordance instead of stranding the form',async h=>{
+  h.set({beginFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('合成准备冲突'));assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,1);
+  const start=h.button('开始审计');assert.equal(start.props.disabled,false,'complete form must remain startable after a failed attempt');
+  await h.click('开始审计');
+  assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,2);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
+});
 await check('opening a task asks for one workspace recovery scan and polling never repeats it',async h=>{
   const recoveries=()=>h.requests.filter(row=>row.action==='session'&&String(row.url).includes('recover=1')).length;
   await h.open();assert.equal(recoveries(),1,'the explicit open asks the host to restore the index once');

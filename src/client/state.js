@@ -8,7 +8,7 @@
 /**
  * @typedef {{ provider:string, model:string, reasoningEffort?:string }} ModelSelection
  * @typedef {{ target:string, name:string, library:File|null, packages:File[], model:ModelSelection|null,
- *   attempt:any|null, started:boolean, progress:string }} StartState
+ *   attempt:any|null, started:boolean, progress:string, autoPending:boolean }} StartState
  * @typedef {{ page:'start'|'results'|'references', view:'review'|'word', wordKind:'record'|'workpaper',
  *   wordVersion:string, wordGeneration:number, sessionId:string|null, run:any|null, live:any|null,
  *   stoppingSession:string|null, checklists:any[], checklistWarnings:string[], wordDirty:boolean,
@@ -32,13 +32,13 @@ export function createInitialState() {
     nativeSessionError: '', deleteTask: null, deleteError: '',
     referenceKind: 'policy', referencePath: '', referenceVersion: 0,
     expandedProjects: {}, referenceDirty: false, referenceBusy: false,
-    start: { target: 'new', name: '', library: null, packages: [], model: null, attempt: null, started: false, progress: '' },
+    start: { target: 'new', name: '', library: null, packages: [], model: null, attempt: null, started: false, progress: '', autoPending: false },
   };
 }
 
 /** @param {AuditState} state @returns {StartState} */
 export function defaultStart(state) {
-  return { target: 'new', name: '', library: null, packages: [], model: state.start.model || null, attempt: null, started: false, progress: '' };
+  return { target: 'new', name: '', library: null, packages: [], model: state.start.model || null, attempt: null, started: false, progress: '', autoPending: false };
 }
 
 /**
@@ -53,15 +53,6 @@ export function taskOpenPatch(sessionId, context) {
     page: 'results', view: context.view, wordKind: context.wordKind, wordVersion: context.wordVersion || '',
     sessionId, run: null, live: null, result: null, checklists: [], checklistWarnings: [],
     wordDirty: false, documentMeta: null, nativeSessionError: '', preview: null, error: '', notice: '',
-  };
-}
-
-/** The task vanished locally: return to history without a half-selected task. */
-export function taskMissingPatch() {
-  return {
-    page: 'results', sessionId: null, run: null, live: null, result: null,
-    checklists: [], checklistWarnings: [], wordDirty: false, documentMeta: null,
-    nativeSessionError: '', preview: null, wordVersion: '', exported: null, warnings: [],
   };
 }
 

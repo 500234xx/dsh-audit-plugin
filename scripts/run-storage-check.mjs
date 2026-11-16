@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import JSZip from 'jszip';
-import { RunStore } from '../lib/core/runs.js';
+import { RunStore, auditWorkspaceRoots } from '../lib/core/runs.js';
 import { extractArchive } from '../lib/io/archives.js';
 const root = await mkdtemp(join(tmpdir(), 'audit-run-storage-'));
 let checks = 0;
@@ -76,6 +76,11 @@ try {
     await assert.rejects(extractArchive(archive, unmarked, {}), e => e.code === 'ARCHIVE_DESTINATION_MISMATCH');
     assert.equal(await readFile(join(unmarked, '原件.txt'), 'utf8'), '不可删除');
     assert.ok((await stat(archive)).size > 0);
+  });
+  await check('startup workspace discovery returns only immediate project directories and tolerates a missing root', async () => {
+    const base = join(root, 'projects'); await mkdir(join(base, '项目甲'), { recursive: true }); await writeFile(join(base, '说明.txt'), 'x');
+    assert.deepEqual(await auditWorkspaceRoots(base), [join(base, '项目甲')]);
+    assert.deepEqual(await auditWorkspaceRoots(join(root, 'missing-root')), []);
   });
   console.log(JSON.stringify({ checks, failures: 0 }));
 } finally { await rm(root, { recursive: true, force: true }); }

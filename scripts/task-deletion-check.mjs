@@ -151,7 +151,7 @@ test('the Host waits for native stop settlement and archives before physical del
   assert.deepEqual(order, ['archive', 'cancel', 'wait']);
   assert.equal(await exists(f.run.directory), true);
   settle();
-  assert.deepEqual(await deletion, { deleted: true, sessionId: f.run.sessionId, archived: true });
+  assert.deepEqual(await deletion, { deleted: true, sessionId: f.run.sessionId, archived: true, sessionPresent: true });
   assert.deepEqual(order, ['archive', 'cancel', 'wait', 'delete']);
   assert.equal(await exists(f.run.directory), false);
 }));
@@ -173,7 +173,7 @@ test('deletion still removes audit-owned files when the native conversation is a
     } },
   };
   assert.deepEqual(await AuditDesktop.prototype.deleteRun.call(host, f.run.sessionId, f.run.createdAt),
-    { deleted: true, sessionId: f.run.sessionId, archived: false });
+    { deleted: true, sessionId: f.run.sessionId, archived: false, sessionPresent: false });
   assert.deepEqual(order, ['delete'], 'A missing Session must not require or attempt native archiving');
   assert.equal(await exists(f.run.directory), false);
   assert.equal(await exists(f.run.inputDirectory), false);
@@ -195,7 +195,7 @@ test('deletion proceeds without the native workspace registry instead of reporti
     } },
   };
   assert.deepEqual(await AuditDesktop.prototype.deleteRun.call(host, f.run.sessionId, f.run.createdAt),
-    { deleted: true, sessionId: f.run.sessionId, archived: false });
+    { deleted: true, sessionId: f.run.sessionId, archived: false, sessionPresent: true });
   assert.deepEqual(order, ['delete']);
   assert.equal(await exists(f.run.directory), false);
   assert.equal(await exists(f.run.inputDirectory), false);
