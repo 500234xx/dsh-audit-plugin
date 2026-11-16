@@ -87,7 +87,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     layout:{selectPanel:id=>{activePanel=id;navigation.push(['panel',id]);}},uiWorkspace:{openSession:async id=>{requests.push({action:'nativeOpenSession',body:{sessionId:id}});if(newWorkspaceError)throw new Error('合成原生会话打开失败');navigation.push(['session',id]);}},
     sidebarRight:{openResource:(...args)=>{navigation.push(['resource',...plain(args)]);}},
     workspaces:{list:workspaceSource,async archiveSession(id){requests.push({action:'nativeArchive',body:{sessionId:id}});if(id==='orphan')throw new Error('原会话不存在');workspaceSnapshot.archivedSessionIds=[...new Set([...workspaceSnapshot.archivedSessionIds,id])];},async unarchiveSession(id){requests.push({action:'nativeUnarchive',body:{sessionId:id}});workspaceSnapshot.archivedSessionIds=workspaceSnapshot.archivedSessionIds.filter(value=>value!==id);}},sessions:{list:sessionSource,refresh:async()=>{},retain:id=>({ready:legacy?Promise.reject(new Error('旧会话不存在')):Promise.resolve({session:{getSnapshot:()=>live},eventSource:{subscribe:fn=>{nativeSubscriber=fn;return()=>{};}}}),release(){navigation.push(['release',id]);}})},
-    remote:{workspace:{create:async payload=>(requests.push({action:'nativeWorkspace',body:plain(payload)}),ok({workspace:{workspaceId:'ws',path:payload.path}}))},session:{create:async payload=>(requests.push({action:'nativeSession',body:plain(payload)}),ok({sessionId:payload.sessionId||'new-session'})),prompt:async payload=>{requests.push({action:'nativePrompt',body:plain(payload)});if(promptFailures-->0)return {ok:false,error:{message:'合成启动失败'}};storage.accepted.add(payload.requestId);if(promptAckLoss){promptAckLoss=false;return {ok:false,error:{message:'合成提交应答丢失'}};}return ok({accepted:true});},cancel:async()=>{live={...live,running:false};nativeSubscriber?.();return ok({});}}},
+    remote:{workspace:{create:async payload=>(requests.push({action:'nativeWorkspace',body:plain(payload)}),ok({workspace:{workspaceId:'ws',path:payload.path}}))},session:{create:async payload=>{requests.push({action:'nativeSession',body:plain(payload)});storage.sessionAvailable=true;return ok({sessionId:payload.sessionId||'new-session'});},prompt:async payload=>{requests.push({action:'nativePrompt',body:plain(payload)});if(promptFailures-->0)return {ok:false,error:{message:'合成启动失败'}};storage.accepted.add(payload.requestId);if(promptAckLoss){promptAckLoss=false;return {ok:false,error:{message:'合成提交应答丢失'}};}return ok({accepted:true});},cancel:async()=>{live={...live,running:false};nativeSubscriber?.();return ok({});}}},
     fileUpload:{upload:async(s,file,name,signal,progress)=>{assert.equal(signal.aborted,false);progress({loaded:file.size,total:file.size});requests.push({action:'nativeUpload',body:{session:s,name}});if(name.endsWith('.zip')&&uploadFailures-->0)return {ok:false,error:{message:'合成上传失败'}};storage.receipts.add('receipt-'+name);return ok({receiptId:'receipt-'+name,file:{}});}},
   };
   context.remote.session.modelCatalog=async()=>ok(plain(modelCatalog));
@@ -96,7 +96,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     const u=new URL(url,'http://synthetic'),body=typeof options.body==='string'?JSON.parse(options.body):undefined,action=body?.action||u.searchParams.get('action');
     requests.push({action:action||u.pathname,body:body?plain(body):undefined,method:options.method||'GET',url:u.href,headers:options.headers,bytes:options.body instanceof Uint8Array?Array.from(options.body):undefined});
     const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
-    const recover=()=>{if(!storage.launch)return null;const launch=plain(storage.launch);launch.sent=storage.accepted.has(launch.requestId);launch.missingFiles=[];if(!launch.sent)launch.files.forEach((file,index)=>{if(!storage.receipts.has(file.receiptId)){delete file.receiptId;launch.missingFiles.push(index);}});return launch;};
+    const recover=()=>{if(!storage.launch)return null;const launch=plain(storage.launch);launch.sent=storage.accepted.has(launch.requestId);launch.missingFiles=[];if(storage.sessionAvailable!==undefined)launch.sessionAvailable=storage.sessionAvailable;if(!launch.sent)launch.files.forEach((file,index)=>{if(!storage.receipts.has(file.receiptId)){delete file.receiptId;launch.missingFiles.push(index);}});return launch;};
     if(action==='launchRecover')return json({launch:recover()});
     if(action==='launchBegin'){storage.launch={version:1,revision:1,requestId:body.requestId,sessionId:'session-'+body.requestId,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,files:body.files,prepared:false,sent:false};return json({launch:storage.launch});}
     if(action==='launchRevise'){
@@ -207,15 +207,35 @@ await check('failed model selection preserves one prepared session and cannot su
   assert.equal(h.requests.filter(r=>r.action==='nativeSession').length,1);
   assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
 });
-await check('pending model missing from refreshed catalog remains explicitly labelled',async h=>{
+await check('pending model missing from refreshed catalog stays visible and reselectable before admission',async h=>{
   h.set({promptFailures:1});const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
   h.setModels({default:{provider:'other',model:'other'},groups:[{id:'other',name:'其他',models:[{id:'other',name:'other'}]}],failures:[]});
   await h.click('参考库');await h.click('发起审计');
   const select=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
-  const option=nodes(select,n=>n.type==='option'&&n.props.value===select.props.value)[0];
-  assert.ok(option,'冻结模型不在目录时仍须显示真实选择');assert.match(text(option),/qwen36-27b/);
-  assert.equal(option.props.disabled,true);assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
+  assert.equal(select.props.value,'','失效模型不得继续作为可提交值');
+  assert.equal(Boolean(select.props.disabled),false,'未提交的任务必须允许重新选择模型');
+  const placeholder=nodes(select,n=>n.type==='option'&&n.props.value==='')[0];
+  assert.match(text(placeholder),/原模型已不可用/);
+  const option=nodes(select,n=>n.type==='option'&&n.props.value===JSON.stringify(['audit-intranet','qwen36-27b']))[0];
+  assert.ok(option,'仍须显示原模型身份供用户识别');assert.match(text(option),/qwen36-27b/);
+  assert.equal(option.props.disabled,true);assert.ok(text(h.tree()).includes('原审计模型已不在当前模型列表中'));
+  assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
+});
+await check('prepared task can replace a vanished model and retry without duplicating receipts or identity',async h=>{
+  h.set({promptFailures:1});const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  h.setModels({default:{provider:'other',model:'other'},groups:[{id:'other',name:'其他',models:[{id:'other',name:'other'}]}],failures:[]});
+  await h.click('参考库');await h.click('发起审计');
+  const select=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
+  select.props.onChange({target:{value:JSON.stringify(['other','other'])}});await h.settle();
+  await h.click('继续上传并开始');
+  const modelSave=h.requests.filter(r=>r.action==='launchSave'&&r.body.model).at(-1);
+  assert.deepEqual(modelSave.body.model,{provider:'other',model:'other'});
+  assert.equal(h.requests.filter(r=>r.action==='nativeSelectModel').at(-1).body.model,'other');
+  const prompts=h.requests.filter(r=>r.action==='nativePrompt');assert.equal(prompts.length,2);
+  assert.equal(prompts[1].body.sessionId,prompts[0].body.sessionId);assert.equal(prompts[1].body.requestId,prompts[0].body.requestId);
+  assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,2,'Replacing a model must not re-upload admitted receipts');
 });
 await check('failed run opens its original chat for model change without resubmitting',async h=>{
   h.run.status='failed';h.set({live:{running:false,lastAgentError:'no API key'}});await h.open();
@@ -299,6 +319,27 @@ await check('host restart restores original pending identity and requires origin
     fresh.field('补选 事项库.xlsx').props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});fresh.field('补选 真实项目.zip').props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await fresh.settle();await fresh.click('继续上传并开始');
     const second=fresh.requests.find(request=>request.action==='nativePrompt').body;
     assert.equal(second.requestId,first.requestId);assert.equal(second.sessionId,first.sessionId);assert.equal(fresh.requests.filter(row=>row.action==='nativeSession').length,0);assert.equal(fresh.requests.filter(row=>row.action==='nativeUpload').length,2);
+  }finally{fresh.cleanup();}
+});
+await check('missing native conversation is recreated for the same staged task and lost receipts are re-requested',async h=>{
+  h.set({promptFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  const first=h.requests.find(request=>request.action==='nativePrompt').body,launch=plain(h.storage.launch);
+  h.storage.receipts.clear();h.storage.sessionAvailable=false;
+  const fresh=await harness(h.storage);try{
+    assert.ok(text(fresh.tree()).includes('原会话记录已不存在'),'恢复时必须说明原生会话缺失');
+    assert.ok(fresh.field('补选 事项库.xlsx'));assert.ok(fresh.field('补选 真实项目.zip'));
+    fresh.field('补选 事项库.xlsx').props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});
+    fresh.field('补选 真实项目.zip').props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await fresh.settle();
+    await fresh.click('继续上传并开始');
+    const sessions=fresh.requests.filter(request=>request.action==='nativeSession');
+    assert.equal(sessions.length,1,'缺失的原生会话必须用原身份重建一次');
+    assert.equal(sessions[0].body.sessionId,launch.sessionId);
+    assert.ok(fresh.requests.filter(request=>request.action==='nativeWorkspace').length>=1,'工作区注册也要重新核对');
+    assert.equal(fresh.requests.filter(request=>request.action==='nativeUpload').length,2,'原会话丢失后上传收据必须重新提交附件');
+    const second=fresh.requests.find(request=>request.action==='nativePrompt').body;
+    assert.equal(second.sessionId,first.sessionId);assert.equal(second.requestId,first.requestId);
+    assert.equal(fresh.storage.launch.requestId,launch.requestId);assert.equal(fresh.storage.launch.sessionId,launch.sessionId);
   }finally{fresh.cleanup();}
 });
 await check('lost prompt acknowledgement recovers native admission without a second model submission',async h=>{
@@ -387,7 +428,7 @@ await check('single audit entry with native services and preserved tool renderin
   await h.click('参考库');assert.ok(text(h.tree()).includes('参考库模块独立测试'));
 });
 await check('old results remain readable/exportable when native session and run are absent',async h=>{
-  h.set({legacy:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('原会话不可用'));assert.ok(h.button('导出Word'));assert.ok(h.editors.length);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);await h.click('审计过程');assert.ok(text(h.tree()).includes('等待读取上传的事项库 Excel。'));
+  h.set({legacy:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('原会话记录已不存在'));assert.ok(text(h.tree()).includes('仍可查看本机审计成果'));assert.ok(h.button('导出Word'));assert.ok(h.editors.length);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);await h.click('审计过程');assert.ok(text(h.tree()).includes('等待读取上传的事项库 Excel。'));
 });
 await check('new unregistered run shows preparation without false missing-result error',async h=>{
   h.set({missingResult:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('审计记录保存后'));assert.ok(!text(h.tree()).includes('尚无记录'));
@@ -498,13 +539,22 @@ await check('task icons belong to the sidebar task and never the content heading
 
 await check('another task chat icon targets that task without changing the audit selection',async h=>{
   const other={sessionId:'other-task',workspace:base.workspace,projectName:'同一项目',createdAt:'2026-01-02',recordCount:1,workpaperCount:0,status:'completed'};
+  h.setCatalog({phase:'ready',ids:[base.sessionId,other.sessionId],byId:{[base.sessionId]:{id:base.sessionId,running:false},[other.sessionId]:{id:other.sessionId,running:false}},projectionsBySession:{}});
   await h.setAuditRows([{...other,sessionId:base.sessionId,createdAt:'2026-01-01'},other]);await h.open();
   const task=nodes(h.tree(),node=>node.props.className==='ad-sidebar-task')[0];assert.ok(task,'Another task must expose its own actions');
-  const chat=nodes(task,node=>node.type==='button'&&node.props['aria-label']==='打开会话')[0];assert.ok(chat);
+  const chat=nodes(task,node=>node.type==='button'&&node.props['aria-label']==='打开会话')[0];assert.ok(chat);assert.equal(chat.props.disabled,false);
   await chat.props.onClick();await h.settle();
   assert.deepEqual(h.navigation.filter(row=>row[0]==='session'),[['session',other.sessionId]]);
   assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,base.sessionId);
   assert.equal(h.requests.filter(request=>request.action==='nativeSession'||request.action==='nativePrompt'||request.action==='deleteRun').length,0);
+});
+await check('removed native conversation disables its chat action instead of failing on click',async h=>{
+  const other={sessionId:'orphan-task',workspace:base.workspace,projectName:'同一项目',createdAt:'2026-01-02',recordCount:1,workpaperCount:0,status:'completed'};
+  await h.setAuditRows([{...other,sessionId:base.sessionId,createdAt:'2026-01-01'},other]);await h.open();
+  const task=nodes(h.tree(),node=>node.props.className==='ad-sidebar-task'&&node.props['data-session-id']==='orphan-task')[0];assert.ok(task);
+  const chat=nodes(task,node=>node.type==='button'&&node.props['aria-label']==='打开会话')[0];assert.ok(chat);
+  assert.equal(chat.props.disabled,true,'原会话缺失时不得提供会失败的打开入口');
+  assert.equal(h.requests.filter(request=>request.action==='nativeOpenSession').length,0);
 });
 
 await check('deleting another sidebar task retains the current unsaved Word and selection',async h=>{

@@ -40,6 +40,8 @@ async function fixture(operation, work) {
     // Only native archive admission is a boundary fixture; all audit writes/deletion/Word methods are real.
     const registry = { archiveSession: async id => { archived.push(id); } };
     const host = { runs, launches, service, exporter, checklistCache: new Map(),
+      nativeHeader: AuditDesktop.prototype.nativeHeader,
+      sessionState: AuditDesktop.prototype.sessionState,
       nativeContext: async () => sc,
       ctx: { get: name => name === 'workspaceRegistry' || name === 'workspaces' ? registry : undefined } };
     await work({ root, workspace, original, runs, service, exporter, host, sc, run, other, archived });

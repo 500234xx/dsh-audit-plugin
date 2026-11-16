@@ -7,7 +7,7 @@ export function createAuditTaskDelete(React,{Modal}) {
       h('h2',null,'删除审计任务？'),
       h('div',{className:'ad-delete-task'},h('strong',null,task.title||'本次审计'),h('p',null,new Date(task.createdAt).toLocaleString('zh-CN'))),
       h('p',null,'将永久删除本任务的审计资料、审计记录和审计成果（含人工编辑的 Word），无法恢复。'),
-      h('p',{className:'ad-muted'},'关联会话将归档。工作区目录及本任务以外的文件、外部原件保留。'),
+      h('p',{className:'ad-muted'},'如原会话仍存在，将一并归档；原会话已不存在时不影响删除。工作区目录及本任务以外的文件、外部原件保留。'),
       error?h('p',{role:'alert',className:'ad-error'},error):null,
       h('div',{className:'ad-actions'},
         h('button',{type:'button',className:'ad-btn','data-modal-autofocus':true,disabled:busy,onClick:onClose},'取消'),

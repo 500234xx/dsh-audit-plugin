@@ -234,27 +234,60 @@ export class AuditDesktop extends Service {
     async ensureRun(ctx: SessionContext, name = '') {
         return this.runs.ensure(ctx, name, this.refs.snapshot());
     }
-    /** Archive through native services and wait for real quiescence before deleting audit-owned files. */
-    async deleteRun(sessionId: string, createdAt: string): Promise<{ deleted: true; sessionId: string; archived: true }> {
+    /**
+     * Delete one audit task even when its native Session is gone. The run directory
+     * is the durable owner of the task; a Session is only a companion whose workspace
+     * must match when it still exists. Archiving is best-effort for that reason.
+     */
+    async deleteRun(sessionId: string, createdAt: string): Promise<{ deleted: true; sessionId: string; archived: boolean }> {
         const run = await this.runs.deletionTarget(sessionId, createdAt);
-        const context = await this.nativeContext(sessionId);
-        if (await realpath(context.workspace) !== await realpath(run.workspace))
-            throw new AuditError('RUN_WORKSPACE_CONFLICT', '原生会话与审计任务不属于同一工作区，未执行删除', 409);
-        const registry = this.ctx.get('workspaceRegistry');
-        if (!registry) throw new AuditError('NATIVE_UNAVAILABLE', '原生工作区服务不可用，未执行删除', 503);
+        const header = await this.nativeHeader(sessionId).catch(() => undefined);
+        if (header?.cwd) {
+            const native = await realpath(header.cwd).catch(() => undefined);
+            const owned = await realpath(run.workspace).catch(() => resolve(run.workspace));
+            if (native && native !== owned)
+                throw new AuditError('RUN_WORKSPACE_CONFLICT', '原生会话与审计任务不属于同一工作区，未执行删除', 409);
+        }
         const id = sessionId as SessionId;
-        await registry.archiveSession(id, { stopActivity: true });
+        const state = await this.sessionState(sessionId);
+        let archived = false;
+        if (state !== 'missing') {
+            const registry = this.ctx.get('workspaceRegistry');
+            if (!registry) throw new AuditError('NATIVE_UNAVAILABLE', '原生工作区服务不可用，未执行删除', 503);
+            try {
+                await registry.archiveSession(id, { stopActivity: true });
+                archived = true;
+            } catch (error) {
+                // A Session removed between the probe and the archive call is already
+                // effectively archived; audit-owned files must still be cleaned up.
+                if (!(error instanceof Error && error.name === 'WorkspaceUnknownSessionError')) throw error;
+            }
+        }
         const live = this.ctx.get('agents')?.get(id);
         if (live) { live.cancel({ kind: 'user' }); await live.whenIdle(); }
         await this.exporter.cleanupTask(sessionId, async () => {
             await this.service.deleteRun(sessionId, createdAt, async () => { await this.launches.deleteSession(sessionId); });
         });
         for (const key of this.checklistCache.keys()) if (key.startsWith(sessionId + '\0')) this.checklistCache.delete(key);
-        return { deleted: true, sessionId, archived: true };
+        return { deleted: true, sessionId, archived };
+    }
+    /** Live or persisted native header; a removed Session is not a storage fault. */
+    private async nativeHeader(sessionId: string, signal?: AbortSignal) {
+        const id = sessionId as SessionId;
+        const live = this.ctx.sessions?.get?.(id)?.header;
+        if (live) return live;
+        return (await this.ctx.get('sessionPersistence')?.stat(id, { signal }))?.header;
+    }
+    /** Distinguish a definitively removed Session from a storage fault that must surface. */
+    private async sessionState(sessionId: string): Promise<'present' | 'missing' | 'unknown'> {
+        if (this.ctx.sessions?.get?.(sessionId as SessionId)) return 'present';
+        const persistence = this.ctx.get('sessionPersistence');
+        if (!persistence) return 'unknown';
+        try { return (await persistence.stat(sessionId as SessionId))?.header ? 'present' : 'missing'; }
+        catch { return 'unknown'; }
     }
     async nativeContext(sessionId: string, signal?: AbortSignal): Promise<SessionContext> {
-        const id = sessionId as SessionId;
-        const header = this.ctx.sessions.get(id)?.header ?? (await this.ctx.get('sessionPersistence')?.stat(id, { signal }))?.header;
+        const header = await this.nativeHeader(sessionId, signal);
         if (!header?.cwd) throw new AuditError('NO_WORKSPACE', '请先选择原生会话的项目工作区');
         return { sessionId, workspace: header.cwd };
     }
@@ -273,10 +306,13 @@ export class AuditDesktop extends Service {
         // native receipt checks retain Agent scope without requiring its preset to inject fileUploads.
         return agent?.ctx.get('fileUploads')?.resolve(agent,receiptId as never);
     }
-    private async launchRecovery():Promise<(Launch&{missingFiles:number[]})|null> {
+    private async launchRecovery():Promise<(Launch&{missingFiles:number[];sessionAvailable?:boolean})|null> {
         const launch=await this.launches.read();if(!launch)return null;
         const events=await this.launchEvents(launch.sessionId);
-        return recoverLaunch(launch,{events,resolveReceipt:receiptId=>this.resolveLaunchReceipt(launch.sessionId,receiptId)});
+        // Before preparation no Session is expected; only a lost prepared Session is news.
+        const state=launch.prepared?await this.sessionState(launch.sessionId):'unknown';
+        const recovered=await recoverLaunch(launch,{events,resolveReceipt:receiptId=>this.resolveLaunchReceipt(launch.sessionId,receiptId)});
+        return {...recovered, ...(state==='unknown'?{}:{sessionAvailable:state==='present'})};
     }
     async sourceSnapshot(ctx: SessionContext, path: string): Promise<string> {
         const run = await this.ensureRun(ctx);

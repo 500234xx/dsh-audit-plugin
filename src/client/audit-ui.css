@@ -76,6 +76,9 @@
 .audit-desktop summary{font-size:13px;font-weight:500;padding:8px 0;cursor:pointer}
 .ad-message{flex:none;padding:10px 24px;border-bottom:.5px solid var(--ad-line);white-space:pre-wrap}
 .audit-desktop footer.ad-message{border-bottom:0;border-top:.5px solid var(--ad-line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.audit-desktop footer.ad-message>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.audit-desktop footer.ad-message>.ad-actions{flex:none}
+.ad-start>.ad-warning{margin:0 0 8px}
 .ad-error{color:var(--dsw-alias-state-error-primary)}
 .ad-warning{color:var(--dsw-alias-state-warn-label)}
 .ad-errors{margin-top:24px;padding-top:12px;border-top:.5px solid var(--ad-line)}
