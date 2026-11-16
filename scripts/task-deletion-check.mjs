@@ -179,6 +179,28 @@ test('deletion still removes audit-owned files when the native conversation is a
   assert.equal(await exists(f.run.inputDirectory), false);
 }));
 
+test('deletion proceeds without the native workspace registry instead of reporting a false native outage', () => fixture(async f => {
+  const order = [];
+  const host = {
+    runs: f.store,
+    launches: new LaunchStore(f.app),
+    exporter: new WordExporter('unused-in-this-no-registry-fixture', {}),
+    checklistCache: new Map(),
+    nativeHeader: AuditDesktop.prototype.nativeHeader,
+    sessionState: AuditDesktop.prototype.sessionState,
+    ctx: { sessions: { get: () => undefined },
+      get: name => name === 'sessionPersistence' ? { stat: async () => ({ header: { cwd: f.workspace } }) } : undefined },
+    service: { deleteRun: async (sessionId, createdAt, cleanup) => {
+      order.push('delete'); await f.store.deleteRun(sessionId, createdAt, cleanup);
+    } },
+  };
+  assert.deepEqual(await AuditDesktop.prototype.deleteRun.call(host, f.run.sessionId, f.run.createdAt),
+    { deleted: true, sessionId: f.run.sessionId, archived: false });
+  assert.deepEqual(order, ['delete']);
+  assert.equal(await exists(f.run.directory), false);
+  assert.equal(await exists(f.run.inputDirectory), false);
+}));
+
 test('successful deletion clears only the owner writer recovery siblings and cannot restore its pointer', () => fixture(async f => {
   const pointer = join(f.app, 'runs', hash(f.run.sessionId) + '.json');
   const before = await readFile(pointer);

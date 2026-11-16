@@ -75,6 +75,9 @@
 .ad-field textarea{resize:vertical;min-height:80px}
 .audit-desktop summary{font-size:13px;font-weight:500;padding:8px 0;cursor:pointer}
 .ad-message{flex:none;padding:10px 24px;border-bottom:.5px solid var(--ad-line);white-space:pre-wrap}
+.ad-sync{display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:normal}
+.ad-sync>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.ad-sync .ad-btn{flex:none;height:28px;padding:0 10px;font-size:12px}
 .audit-desktop footer.ad-message{border-bottom:0;border-top:.5px solid var(--ad-line);display:flex;align-items:center;justify-content:space-between;gap:12px}
 .audit-desktop footer.ad-message>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .audit-desktop footer.ad-message>.ad-actions{flex:none}

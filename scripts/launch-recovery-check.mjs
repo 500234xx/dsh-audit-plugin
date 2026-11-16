@@ -51,7 +51,7 @@ try {
  await check('native host upload acknowledgements and restart recovery preserve strict Cordis Agent scope',async()=>{
   const raw=await readFile(new URL('../src/plugin.ts',import.meta.url),'utf8');
   const code=stripTypeScriptTypes(raw,{mode:'transform'}).replace(/^import[^\n]*\n/gm,'').replaceAll('import.meta.url','moduleUrl').replaceAll('export class ','class ').replaceAll('export const ','const ').replace('export default AuditDesktop;','');
-  const bindings={Service,recoverLaunch,...utilities,moduleUrl:new URL('../src/plugin.ts',import.meta.url).href};
+  const bindings={Service,recoverLaunch,requestWasAccepted,...utilities,moduleUrl:new URL('../src/plugin.ts',import.meta.url).href};
   const AuditDesktop=Function(...Object.keys(bindings),code+'\nreturn AuditDesktop;')(...Object.values(bindings));
   const host=new Context(),scope=Symbol('fixture-agent-scope'),fibers=[],agents=new Map(),receipts=new Map();
   class NativeUploads extends Service {
@@ -80,6 +80,11 @@ try {
    assert.deepEqual((await runtime.launchRecovery()).missingFiles,[]);
    const foreign={};foreign.ctx=agentContext.extend({[scope]:foreign});agents.set(launch.sessionId,foreign);
    assert.deepEqual((await runtime.launchRecovery()).missingFiles,[0,1],'foreign Agent cannot reuse staged receipts');
+   // A staging-only edit/abandon must not depend on the native event log.
+   runtime.launchEvents=async()=>{throw new utilities.AuditError('NATIVE_UNAVAILABLE','native storage unavailable');};
+   const abandoned=await runtime.route(new Request('http://native/api/audit-desktop/data',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'launchAbandon',requestId:launch.requestId,revision:launch.revision})}));
+   assert.equal(abandoned.status,200,await abandoned.text());
+   assert.equal(await store.read(),null,'unsubmitted staging can be abandoned while persistence is unreadable');
    assert.ok(AuditDesktop.inject.includes('fileUploads'),'host declares the native upload service lifecycle dependency');
   } finally {for(const fiber of fibers.reverse())await fiber.dispose();}
  });

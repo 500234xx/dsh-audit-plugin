@@ -7,6 +7,8 @@ import { createAuditProcess } from './audit-process.js';
 import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';
 import { createAuditTaskDelete } from './audit-task-delete.js';
 import { createAuditTaskActions } from './audit-task-actions.js';
+import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';
+import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 import './audit-ui.css';
 /** One audit page. DSH owns native workspaces, sessions, uploads, execution and original previews. */
@@ -25,7 +27,7 @@ window.__ModuleLoader__.load({
     const workspaceSnapshot = () => ctx.workspaces.list.getSnapshot();
     const subscribeSessions = callback => ctx.sessions.list.subscribe(callback);
     const sessionSnapshot = () => ctx.sessions.list.getSnapshot();
-    let state = { page:'start', view:'review', wordKind:'record', wordGeneration:0, sessionId:null, run:null, live:null, checklists:[], checklistWarnings:[], wordDirty:false, wordLoading:false, documentMeta:null, list: [], listWarnings: [], loaded: false, result: null, busy: '', error: '', notice: '', warnings: [], exported: null, preview: null, referenceKind: 'policy', referencePath: '', referenceVersion: 0, expandedProjects:{}, referenceDirty:false,referenceBusy:false,start:{target:'new',name:'',library:null,packages:[],attempt:null,started:false,progress:''} };
+    let state = createInitialState();
     let word, retained, stopEvents, referenceGuard, evidencePreview, panelContainer, panelParking;
     const viewContexts=new Map();
     const AuditTaskDelete=createAuditTaskDelete(React,{Modal});
@@ -40,7 +42,8 @@ window.__ModuleLoader__.load({
       const task=state.deleteTask;
       const selected=task?.sessionId===state.sessionId;
       if(!task||state.busy||(selected&&state.page==='results'&&!canLeave()))return;
-      commit({busy:'正在删除审计任务',deleteError:''});
+      const busy=beginBusy('正在删除审计任务');
+      commit({deleteError:''});
       try{
         const deleted=await api('deleteRun',{sessionId:task.sessionId,createdAt:task.createdAt});
         if(deleted.deleted!==true)throw new Error('删除未完成，请重新核对任务状态。');
@@ -62,7 +65,7 @@ window.__ModuleLoader__.load({
         }
         commit({deleteError:deleteFailure(error)});
       }
-      finally{commit({busy:''});}
+      finally{endBusy(busy);}
     }
     function rememberView(){if(state.sessionId)viewContexts.set(state.sessionId,{view:state.view,wordKind:state.wordKind,wordVersion:state.wordVersion||''});}
     function updateAuditRoute(sessionId){
@@ -71,9 +74,14 @@ window.__ModuleLoader__.load({
       if(sessionId)route.set('session',sessionId);else route.delete('session');
       window.history.replaceState(null,'','#audit-desktop'+(route.size?'?'+route:''));
     }
-    const startDefaults=()=>({target:'new',name:'',library:null,packages:[],model:state.start.model||null,attempt:null,started:false,progress:''});
+    const startDefaults=()=>defaultStart(state);
     // Editing a field is a new attempt; a previous action error must not survive it.
-    function updateStart(patch){commit({start:{...state.start,...patch},error:''});}
+    // `auto` is only passed from an explicit user selection, never from a mount effect.
+    function updateStart(patch,auto=false){commit({...startPatch(state,patch),error:''});if(auto)queueMicrotask(maybeAutoStart);}
+    function maybeAutoStart(){
+      if(state.busy||modelLoading||!canAutoStart(state.start)||!catalogModel(state.start.model))return;
+      void startAudit();
+    }
     const canReviseStart=attempt=>!attempt||!(attempt.workspacePath||attempt.workspaceId||attempt.prepared||attempt.sent||attempt.files.some(file=>file.receiptId||file.attachmentId));
     const modelKey=selection=>selection?JSON.stringify([selection.provider,selection.model]):'';
     const catalogModel=selection=>modelCatalog?.groups.find(group=>group.id===selection?.provider)?.models.find(model=>model.id===selection?.model);
@@ -118,27 +126,11 @@ window.__ModuleLoader__.load({
     const commit = patch => { state = { ...state, ...patch }; listeners.forEach(callback => callback()); };
     let requestNumber = 0;
     let lifetime = new AbortController();
+    let busySerial = 0;
     const clone = value => structuredClone(value);
-    const describe = error => error instanceof Error ? error.message : String(error);
-    // The audit run is durable; a missing native conversation is a recoverable
-    // companion state, never a raw session-manager message for the user.
-    const sessionFailure = error => {
-      const text=describe(error);
-      if(/unknown session|not found|不存在|no such session/i.test(text))
-        return '原会话记录已不存在（可能已被清理）；仍可查看本机审计成果。';
-      return '原会话暂时不可用；仍可查看本机审计成果。'+(text&&!/sessions\.retain/i.test(text)?'（'+text+'）':'');
-    };
-    const displayError = error => {
-      if(error.code==='NO_WORKSPACE')return '原会话未绑定项目工作区；请先在 DSH 会话中选择工作区后重试。';
-      return describe(error);
-    };
-    const deleteFailure = error => {
-      if(error.code==='RUN_DELETE_CONFLICT')return '任务信息已变更，请关闭后重新选择再删除。';
-      if(error.code==='RUN_DELETE_PATH'||error.code==='RUN_WORKSPACE_CONFLICT')return '任务目录与工作区记录不一致，未执行删除；请核对原项目目录后重试。';
-      if(error.code==='NATIVE_UNAVAILABLE')return '原生会话服务暂不可用，请稍后重试删除。';
-      if(/EPERM|EBUSY|EACCES|resource busy|being used by another process/i.test(describe(error)))return '部分文件正被其他程序占用（例如打开的 Word），请关闭后重试删除。';
-      return '删除未完成：'+describe(error);
-    };
+    const describe = describeError;
+    function beginBusy(label){const id=++busySerial;commit({busy:label,busyId:id});return id;}
+    function endBusy(id){if(state.busyId===id)commit({busy:'',busyId:0});}
     function fileName(path) {
       const normalized = String(path || '').replace(/\\/g, '/');
       const input = state.run?.inputs.find(input => input.path.replace(/\\/g, '/') === normalized);
@@ -156,22 +148,36 @@ window.__ModuleLoader__.load({
       return value;
     }
     async function refresh() {
-      try { const value = await api({ action: 'list' }); commit({ list: value.items, listWarnings: value.warnings || [], loaded: true }); }
-      catch (error) { commit({ error: describe(error), loaded: true }); }
+      try {
+        const value = await api({ action: 'list' });
+        commit({ list: value.items, listWarnings: value.warnings || [], loaded: true, ...(state.syncError ? { syncError: '' } : {}) });
+        return true;
+      } catch (error) {
+        // Background synchronization owns its own channel; it must never replace
+        // a foreground action error the user is currently reading.
+        commit({ syncError: '审计历史刷新失败：' + describe(error), loaded: true });
+        return false;
+      }
     }
     async function open(sessionId, force = false, selectPanel = true) {
-      if (state.busy) return;
+      if (state.busy) {
+        // Do not leave the URL pointing at a task the UI silently refused to open.
+        if (selectPanel) updateAuditRoute(state.sessionId);
+        commit({ notice: '当前操作尚未完成，已保留原来的审计任务。' });
+        return;
+      }
       if(sessionId===state.sessionId&&state.result){commit({page:'results'});if(selectPanel){ctx.layout.selectPanel(PANEL);updateAuditRoute(sessionId);}return;}
       if (!force && !canLeave()) return;
       rememberView();
       const context=viewContexts.get(sessionId)||{view:'review',wordKind:'record',wordVersion:''};
       if(selectPanel)updateAuditRoute(sessionId);
-      commit({page:'results',...context,sessionId,run:null,live:null,result:null,checklists:[],checklistWarnings:[],wordDirty:false,documentMeta:null,nativeSessionError:''});
+      commit(taskOpenPatch(sessionId, context));
       const ticket = ++requestNumber;
-      commit({ busy: '读取中', error: '', notice: '' });
+      const busy = beginBusy('读取中');
+      commit({ error: '', notice: '' });
       try {
         await retainSession(sessionId).catch(error=>commit({nativeSessionError:sessionFailure(error)}));
-        const run = await api({action:'session',session:sessionId}).catch(error=>{if(['NOT_FOUND','RUN_NOT_FOUND'].includes(error.code))return {run:null};throw error;});
+        const run = await api({action:'session',session:sessionId,recover:'1'}).catch(error=>{if(['NOT_FOUND','RUN_NOT_FOUND'].includes(error.code))return {run:null};throw error;});
         const value = await api({ action: 'get', session: sessionId }).catch(error=>{if(error.code==='NOT_FOUND')return {result:null,warnings:[]};throw error;});
         if (ticket !== requestNumber) return;
         if(!run.run&&!value.result){
@@ -182,7 +188,7 @@ window.__ModuleLoader__.load({
         }
         commit({ result: value.result,run:run.run,checklists:run.checklists||[],checklistWarnings:run.checklistWarnings||[],warnings: value.warnings, exported: null, preview: null });
       } catch (error) { if (ticket === requestNumber) commit({ error: displayError(error) }); }
-      finally { if (ticket === requestNumber) commit({ busy: '' }); }
+      finally { if (ticket === requestNumber) endBusy(busy); }
     }
     function referenceState(){return referenceGuard?.getState()||{busy:false};}
     function canLeave(){return !referenceState().busy&&(!(state.wordDirty||referenceState().dirty)||window.confirm('有未保存修改，放弃并离开？'));}
@@ -196,8 +202,8 @@ window.__ModuleLoader__.load({
     }
     function navigate(patch){
       if(state.busy)return;
-      if(Object.entries(patch).every(([key,value])=>state[key]===value)){ctx.layout.selectPanel(PANEL);return;}
-      return leaveWith(()=>{ctx.layout.selectPanel(PANEL);if(patch.page==='results'&&patch.sessionId===null)clearHistorySelection();commit({...patch,error:'',notice:''});});
+      if(Object.entries(patch).every(([key,value])=>state[key]===value)){ctx.layout.selectPanel(PANEL);commit({error:'',notice:''});return;}
+      return leaveWith(()=>{ctx.layout.selectPanel(PANEL);if(patch.page==='results'&&patch.sessionId===null)clearHistorySelection();commit(navigatedPatch(patch));});
     }
     function archived(sessionId){return workspaceSnapshot().archivedSessionIds?.includes(sessionId);}
     function openAuditTask(sessionId){return leaveWith(async()=>{await open(sessionId,true);});}
@@ -230,15 +236,16 @@ window.__ModuleLoader__.load({
     }
     async function action(name, task) {
       if (state.busy) return;
-      commit({ busy: name, error: '', notice: '' });
+      const busy = beginBusy(name);
+      commit({ error: '', notice: '' });
       try { await task(); }
       catch (error) { commit({ error: displayError(error) }); }
-      finally { commit({ busy: '' }); }
+      finally { endBusy(busy); }
     }
     function clearHistorySelection(page='results'){
       rememberView();requestNumber++;stopEvents?.();stopEvents=null;retained?.release();retained=null;
       updateAuditRoute(null);
-      commit({sessionId:null,run:null,live:null,result:null,checklists:[],checklistWarnings:[],preview:null,documentMeta:null,wordVersion:'',exported:null,warnings:[],nativeSessionError:'',wordDirty:false,page});
+      commit(clearTaskPatch(page));
       ctx.layout.selectPanel(PANEL);
     }
     function exportDocuments() {
@@ -383,9 +390,8 @@ window.__ModuleLoader__.load({
       const modelStale=Boolean(selection&&!catalogModel(selection));
       const locked = Boolean(state.busy || !editable);
       React.useEffect(()=>{void loadModels();},[]);
-      React.useEffect(()=>{
-        if (!started && !state.busy && !modelLoading && catalogModel(selection) && library && packages.length) void startAudit();
-      },[started,library,packages,target,name,selection,modelLoading]);
+      // Auto-start is an event of an explicit user selection (files/model), never a
+      // remount side effect. A resumed attempt always waits for its own button.
       return h('section',{className:'ad-stage ad-start'},
         attempt ? h('div',{className:'ad-resume',role:'status'}, h('strong',null,'待继续：'+attempt.title),
           h('p',null,attempt.sessionAvailable===false?'原会话记录已不存在；继续后将创建新的原生会话，并需重新选择原附件。'
@@ -401,7 +407,7 @@ window.__ModuleLoader__.load({
               const choice=catalogModel({provider,model:id});if(!choice)return;
               const selected={provider,model:id};
               if(choice.reasoning?.defaultEffort)selected.reasoningEffort=choice.reasoning.defaultEffort;
-              updateStart({model:selected});
+              updateStart({model:selected},true);
             }},h('option',{value:'',disabled:true},modelLoading?'正在读取模型…':modelStale?'原模型已不可用，请重新选择':'请选择模型'),
               modelStale?h('option',{value:modelKey(selection),disabled:true},selection.provider+' / '+selection.model+'（原模型已不可用）'):null,
               ...(modelCatalog?.groups || []).map(group=>h('optgroup',{key:group.id,label:group.name},...group.models.map(choice=>
@@ -423,27 +429,30 @@ window.__ModuleLoader__.load({
           },
         })):[
           h(FilePicker,{label:'事项库 Excel',artwork:h(ui.FileTypeIcon,{kind:'excel',size:26}),accept:'.xlsx,.xls',disabled:locked,
-            files:library?[library]:[],hint:'选择 XLSX 或 XLS 文件',onFiles:files=>updateStart({library:files[0]||null})}),
+            files:library?[library]:[],hint:'选择 XLSX 或 XLS 文件',onFiles:files=>updateStart({library:files[0]||null},true)}),
           h(FilePicker,{label:'资料包',artwork:h(ui.IconArchiveOutlineRegular,{size:23}),accept:'.zip,.rar',multiple:true,disabled:locked,
             files:packages,hint:'选择 ZIP 或 RAR，可多选',onFiles:files=>{
-              updateStart({packages:files,...(!name.trim()&&files[0]?{name:files[0].name.replace(/\.(zip|rar)$/i,'')}:{})});
+              updateStart({packages:files,...(!name.trim()&&files[0]?{name:files[0].name.replace(/\.(zip|rar)$/i,'')}:{})},true);
             }})])),
         progress || !attempt ? h('p',{className:'ad-start-status',role:'status','aria-live':'polite'},progress||'事项库和资料包选齐后自动开始审计。') : null,
         attempt&&!attempt.sent?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:attempt.files.some((file,index)=>!file.receiptId&&!attempt.browserFiles[index])},'继续上传并开始'),h(Button,{onClick:abandonStart},'放弃本次准备')):null);
     }
     function WordEditor({sessionId,kind}){
-      const container=React.useRef(null),loadedRevision=React.useRef(state.result?.revision);
+      const container=React.useRef(null),loadedRevision=React.useRef(state.result?.revision),failedRevision=React.useRef(undefined);
       const [reload,setReload]=React.useState(0);
       const [versions,setVersions]=React.useState([]);
       const version=state.wordVersion||'';
       React.useEffect(()=>{
         const revision=state.result?.revision;
-        if(version||state.wordLoading||revision===loadedRevision.current)return;
+        // A failed load must not auto-retry the same revision in a loop; an explicit
+        // retry bumps wordGeneration. loadedRevision only advances on real success.
+        if(version||state.wordLoading||revision===loadedRevision.current||revision===failedRevision.current)return;
         if(state.wordDirty||state.documentMeta?.edited){if(!state.documentMeta?.analysisChanged)commit({documentMeta:{...state.documentMeta,analysisChanged:true}});return;}
-        loadedRevision.current=revision;setReload(value=>value+1);
+        setReload(value=>value+1);
       },[state.result?.revision,state.wordLoading,state.wordDirty,state.documentMeta?.edited,version]);
       React.useEffect(()=>{
-        loadedRevision.current=state.result?.revision;
+        const targetRevision=state.result?.revision;
+        failedRevision.current=undefined;
         const controller=new AbortController();let active=true,handle,etag;word=undefined;commit({wordLoading:true,wordDirty:false,documentMeta:null});
         const url='/api/audit-desktop/document?'+new URLSearchParams({session:sessionId,kind,...(version?{version}:{})});
         void(async()=>{
@@ -457,8 +466,8 @@ window.__ModuleLoader__.load({
             const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','If-Match':etag},body:bytes,signal:controller.signal}),value=await response.json();
             if(!response.ok||value.error)throw new Error(value.error?.message||'Word保存失败');etag=response.headers.get('etag')||value.digest;if(active)commit({documentMeta:value,notice:'Word已保存，导出使用此文件。'});
           }});
-          if(!active){handle.destroy();return;}word=handle;commit({wordLoading:false});
-        })().catch(error=>{if(active&&!controller.signal.aborted)commit({error:describe(error),wordLoading:false});});
+          if(!active){handle.destroy();return;}word=handle;loadedRevision.current=targetRevision;commit({wordLoading:false});
+        })().catch(error=>{if(active&&!controller.signal.aborted){failedRevision.current=targetRevision;commit({error:describe(error),wordLoading:false});}});
         return()=>{active=false;controller.abort();handle?.destroy();if(word===handle)word=undefined;};
       },[sessionId,kind,version,reload,state.wordGeneration]);
       return h('section',{className:'ad-word'},versions.length?h('label',{className:'ad-word-versions'},h('span',null,'文稿版本'),h('select',{'aria-label':'文稿版本',value:version,disabled:Boolean(state.busy)||state.wordLoading,onChange:event=>navigate({wordVersion:event.target.value})},h('option',{value:''},'当前文稿'),...versions.map(entry=>h('option',{key:entry.id,value:entry.id},entry.fileName)))):null,
@@ -529,6 +538,7 @@ window.__ModuleLoader__.load({
         taskPage ? h('h1',{className:'ad-sr-only'},viewTitle) : h('header',{className:'ad-top'},h('h1',null,viewTitle)),
 
         s.busy||s.notice?h('div',{role:'status',className:'ad-message'},s.busy||s.notice):null,
+        s.syncError?h('div',{role:'status',className:'ad-message ad-warning ad-sync'},h('span',null,s.syncError),h(Button,{onClick:()=>action('重新同步',async()=>{await refresh();await pollSelected();})},'重新同步')):null,
         s.page==='start'?h(StartAudit):s.page==='references'?h('section',{className:'ad-stage'},h(ReferencePanel,{kind:s.referenceKind})):
         h('div',{className:'ad-body'},s.sessionId?h('section',{key:s.sessionId+':'+s.view,className:'ad-stage'+(s.view==='word'?' ad-word-view':'')},h(Progress,{catalog}),
             s.view==='word'?r?h(React.Fragment,null,
@@ -573,7 +583,13 @@ window.__ModuleLoader__.load({
       const protect=event=>{if(state.wordDirty||referenceState().dirty){event.preventDefault();event.returnValue='';}};
       const follow=()=>{if(!/^#audit-desktop(?:\?|$)/.test(location.hash))return;ctx.layout.selectPanel(PANEL);const id=new URLSearchParams(location.hash.split('?')[1]||'').get('session');if(id&&state.result?.sessionId!==id)void open(id);};
       window.addEventListener('beforeunload',protect);window.addEventListener('hashchange',follow);window.addEventListener('popstate',follow);
-      ctx.effect(()=>{void ctx.sessions.refresh().catch(error=>commit({notice:'原生会话状态暂不可读：'+describe(error)}));void refresh();void recoverStart().catch(error=>commit({error:'准备状态暂不可读，请先核对审计历史：'+describe(error)}));const timer=setInterval(()=>{void refresh();void pollSelected().catch(error=>commit({error:displayError(error)}));},6000);return()=>clearInterval(timer);},'audit-desktop: project snapshots');
+      ctx.effect(()=>{void ctx.sessions.refresh().catch(error=>commit({notice:'原生会话状态暂不可读：'+describe(error)}));void refresh();void recoverStart().catch(error=>commit({error:'准备状态暂不可读，请先核对审计历史：'+describe(error)}));
+        const timer=setInterval(()=>{void (async()=>{
+          await refresh();
+          try{await pollSelected();}
+          catch(error){commit({syncError:displayError(error)});}
+        })();},6000);
+        return()=>clearInterval(timer);},'audit-desktop: project snapshots');
       ctx.effect(()=>()=>{requestNumber++;lifetime.abort();word?.destroy();stopEvents?.();retained?.release();panelContainer.remove();panelParking.remove();window.removeEventListener('beforeunload',protect);window.removeEventListener('hashchange',follow);window.removeEventListener('popstate',follow);},'audit-desktop: navigation');
       queueMicrotask(follow);
     }};

@@ -47,7 +47,13 @@ export class RunStore {
             } catch (e) { warnings.push(`有一次审计无法读取（${name}）：${e instanceof Error ? e.message : String(e)}`); }
         }
         this.directories = directories; this.deletions = deletions; this.warnings = warnings;
-        for (const workspace of [...new Set(workspaces)]) await this.recoverWorkspace(workspace);
+        for (const workspace of [...new Set(workspaces)]) {
+            // One unreadable project must not prevent the remaining history from loading.
+            try { await this.recoverWorkspace(workspace); }
+            catch (error) {
+                if (!isMissing(error)) warnings.push(`工作区 ${basename(workspace)} 未恢复索引：${error instanceof Error ? error.message : String(error)}`);
+            }
+        }
     }
     /** Only caller-supplied native workspace roots are searched; run payloads never supply scan roots. */
     async recoverWorkspace(workspace: string): Promise<void> {
