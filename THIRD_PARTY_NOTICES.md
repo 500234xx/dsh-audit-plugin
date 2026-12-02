@@ -38,7 +38,7 @@
 
 ## 仍需闭合的发行材料
 
-T071保持未闭合；下列已核实身份和许可材料不替代原始二进制下载、提取及定制制作链。[验证记录](specs/001-windows-audit-release/verification.md)保留此前检查和失败的原始结论。
+T071保持未闭合；下列已核实身份和许可材料不替代原始二进制下载、提取及定制制作链。[接入与验证说明](docs/SOURCE-AND-INTERFACES.md)保留此前检查和验证分层的原始边界。
 
 - LibreOffice、Microsoft OpenJDK和7-Zip的实际版本身份与本地许可已核实；本地输入没有完整记录最初下载URL、原发行文件摘要及Java定制模块制作命令。随构建记录补回这些来源，不能把厂商身份当成下载链已核实。
 - 已核实存在的对应版本官方源码入口：[LibreOffice 26.2.6.3](https://github.com/LibreOffice/core/tree/libreoffice-26.2.6.3)、[Microsoft OpenJDK 21.0.12.1 GA](https://github.com/microsoft/openjdk-jdk21u/tree/jdk-21.0.12.1-ga)、[7-Zip 26.03](https://github.com/ip7z/7zip/tree/26.03)。这些源获取入口不代替原二进制下载摘要与定制runtime重建记录。

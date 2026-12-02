@@ -4,7 +4,22 @@
  * and DSH Desktop (`/`). Never hardcode container root paths for Host endpoints.
  */
 
-const USER_SUBPATH_RE = /^(\/user\/[^/]+)(?:\/|$)/;
+const USER_SUBPATH_RE = /^\/user\/([^/]+)(?:\/|$)/;
+
+/**
+ * @param {{ pathname?: string } | null | undefined} [loc]
+ * @returns {string}
+ */
+export function webUsername(loc = globalThis.location) {
+  const pathname = typeof loc?.pathname === 'string' ? loc.pathname : '';
+  const raw = USER_SUBPATH_RE.exec(pathname)?.[1];
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
 
 /**
  * @param {{ pathname?: string } | null | undefined} [loc]
@@ -12,8 +27,8 @@ const USER_SUBPATH_RE = /^(\/user\/[^/]+)(?:\/|$)/;
  */
 export function userSubpathPrefix(loc = globalThis.location) {
   const pathname = typeof loc?.pathname === 'string' ? loc.pathname : '';
-  const match = USER_SUBPATH_RE.exec(pathname);
-  return match?.[1] ?? '';
+  const raw = USER_SUBPATH_RE.exec(pathname)?.[1];
+  return raw ? `/user/${raw}` : '';
 }
 
 /**
@@ -41,4 +56,11 @@ export function hostApiUrl(subpath = 'data', loc = globalThis.location) {
 export function sharedApiUrl(subpath = '') {
   const clean = String(subpath || '').replace(/^\/+/, '');
   return clean ? `/services/platform/apps/audit/api/shared/${clean}` : '/services/platform/apps/audit/api/shared';
+}
+
+/**
+ * @returns {string}
+ */
+export function platformRestartUrl() {
+  return '/services/platform/api/instance/restart';
 }

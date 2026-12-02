@@ -23,7 +23,7 @@ const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
 for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
-for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';","import { hostApiUrl, sharedApiUrl, isWebSubpathMode } from './urls.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';","import { hostApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
   {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
@@ -95,12 +95,14 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     remote:{workspace:{create:async payload=>(requests.push({action:'nativeWorkspace',body:plain(payload)}),ok({workspace:{workspaceId:'ws',path:payload.path}}))},session:{create:async payload=>{requests.push({action:'nativeSession',body:plain(payload)});storage.sessionAvailable=true;return ok({sessionId:payload.sessionId||'new-session'});},prompt:async payload=>{requests.push({action:'nativePrompt',body:plain(payload)});if(promptFailures-->0)return {ok:false,error:{message:'合成启动失败'}};storage.accepted.add(payload.requestId);if(promptAckLoss){promptAckLoss=false;return {ok:false,error:{message:'合成提交应答丢失'}};}return ok({accepted:true});},cancel:async()=>{live={...live,running:false};nativeSubscriber?.();return ok({});}}},
     fileUpload:{upload:async(s,file,name,signal,progress)=>{assert.equal(signal.aborted,false);progress({loaded:file.size,total:file.size});requests.push({action:'nativeUpload',body:{session:s,name}});if(name.endsWith('.zip')&&uploadFailures-->0)return {ok:false,error:{message:'合成上传失败'}};storage.receipts.add('receipt-'+name);return ok({receiptId:'receipt-'+name,file:{}});}},
   };
+  if(options.preRestart)delete context.fileUpload;
   context.remote.session.modelCatalog=async()=>ok(plain(modelCatalog));
   context.remote.session.selectModel=async payload=>{requests.push({action:'nativeSelectModel',body:plain(payload)});if(selectModelFailures-->0)return {ok:false,error:{message:'合成模型选择失败'}};return ok({selected:payload});};
   async function fetchStub(url,options={}){
     const u=new URL(url,'http://synthetic'),body=typeof options.body==='string'?JSON.parse(options.body):undefined,action=body?.action||u.searchParams.get('action');
-    requests.push({action:action||u.pathname,body:body?plain(body):undefined,method:options.method||'GET',url:u.href,headers:options.headers,bytes:options.body instanceof Uint8Array?Array.from(options.body):undefined});
+    requests.push({action:action||u.pathname,body:body?plain(body):undefined,method:options.method||'GET',url:u.href,headers:options.headers,credentials:options.credentials,bytes:options.body instanceof Uint8Array?Array.from(options.body):undefined});
     const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
+    if(u.pathname==='/services/platform/api/instance/restart')return json({ok:true,spawn_url:'/hub/spawn/zhangsan'});
     const recover=()=>{if(!storage.launch)return null;const launch=plain(storage.launch);launch.sent=storage.accepted.has(launch.requestId);launch.missingFiles=[];if(storage.sessionAvailable!==undefined)launch.sessionAvailable=storage.sessionAvailable;if(!launch.sent)launch.files.forEach((file,index)=>{if(!storage.receipts.has(file.receiptId)){delete file.receiptId;launch.missingFiles.push(index);}});return launch;};
     if(action==='launchRecover')return json({launch:recover()});
     if(action==='launchBegin'){
@@ -149,8 +151,8 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   }
   function element(type){return {type,textContent:'',parentNode:null,children:[],appendChild(child){child.remove();this.children.push(child);child.parentNode=this;},remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;},click(){if(type==='a')downloads.push(this.download);if(type==='input')requests.push({action:'nativeFileDialog'});}};}
   const document={createElement:element,head:{append(){}},body:{append(){}}};
-  const window={__ModuleLoader__:{load:value=>{captured=value;}},confirm:()=>confirm,history:{replaceState(_state,_title,url){location.hash=String(url).slice(String(url).indexOf('#'));}},addEventListener:(name,fn)=>windowEvents.set(name,fn),removeEventListener:name=>windowEvents.delete(name)};
-  const location={hash:'',pathname:options.pathname||''};class TestURL extends URL{static createObjectURL(){return 'blob:synthetic';}static revokeObjectURL(){}}
+  const location={hash:'',pathname:options.pathname||'',href:'http://synthetic'+(options.pathname||'/')};const window={__ModuleLoader__:{load:value=>{captured=value;}},location,confirm:()=>confirm,history:{replaceState(_state,_title,url){location.hash=String(url).slice(String(url).indexOf('#'));}},addEventListener:(name,fn)=>windowEvents.set(name,fn),removeEventListener:name=>windowEvents.delete(name)};
+  class TestURL extends URL{static createObjectURL(){return 'blob:synthetic';}static revokeObjectURL(){}}
   async function mountWord(_container,options){let dirty=false;const editor={destroyed:false,options,get dirty(){return dirty;},change(){dirty=true;options.onDirty(true);},async save(){await options.onSave(new Uint8Array([80,75,9,9]));dirty=false;options.onDirty(false);},destroy(){this.destroyed=true;}};editors.push(editor);return editor;}
   function createEvidencePreview(R,{ctx,api}){
     assert.equal(R,React);assert.equal(ctx,context);assert.equal(typeof api,'function');
@@ -173,7 +175,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     }
     throw new Error('Unexpected native platform dependency '+name);
   });plugin.apply(context);await settle();
-  return {plugin,requests,navigation,registrations,registrationSpecs,downloads,nativeFileSaves,fileSaveState,editors,previews,tree,settle,button,click,field,run,storage,nativeSources:{workspace:workspaceSource,session:sessionSource},
+  return {plugin,requests,navigation,registrations,registrationSpecs,downloads,nativeFileSaves,fileSaveState,editors,previews,tree,settle,button,click,field,run,storage,location,nativeSources:{workspace:workspaceSource,session:sessionSource},
     async open(id=result.sessionId){location.hash='#audit-desktop?session='+encodeURIComponent(id);windowEvents.get('hashchange')();await settle();},
     async poll(){for(const fn of intervals)fn();await settle();},
     set(values){if('beginFailures'in values)beginFailures=values.beginFailures;if('wordLoadFailures'in values)wordLoadFailures=values.wordLoadFailures;if('confirm'in values)confirm=values.confirm;if('legacy'in values)legacy=values.legacy;if('missingResult'in values)missingResult=values.missingResult;if('exportError'in values)exportError=values.exportError;if('saveError'in values)saveError=values.saveError;if('newWorkspaceError'in values)newWorkspaceError=values.newWorkspaceError;if('promptFailures'in values)promptFailures=values.promptFailures;if('uploadFailures'in values)uploadFailures=values.uploadFailures;if('promptAckLoss'in values)promptAckLoss=values.promptAckLoss;if('saveAckLoss'in values)saveAckLoss=values.saveAckLoss;if('holdGet'in values)holdGet=values.holdGet;if(values.result)result=values.result;if(values.live){live=values.live;nativeSubscriber?.();}},
@@ -817,9 +819,24 @@ if(!selectedCheck||selectedCheck==='web subpath single-workspace mode prefixes h
     await h.open(base.sessionId);
     await h.click('审计成果');
     await h.click('导出Word');
+    assert.ok(h.requests.every(r=>!String(r.url||'').startsWith('http://synthetic/')||r.credentials==='same-origin'),'All browser fetch calls carry same-origin credentials');
     assert.ok(h.requests.some(r=>String(r.url||'').includes('/user/zhangsan/api/audit-desktop/document')),'Word document route uses user subpath');
     assert.ok(h.requests.some(r=>String(r.url||'').includes('/user/zhangsan/api/audit-desktop/download')),'Word download route uses user subpath');
     checks++;console.log('PASS web subpath single-workspace mode prefixes host routes and supports shared checklists');
+  }finally{h.cleanup();}
+}
+if(!selectedCheck||selectedCheck==='pre-restart hot-mounted web client renders one-click workbench restart action'){
+  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',preRestart:true});
+  try{
+    assert.ok(text(h.tree()).includes('审计智能体已启用'));
+    await h.click('立即重启工作台启用');
+    const restartReq=h.requests.find(r=>r.action==='/services/platform/api/instance/restart');
+    assert.ok(restartReq,'Clicking restart posts to platform instance restart endpoint');
+    assert.equal(restartReq.method,'POST');
+    assert.equal(restartReq.credentials,'same-origin');
+    assert.equal(restartReq.headers?.['X-DSH-Source'],'browser');
+    assert.equal(h.location.href,'/hub/spawn/zhangsan');
+    checks++;console.log('PASS pre-restart hot-mounted web client renders one-click workbench restart action');
   }finally{h.cleanup();}
 }
 assert.ok(checks>0,'At least one requested behavior check must execute.');

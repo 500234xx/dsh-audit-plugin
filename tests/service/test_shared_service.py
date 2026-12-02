@@ -30,6 +30,11 @@ def client(tmp_path: Path) -> TestClient:
 
 
 def test_healthz_and_unauthenticated_guard(client: TestClient) -> None:
+    r_root = client.get("/")
+    assert r_root.status_code == 200
+    assert "text/html" in r_root.headers["content-type"]
+    assert "立即重启工作台启用" in r_root.text
+
     r = client.get("/healthz")
     assert r.status_code == 200
     assert r.json()["ok"] is True
@@ -181,3 +186,56 @@ def test_shared_references_optimistic_lock_and_checklists_lifecycle(client: Test
     r_del = client.delete(f"/api/shared/checklists/{chk_id}", headers=cur_headers)
     assert r_del.status_code == 200
     assert r_del.json()["checklists"] == []
+
+
+def test_idp_directory_mapping_and_beijing_real_name_audit_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class FakeResponse:
+        status_code = 200
+
+        @staticmethod
+        def json() -> dict:
+            return {
+                "users": [
+                    {"username": "plat_adm", "real_name": "王管理", "dept_path": "数字化部/平台运维室"},
+                    {"username": "curator1", "real_name": "张审管", "dept_path": "审计部/综合管理室"},
+                ]
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def get(self, url: str, headers: dict | None = None) -> FakeResponse:
+            assert url.endswith("/api/idp/directory")
+            assert headers == {"Authorization": "token test-svc-token"}
+            return FakeResponse()
+
+    monkeypatch.setenv("DSH_SERVICE_TOKEN", "test-svc-token")
+    monkeypatch.setattr("service.app.httpx.AsyncClient", FakeAsyncClient)
+    app = create_app(data_dir=tmp_path / "data", seed_dir=ROOT / "assets" / "reference")
+    local_client = TestClient(app)
+    adm_headers = {"X-DSH-User": "plat_adm", "X-DSH-Source": "browser", "X-DSH-Is-Admin": "1"}
+
+    r_dir = local_client.get("/api/shared/admins", headers=adm_headers)
+    assert r_dir.status_code == 200
+    directory = r_dir.json()["directory"]
+    assert directory == [
+        {"username": "plat_adm", "realName": "王管理", "deptPath": "数字化部/平台运维室"},
+        {"username": "curator1", "realName": "张审管", "deptPath": "审计部/综合管理室"},
+    ]
+
+    r_put = local_client.put("/api/shared/admins", headers=adm_headers, json={"usernames": ["curator1"]})
+    assert r_put.status_code == 200
+    captured = capsys.readouterr().out
+    assert "+08:00" in captured
+    assert "操作人=plat_adm" in captured
+    assert "姓名=王管理" in captured
+    assert "动作=更新审计管理员名单" in captured

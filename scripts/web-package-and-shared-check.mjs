@@ -61,8 +61,10 @@ try {
 
   const prevPlatformUrl = process.env.DSH_PLATFORM_URL;
   const prevTokenFile = process.env.DSH_HOST_HUB_TOKEN_FILE;
+  const prevNoProxy = process.env.NO_PROXY;
   process.env.DSH_PLATFORM_URL = `http://127.0.0.1:${port}`;
   process.env.DSH_HOST_HUB_TOKEN_FILE = tokenFile;
+  process.env.NO_PROXY = '127.0.0.1,localhost';
   try {
     const client = new SharedAssetsClient({});
     assert.equal(client.enabled, true);
@@ -79,6 +81,7 @@ try {
     server.close();
     if (prevPlatformUrl === undefined) delete process.env.DSH_PLATFORM_URL; else process.env.DSH_PLATFORM_URL = prevPlatformUrl;
     if (prevTokenFile === undefined) delete process.env.DSH_HOST_HUB_TOKEN_FILE; else process.env.DSH_HOST_HUB_TOKEN_FILE = prevTokenFile;
+    if (prevNoProxy === undefined) delete process.env.NO_PROXY; else process.env.NO_PROXY = prevNoProxy;
   }
 
   // 3. Web all-in-one `.tgz` build & catalog limits verification (when shaded OFD JAR is built).
@@ -105,6 +108,12 @@ try {
     const manifest = JSON.parse(await readFile(join(extracted, 'package/package.json'), 'utf8'));
     assert.equal(manifest.dsh.requiresHostBoot, true);
     assert.equal(manifest.dsh.backend.serviceName, 'audit');
+    const webClientJs = await readFile(join(extracted, 'package/lib/client.js'), 'utf8');
+    assert.ok(webClientJs.includes('dsh-web-audit'), 'Web client bundle must register owner ID dsh-web-audit');
+    assert.ok(!webClientJs.includes('@dsh-audit/desktop-plugin'), 'Web client bundle must not retain desktop owner ID');
+    assert.equal((webClientJs.match(/__ModuleLoader__\.load\(/g) || []).length, 1, 'Web client bundle must register exactly one top-level module');
+    const tarEntries = execFileSync(tarBin, ['-tzf', summary.tarball], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+    assert.ok(tarEntries.every(name => !name.split('/').some(seg => seg.startsWith('._'))), 'Tarball must not contain macOS AppleDouble ._* metadata files');
     await stat(join(extracted, 'package/service/app.py'));
     await stat(join(extracted, 'package/service/seed/policies.csv'));
     await stat(join(extracted, 'package/lib/ofd/ofdrw-renderer.jar'));

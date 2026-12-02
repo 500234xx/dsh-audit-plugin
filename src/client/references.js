@@ -334,8 +334,8 @@ export function createReferencePanel(React, {
     const keyword = filter.trim().toLowerCase();
     const candidates = directory.filter(item => !keyword
       || String(item.username || '').toLowerCase().includes(keyword)
-      || String(item.display_name || '').toLowerCase().includes(keyword)
-      || String(item.org_path || '').toLowerCase().includes(keyword)).slice(0, 20);
+      || String(item.realName || '').toLowerCase().includes(keyword)
+      || String(item.deptPath || '').toLowerCase().includes(keyword)).slice(0, 20);
     return h('section', { className: 'ad-reference-panel' },
       h('div', { className: 'ad-reference-tools' },
         h('span', { className: 'ad-badge' }, canAssign ? '平台管理员 · 可指派审计场景管理员' : '审计管理员 · 名单由平台管理员指派'),
@@ -346,9 +346,9 @@ export function createReferencePanel(React, {
         h('h2', null, `当前审计管理员（${selected.length}）`),
         selected.length ? h('div', { className: 'ad-checklist-list' }, ...selected.map(username => {
           const info = byUsername.get(username);
-          const label = info?.display_name ? `${info.display_name}（${username}）` : username;
+          const label = info?.realName && info.realName !== username ? `${info.realName}（${username}）` : username;
           return h('div', { key: username, className: 'ad-admin-row' },
-            h('div', null, h('strong', null, label), info?.org_path ? h('small', { className: 'ad-muted' }, ' · ' + info.org_path) : null),
+            h('div', null, h('strong', null, label), info?.deptPath ? h('small', { className: 'ad-muted' }, ' · ' + info.deptPath) : null),
             canAssign ? h('button', { type: 'button', disabled: Boolean(busy), onClick: () => toggle(username) }, '移除') : null);
         })) : h('p', { className: 'ad-muted' }, '当前尚未指派专职审计管理员（默认仅平台管理员可维护公共审计素材）。')),
       canAssign ? h('div', { className: 'ad-card ad-admin-section' },
@@ -362,8 +362,9 @@ export function createReferencePanel(React, {
               h('button', { type: 'submit', disabled: Boolean(busy) || !manualAccount.trim() }, '添加')))),
         candidates.length ? h('div', { className: 'ad-checklist-list' }, ...candidates.map(item => {
           const activeAdmin = selected.includes(item.username);
+          const itemLabel = item.realName && item.realName !== item.username ? `${item.realName}（${item.username}）` : item.username;
           return h('div', { key: item.username, className: 'ad-admin-row' },
-            h('div', null, h('strong', null, `${item.display_name || item.username}（${item.username}）`), item.org_path ? h('small', { className: 'ad-muted' }, ' · ' + item.org_path) : null),
+            h('div', null, h('strong', null, itemLabel), item.deptPath ? h('small', { className: 'ad-muted' }, ' · ' + item.deptPath) : null),
             h('button', { type: 'button', className: activeAdmin ? 'ad-primary' : undefined, disabled: Boolean(busy), onClick: () => toggle(item.username) }, activeAdmin ? '已授权' : '设为审计管理员'));
         })) : directory.length ? h('p', { className: 'ad-muted' }, '通讯录中无匹配账号，可直接输入用户名添加。') : null) : null,
       h('div', { className: error ? 'ad-error' : 'ad-muted', role: error ? 'alert' : 'status', 'aria-live': 'polite' }, error || busy || ''));

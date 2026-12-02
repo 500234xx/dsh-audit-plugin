@@ -16,11 +16,12 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 from urllib.parse import quote
 import uuid
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 import httpx
 
 CN_TZ = timezone(timedelta(hours=8))
@@ -43,10 +44,11 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def audit_log(actor: str, action: str, detail: str = "") -> None:
+def audit_log(actor: str, action: str, detail: str = "", *, real_name: str = "") -> None:
     stamp = now_cn_iso()
+    name_part = f" 姓名={real_name}" if real_name else f" 姓名={actor}"
     suffix = f" 详情={detail}" if detail else ""
-    print(f"[审计公共素材] 时间={stamp} 操作人={actor} 动作={action}{suffix}", flush=True)
+    print(f"[审计公共素材] 时间={stamp} 操作人={actor}{name_part} 动作={action}{suffix}", flush=True)
 
 
 def sanitize_filename(raw: str, fallback: str = "checklist.xlsx") -> str:
@@ -564,7 +566,12 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
             "canManage": can_manage,
         }
 
+    dir_cache: dict[str, object] = {"expires": 0.0, "items": []}
+
     async def fetch_idp_directory() -> list[dict]:
+        now_mono = time.monotonic()
+        if float(dir_cache["expires"]) > now_mono:
+            return list(dir_cache["items"])  # type: ignore[arg-type]
         platform_url = (os.environ.get("DSH_PLATFORM_URL") or "http://platform:8000").rstrip("/")
         svc_token = (os.environ.get("DSH_SERVICE_TOKEN") or "").strip()
         if not svc_token:
@@ -576,9 +583,10 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
                     headers={"Authorization": f"token {svc_token}"},
                 )
                 if resp.status_code != 200:
+                    dir_cache["expires"] = now_mono + 3.0
                     return []
                 users = resp.json().get("users") or []
-                return [
+                items = [
                     {
                         "username": str(u.get("username") or "").strip(),
                         "realName": str(u.get("real_name") or u.get("username") or "").strip(),
@@ -587,8 +595,18 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
                     for u in users
                     if u.get("username") and u.get("enabled", True) is not False
                 ]
+                dir_cache["items"] = items
+                dir_cache["expires"] = now_mono + 15.0
+                return items
         except httpx.HTTPError:
+            dir_cache["expires"] = now_mono + 3.0
             return []
+
+    async def resolve_real_name(username: str) -> str:
+        for u in await fetch_idp_directory():
+            if u.get("username") == username:
+                return str(u.get("realName") or username)
+        return username
 
     @app.exception_handler(HTTPException)
     async def http_exception_json(_request: Request, exc: HTTPException) -> JSONResponse:
@@ -596,6 +614,83 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
             status_code=exc.status_code,
             content={"error": {"code": f"HTTP_{exc.status_code}", "message": str(exc.detail)}},
         )
+
+    @app.get("/", response_class=HTMLResponse)
+    async def gateway_root_notice() -> HTMLResponse:
+        html_doc = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>审计智能体已开通授权</title>
+<style>
+  :root {
+    --bg: #FAFBFB; --card: #FFFFFF; --line: rgba(20,26,25,0.12);
+    --text1: #141A19; --text2: #566160; --brand: #006B5B; --brand-hover: #005A4C; --danger: #C8372D;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111515; --card: #161B1B; --line: rgba(255,255,255,0.14);
+      --text1: #E7EBEA; --text2: #A6AFAD; --brand: #3FB29E; --brand-hover: #5CC2B0; --danger: #F0796F;
+    }
+  }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: var(--bg); color: var(--text1);
+    font: 14px/1.6 "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  .card {
+    max-width: 480px; width: calc(100% - 40px); background: var(--card);
+    border: 1px solid var(--line); border-radius: 12px; padding: 28px 32px; text-align: center;
+  }
+  h1 { margin: 0 0 10px; font-size: 18px; font-weight: 600; }
+  p { margin: 0 0 20px; color: var(--text2); font-size: 13.5px; }
+  .err { color: var(--danger); margin: 0 0 14px; font-size: 13px; }
+  button {
+    border: 0; border-radius: 8px; padding: 9px 20px; cursor: pointer;
+    background: var(--brand); color: #FFFFFF; font: inherit; font-weight: 500;
+  }
+  button:hover:not(:disabled) { background: var(--brand-hover); }
+  button:disabled { opacity: 0.65; cursor: default; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>审计智能体已开通授权</h1>
+    <p>当前个人工作台尚未装载审计宿主核查工具集，点击下方按钮重启一次工作台实例即可完整启用（历史会话与资料库文件完整保留）。</p>
+    <p id="err" class="err" role="alert" hidden></p>
+    <button id="btn" type="button">立即重启工作台启用</button>
+  </main>
+  <script>
+    const btn = document.getElementById('btn');
+    const errEl = document.getElementById('err');
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      btn.textContent = '正在重启工作台…';
+      errEl.hidden = true;
+      try {
+        const resp = await fetch('/services/platform/api/instance/restart', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-DSH-Source': 'browser' },
+          body: '{}'
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || (data.error && data.error.message) || ('HTTP ' + resp.status));
+        const topWin = window.top || window;
+        topWin.location.href = data.spawn_url || '/hub/home';
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = '立即重启工作台启用';
+        errEl.textContent = String(e && e.message ? e.message : e);
+        errEl.hidden = false;
+      }
+    });
+  </script>
+</body>
+</html>"""
+        return HTMLResponse(content=html_doc, status_code=200)
 
     @app.get("/healthz")
     async def healthz() -> dict:
@@ -635,7 +730,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
             raise HTTPException(status_code=400, detail="请提交有效的 usernames 数组")
         async with store.lock:
             saved = store.set_admins([str(u) for u in body["usernames"]], caller["username"])
-        audit_log(caller["username"], "更新审计管理员名单", ",".join(saved) or "(空)")
+        audit_log(caller["username"], "更新审计管理员名单", ",".join(saved) or "(空)", real_name=await resolve_real_name(caller["username"]))
         return {"ok": True, "admins": saved}
 
     @app.get("/api/shared/references/bundle")
@@ -682,7 +777,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
         digest = str(body.get("digest") or "")
         async with store.lock:
             status = store.import_csv(kind, csv_text, digest)
-        audit_log(caller["username"], f"批量导入公共参考库({kind})", f"新摘要={status['digest'][:12]}")
+        audit_log(caller["username"], f"批量导入公共参考库({kind})", f"新摘要={status['digest'][:12]}", real_name=await resolve_real_name(caller["username"]))
         return {"status": status}
 
     @app.post("/api/shared/references/upsert")
@@ -697,7 +792,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
         digest = str(body.get("digest") or "")
         async with store.lock:
             out = store.upsert_reference(kind, entry, digest)
-        audit_log(caller["username"], f"保存公共参考条目({kind})", f"ID={out['entry']['id']}")
+        audit_log(caller["username"], f"保存公共参考条目({kind})", f"ID={out['entry']['id']}", real_name=await resolve_real_name(caller["username"]))
         return out
 
     @app.post("/api/shared/references/remove")
@@ -714,7 +809,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
             raise HTTPException(status_code=400, detail="参考ID不能为空")
         async with store.lock:
             status = store.remove_reference(kind, entry_id, digest)
-        audit_log(caller["username"], f"删除公共参考条目({kind})", f"ID={entry_id}")
+        audit_log(caller["username"], f"删除公共参考条目({kind})", f"ID={entry_id}", real_name=await resolve_real_name(caller["username"]))
         return {"status": status}
 
     @app.post("/api/shared/checklists")
@@ -735,7 +830,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
                 content=content,
                 actor=caller["username"],
             )
-        audit_log(caller["username"], "上传公共标准事项库", f"{record['name']} ({record['bytes']}B)")
+        audit_log(caller["username"], "上传公共标准事项库", f"{record['name']} ({record['bytes']}B)", real_name=await resolve_real_name(caller["username"]))
         return {"checklist": record, "checklists": store.list_checklists()}
 
     @app.get("/api/shared/checklists/{checklist_id}/bytes")
@@ -767,7 +862,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
         caller = resolve_caller(request, write=True)
         async with store.lock:
             store.delete_checklist(checklist_id)
-        audit_log(caller["username"], "删除公共标准事项库", f"ID={checklist_id}")
+        audit_log(caller["username"], "删除公共标准事项库", f"ID={checklist_id}", real_name=await resolve_real_name(caller["username"]))
         return {"ok": True, "checklists": store.list_checklists()}
 
     return app

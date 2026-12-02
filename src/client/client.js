@@ -9,7 +9,7 @@ import { createAuditTaskDelete } from './audit-task-delete.js';
 import { createAuditTaskActions } from './audit-task-actions.js';
 import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';
-import { hostApiUrl, sharedApiUrl, isWebSubpathMode } from './urls.js';
+import { hostApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 import './audit-ui.css';
 /** One audit page. DSH owns native workspaces, sessions, uploads, execution and original previews. */
@@ -170,6 +170,7 @@ window.__ModuleLoader__.load({
       const url = hostApiUrl('data', location);
       const response = await fetch(payload === undefined ? url + '?' + new URLSearchParams(action) : url, {
         method: payload === undefined ? 'GET' : 'POST',
+        credentials: 'same-origin',
         ...(payload === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...payload }) }),
         signal,
       });
@@ -189,6 +190,7 @@ window.__ModuleLoader__.load({
       };
       const response = await fetch(url, {
         method,
+        credentials: 'same-origin',
         headers,
         ...(rawBody === undefined ? {} : { body: isBinary ? rawBody : JSON.stringify(rawBody) }),
         signal: options.signal ?? lifetime.signal,
@@ -258,8 +260,9 @@ window.__ModuleLoader__.load({
           loaded: true,
           ...(state.syncError ? { syncError: '' } : {}),
         });
-        if (!environmentLoaded && isWebSubpathMode(location)) {
-          void loadWebEnvironment();
+        if (isWebSubpathMode(location)) {
+          if (!environmentLoaded) void loadWebEnvironment();
+          else if (state.sharedServiceEnabled && !state.sharedBootstrap) void refreshSharedBootstrap(true);
         }
         return true;
       } catch (error) {
@@ -383,7 +386,7 @@ window.__ModuleLoader__.load({
       if (!state.exported && !version) return;
       {
         const url=hostApiUrl('download',location) + '?' + new URLSearchParams({ session: state.sessionId, kind,...(version?{version}:{}) });
-        const response = await fetch(url,{signal:lifetime.signal});
+        const response = await fetch(url,{credentials:'same-origin',signal:lifetime.signal});
         if (!response.ok) { let message = `文件读取失败（${response.status}）`; try { message = (await response.json()).error.message; } catch {} throw new Error(message); }
         const name=version?'历史-'+(kind==='record'?'审计记录.docx':'审计底稿.docx'):kind === 'record' ? '审计记录.docx' : '审计底稿.docx';
         return saveFile(await response.blob(),name,url);
@@ -613,12 +616,12 @@ window.__ModuleLoader__.load({
         void(async()=>{
           const history=await api({action:'documentVersions',session:sessionId,kind},undefined,controller.signal);
           if(!active)return;setVersions(history.versions);
-          const response=await fetch(url,{signal:controller.signal});if(!response.ok)throw new Error((await response.json()).error?.message||'Word尚未就绪');
+          const response=await fetch(url,{credentials:'same-origin',signal:controller.signal});if(!response.ok)throw new Error((await response.json()).error?.message||'Word尚未就绪');
           etag=response.headers.get('etag');if(!etag)throw new Error('Word缺少版本标识，不能保存');
           const bytes=new Uint8Array(await response.arrayBuffer());if(!active)return;
           commit({documentMeta:{digest:etag.replace(/^"|"$/g,''),edited:response.headers.get('x-document-edited')==='true',readOnly:Boolean(version),sourceRevision:Number(response.headers.get('x-source-revision')),analysisChanged:response.headers.get('x-analysis-changed')==='true'}});
           handle=await mountWord(container.current,{bytes,name:kind==='record'?'审计记录.docx':'审计底稿.docx',readOnly:Boolean(version),onDirty:dirty=>{if(active)commit({wordDirty:dirty});},onError:error=>{if(active)commit({error:describe(error)});},onSave:async bytes=>{
-            const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','If-Match':etag},body:bytes,signal:controller.signal}),value=await response.json();
+            const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','If-Match':etag},body:bytes,signal:controller.signal}),value=await response.json();
             if(!response.ok||value.error)throw new Error(value.error?.message||'Word保存失败');etag=response.headers.get('etag')||value.digest;if(active)commit({documentMeta:value,notice:'Word已保存，导出使用此文件。'});
           }});
           if(!active){handle.destroy();return;}word=handle;loadedRevision.current=targetRevision;commit({wordLoading:false});
@@ -733,21 +736,64 @@ window.__ModuleLoader__.load({
     function AuditHost({SessionProvider,renderSlot}){
       return createPortal(h(Panel,{SessionProvider,renderSlot}),panelContainer);
     }
+    function PendingHostRestartNotice() {
+      const [restarting, setRestarting] = React.useState(false);
+      const [restartError, setRestartError] = React.useState('');
+      async function restartInstance() {
+        if (restarting) return;
+        setRestarting(true);
+        setRestartError('');
+        try {
+          const response = await fetch(platformRestartUrl(), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-DSH-Source': 'browser' },
+            body: '{}',
+          });
+          const value = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(value?.detail || value?.error?.message || `重启请求失败（${response.status}）`);
+          const user = webUsername(location);
+          window.location.href = value?.spawn_url || (user ? `/hub/spawn/${encodeURIComponent(user)}` : '/hub/home');
+        } catch (cause) {
+          setRestarting(false);
+          setRestartError(describe(cause));
+        }
+      }
+      return h('main', { className: 'audit-desktop' },
+        h('section', { className: 'ad-stage ad-empty', 'data-testid': 'pending-restart-audit-desktop' },
+          h('h1', null, '审计智能体已启用'),
+          h('p', null, '当前工作台尚未装载审计宿主工具集，点击下方按钮重启一次工作台实例即可完整启用。'),
+          restartError ? h('p', { className: 'ad-error', role: 'alert' }, restartError) : null,
+          h('div', { className: 'ad-actions' },
+            h('button', { type: 'button', className: 'ad-btn ad-primary', disabled: restarting, onClick: restartInstance },
+              restarting ? '正在重启工作台…' : '立即重启工作台启用'))));
+    }
     return {inject:['layout','uiWorkspace','remote.session','remote.workspace','workspaces','fileUpload','fileActions',...EVIDENCE_PREVIEW_INJECT],apply(context){
       ctx=context;
+      const EntryIcon=typeof ui.IconChecklistOutlineRegular==='function'
+        ? ui.IconChecklistOutlineRegular
+        : ({size=16})=>h('svg',{width:size,height:size,viewBox:'0 0 16 16',fill:'none','aria-hidden':true},h('path',{d:'M3 4.5h10M3 8h10M3 11.5h6',stroke:'currentColor',strokeWidth:'1.4',strokeLinecap:'round'}));
       if(!context?.fileUpload||!context?.remote?.session||!context?.workspaces?.list){
-        registerAuditEntry(context,ui.IconChecklistOutlineRegular);
+        registerAuditEntry(context,EntryIcon);
         context.effect(()=>styles(),'audit-desktop: panel style');
-        context.slots.inject('main',()=>context.slots.register({name:'main',key:PANEL,label:'审计'},()=>h('main',{className:'audit-desktop'},h('section',{className:'ad-stage ad-empty'},h('h1',null,'审计智能体已启用'),h('p',null,'请在应用中心或顶栏重启一次当前工作台实例，完成后台审计引擎与工具集加载。')))));
+        let mountedMain=false;
+        try{
+          if(typeof context.slots?.inject==='function'){
+            context.slots.inject('main',()=>context.slots.register({name:'main',key:PANEL,label:'审计'},PendingHostRestartNotice));
+            mountedMain=true;
+          }
+        }catch{}
+        if(!mountedMain)context.slots.register({name:'main',key:PANEL,label:'审计'},PendingHostRestartNotice);
         return;
       }
       lifetime = new AbortController();
       panelContainer=document.createElement('div');panelContainer.className='ad-panel-root';
       panelParking=document.createElement('div');panelParking.className='ad-panel-parking';panelParking.hidden=true;panelParking.inert=true;
       document.body.append(panelParking);panelParking.appendChild(panelContainer);
-      evidencePreview=createEvidencePreview(React,{ctx,api,Modal,nativeRequire:require,fileName});
+      const resolveNativeModule=modId=>modId==='@dsh-audit/evidence-renderers'&&typeof __AUDIT_EVIDENCE_RENDERERS_FACTORY__==='function'?__AUDIT_EVIDENCE_RENDERERS_FACTORY__(require):require(modId);
+      evidencePreview=createEvidencePreview(React,{ctx,api,Modal,nativeRequire:resolveNativeModule,fileName});
       evidencePreview.register();
-      registerAuditEntry(ctx,ui.IconChecklistOutlineRegular);
+      registerAuditEntry(ctx,EntryIcon);
       ctx.effect(()=>styles(),'audit-desktop: panel style');
       ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:PANEL,label:'审计'},AuditMount));
       ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'audit-desktop-host',children:evidencePreview.children},AuditHost));

@@ -113,6 +113,14 @@ try {
   // Remove build metafile (~1.2MB) not needed at runtime inside container.
   await rm(join(pkgDir, 'lib/client.meta.json'), { force: true });
 
+  // Rewrite client bundle registration owner ID to match Web package name `dsh-web-audit`
+  // so DSH ClientModuleSystem resolves `dsh-web-audit` on first combo load without duplicate re-execution.
+  const webClientPath = join(pkgDir, 'lib/client.js');
+  const rawClientJs = await readFile(webClientPath, 'utf8');
+  const rewrittenClientJs = rawClientJs.replaceAll('@dsh-audit/desktop-plugin', 'dsh-web-audit');
+  assert.ok(rewrittenClientJs !== rawClientJs && rewrittenClientJs.includes('dsh-web-audit'), 'Failed to rewrite client module ID to dsh-web-audit');
+  await writeFile(webClientPath, rewrittenClientJs, 'utf8');
+
   // Split OFD renderer JAR so every member stays strictly below 20MB.
   const ofdSizes = await splitOfdJar(shadedOfd, join(pkgDir, 'lib/ofd'));
 
@@ -168,7 +176,10 @@ try {
   await mkdir(outDir, { recursive: true });
   const tarballPath = join(outDir, `dsh-web-audit-${version}.tgz`);
   const tarBin = process.platform === 'win32' ? 'C:/Windows/System32/tar.exe' : 'tar';
-  execFileSync(tarBin, ['-czf', tarballPath, '-C', stagingRoot, 'package'], { stdio: 'pipe' });
+  execFileSync(tarBin, ['-czf', tarballPath, '-C', stagingRoot, 'package'], {
+    stdio: 'pipe',
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
 
   const tarballBytes = await readFile(tarballPath);
   assert.ok(tarballBytes.length <= TGZ_MAX, `Web tarball (${tarballBytes.length}) exceeds 50MB limit`);

@@ -75,5 +75,43 @@
    - 全面采用 `var(--q-<青衡语义令牌>, var(--dsw-alias-<原生令牌>))` 双兼容 CSS 变量，适配浅色与深色双主题；
    - 文件选择框改用实线边框与表面层级色（彻底清除 `dashed` 虚线边框），零 Emoji 装饰符、零硬编码十六进制或 `rgb()` 色值，100% 通过 `node ../dsh-web-intranet/tools/ui-lint.mjs src/client`。
 4. **双产物标准构建**：
-   - **Web 标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000 }`，内含 `package/lib/*`、`package/assets/*`、`package/presets/*`、`package/cordis.patch.yml` 与 `package/service/app.py`，宿主 npm 依赖经平台内网 `verdaccio` 黄金包解析，整包体积 `< 10MB`）；
+   - **Web 标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000 }`，内含 `package/lib/*`、`package/assets/*`、`package/presets/*`、`package/cordis.patch.yml` 与 `package/service/app.py`，宿主 npm 依赖经平台内网 `verdaccio` 黄金包解析，整包体积约 `28.8 MB < 50 MB` 上限，包内最大单文件约 `17.0 MB < 20 MB` 上限）；
    - **Windows 桌面离线包（`stage:offline` + `pack-plugin-tarball`）**：保持 `@dsh-audit/desktop-plugin` 离线全量捆绑能力不变。
+
+---
+
+## 五、平台准入自检与十条安全合规红线矩阵
+
+### 5.1 平台上架六项自检（`P-CHECK-1 ~ P-CHECK-6`）
+
+| 编号 | 准入检查项 | 本仓库落位与自动化验真 |
+| --- | --- | --- |
+| `P-CHECK-1` | 包结构与 `dsh` 元数据齐全 | `scripts/pack-web.mjs` 生成 `dsh-web-audit`，声明 `appKind: "business-app"`、`backend: { serviceName: "audit", port: 8000 }`，含 `lib/client.js`、`lib/plugin.js` 与 `service/app.py` |
+| `P-CHECK-2` | 无外网 URL、无废弃平台 API | 零 `https://` 外网静态资源引用，零 `/hub/api/user`、`/api/me/vault`、`redirect: 'manual'`（由 `tools/repo-check.py` `R3` 强锁） |
+| `P-CHECK-3` | 同源相对路径与凭据规范 | `src/client/urls.js` 自动适配 `/user/<username>/api/audit-desktop/*` 与 `/services/platform/apps/audit/api/shared/*`，全量 `fetch` 携带 `credentials: 'same-origin'` |
+| `P-CHECK-4` | 零静默兜底（Fail-Loud） | 前台操作错误独立展示于 `role="alert"` 行动栏，后台轮询异常独立走 `syncError` 通道，公共素材写冲突显式返回 `409` |
+| `P-CHECK-5` | 青衡设计系统与双主题适配 | `src/client/audit-ui.css` 与 `evidence-preview.js` 全量对齐 `--q-*` 令牌，零硬编码色值、零 Emoji、零 `dashed` 虚线框（`node tools/ui-lint.mjs src/client` `0 violations`） |
+| `P-CHECK-6` | 体积与单文件红线合规 | 整包约 `28.8 MB`（`< 50 MB`），拆分 `ofdrw-renderer.jar` 与 `bcprov.jar` 后最大单文件约 `17.0 MB`（`< 20 MB`），由 `scripts/web-package-and-shared-check.mjs` 自动校验 |
+
+### 5.2 十条安全与架构红线逐条核验（`红线 01 ~ 10`）
+
+| 红线 | 平台要求 | 本仓库实现保障 |
+| --- | --- | --- |
+| `01` | 严禁侵入纯底座源码与共享基础设施 | 100% 独立仓库打包 `.tgz` 经 `/ops` 标准目录接口上架，零修改底座源码、零跨仓直连底座数据库 |
+| `02` | 严禁硬编码任何测试或生产明文口令 | 代码、测试、构建脚本与用户手册全量执行禁词扫描（`tools/repo-check.py`），零明文密码与内测账号残留 |
+| `03` | 严守青衡视觉规范与浅/深双主题可读性 | 移除全部硬编码 RGB/Hex 与虚线拖拽框，通过 `tools/ui-lint.mjs` 静态门禁与实机双主题走查 |
+| `04` | 操作人身份唯一采信网关头且写接口限浏览器来源 | `service/app.py` 唯一读取 `X-DSH-User`，所有写路由强制校验 `X-DSH-Source == "browser"`，实例脚本写调用一律 `403` |
+| `05` | 严守部门可见准入与个人实例数据物理隔离 | 未获权部门用户由底座网关直接拦截 `403`；被审项目资料与成果 100% 留存个人容器，公共卷仅存标准模板与词库 |
+| `06` | 全内网离线闭环运行 | 宿主依赖全部命中平台 `verdaccio` 黄金包，文档解析复用 `/opt/dsh-runtime` 与随包纯 Java 17 `ofdrw-renderer.jar` |
+| `07` | 严禁前端裸露容器底层物理路径 | Web 单工作空间模式隐藏底层路径选择，界面与提示词统一表述为「资料库 → 审计成果」 |
+| `08` | 大模型调用统一走平台网关且异常显式报错 | 100% 复用宿主原生 `remote.session` 经 `model-gateway` 调用，读取受阻与模型异常结构化呈现，绝不伪造结论 |
+| `09` | 并发写入乐观锁与多步文件事务防损坏 | 公共参考库强制 `digest` 乐观锁，Word 保存强制 `ETag / If-Match` 校验，宿主遵守 `exporter → service → runs → launches` 锁序 |
+| `10` | 健康检查探针与北京时间实名审计日志 | 暴露 `GET /healthz`，管理写操作实时输出 `+08:00` 含 `操作人` 与 `姓名` 的标准日志（`flush=True`），直通 `/ops` 运行日志面板 |
+
+---
+
+## 修订记录
+
+| 日期 | 版本 | 变更摘要 |
+| --- | --- | --- |
+| 2026-12-02 | `0.5.0-rc.2` | 确立 Web 与桌面双端一套源码同源架构、场景内「审计管理员」自管公共素材服务（`service/app.py`）、客户端单入口模块 ID 重写与热挂载重启引导、运行时五维能力自适应及平台 `P-CHECK-1~6` / 十条红线合规矩阵 |

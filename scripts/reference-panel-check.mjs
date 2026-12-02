@@ -12,7 +12,7 @@ const dependencyRequire=name=>{try{return require(name);}catch(error){if(!depend
 const React=dependencyRequire('react');
 const dom=new JSDOM('<!doctype html><div id="root"></div>',{url:'http://audit.test/'});
 const oldGlobals=new Map();
-for(const [key,value]of Object.entries({window:dom.window,document:dom.window.document,navigator:dom.window.navigator,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true})){
+for(const [key,value]of Object.entries({window:dom.window,document:dom.window.document,navigator:dom.window.navigator,HTMLElement:dom.window.HTMLElement,File:dom.window.File,IS_REACT_ACT_ENVIRONMENT:true})){
   oldGlobals.set(key,Object.getOwnPropertyDescriptor(globalThis,key));
   Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});
 }
@@ -40,9 +40,33 @@ async function api(action,payload){
   if(action==='referenceImport')throw new Error('CSV导入失败示例');
   throw new Error('Unexpected '+action);
 }
-const Panel=createReferencePanel(React,{api,saveFile:async(blob,name)=>{fileSaves.push({name,text:await blob.text()});if(fileError)throw Error(fileError);return {status:fileStatus,...(fileStatus==='saved'?{path:'C:/synthetic/'+name}:{})};},onNotice:value=>notices.push(value),onEditState:value=>states.push(value),registerLeaveGuard:guard=>{leaveGuard=guard;return()=>{if(leaveGuard===guard)leaveGuard=null;};}});
+const sharedRequests=[],selectedChecklists=[];
+async function sharedRequest(subpath,options={}){
+  sharedRequests.push([subpath,options]);
+  if(subpath==='admins'&&(options.method||'GET')==='GET'){
+    return {
+      admins:['curator1'],
+      canAssign:true,
+      directory:[
+        {username:'curator1',realName:'张审管',deptPath:'审计部/综合室'},
+        {username:'auditor2',realName:'李稽核',deptPath:'审计部/工程审计处'},
+      ],
+    };
+  }
+  if(subpath==='admins'&&options.method==='PUT'){
+    return {admins:options.body.usernames};
+  }
+  if(subpath.startsWith('checklists/')&&subpath.endsWith('/bytes')&&options.raw){
+    return {bytes:new Uint8Array([80,75,3,4]),mediaType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',url:'/services/platform/apps/audit/api/shared/'+subpath};
+  }
+  if(subpath.startsWith('checklists?')&&options.method==='POST'){
+    return {checklists:[{id:'chk_2',name:'新上传事项库',fileName:'事项库.xlsx',bytes:options.body.byteLength,updatedBy:'curator1'}]};
+  }
+  throw new Error('Unexpected sharedRequest '+subpath);
+}
+const Panel=createReferencePanel(React,{api,sharedRequest,saveFile:async(blob,name)=>{fileSaves.push({name,text:await blob.text()});if(fileError)throw Error(fileError);return {status:fileStatus,...(fileStatus==='saved'?{path:'C:/synthetic/'+name}:{})};},onNotice:value=>notices.push(value),onSelectChecklist:(file,id)=>selectedChecklists.push({name:file.name,id}),onEditState:value=>states.push(value),registerLeaveGuard:guard=>{leaveGuard=guard;return()=>{if(leaveGuard===guard)leaveGuard=null;};}});
 const container=document.getElementById('root'),root=createRoot(container);
-async function render(kind){await act(async()=>{root.render(React.createElement(Panel,{kind}));});}
+async function render(kind,extra={}){await act(async()=>{root.render(React.createElement(Panel,{kind,...extra}));});}
 function button(label){const result=[...container.querySelectorAll('button')].find(node=>node.textContent===label);assert.ok(result,'button '+label);return result;}
 async function click(label){await act(async()=>button(label).dispatchEvent(new window.MouseEvent('click',{bubbles:true})));}
 async function inputText(node,value){await act(async()=>{const prototype=node.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(node,value);node.dispatchEvent(new window.Event('input',{bubbles:true}));});}
@@ -146,6 +170,43 @@ try{
     await freshPolicy();await inputText(policyText(),'确认放弃的编辑');confirmResult=true;const count=requests.filter(([action])=>action==='referenceUpsert').length;
     await click('制度二 · 第一条');assert.equal(policyText().value,policy.text);assert.equal(leaveGuard.getState().dirty,false);assert.equal(requests.filter(([action])=>action==='referenceUpsert').length,count);
     await click('新增');assert.equal(policyText().value,'');assert.equal(leaveGuard.getState().dirty,false);await inputText(policyText(),'新条目');assert.equal(leaveGuard.getState().dirty,true);
+  });
+  await check('read-only mode hides write controls and marks reference fields readOnly',async()=>{
+    await act(async()=>root.render(null));
+    await render('policy',{canManage:false});
+    assert.ok(container.textContent.includes('只读 · 审计管理员统一维护'));
+    const labels=[...container.querySelectorAll('button')].map(node=>node.textContent);
+    for(const hidden of ['新增','导入 CSV','保存','删除'])assert.ok(!labels.includes(hidden),'read-only must hide '+hidden);
+    await click('制度一 · 第一条');
+    assert.equal(policyText().readOnly,true);
+  });
+  await check('shared checklists panel supports read-only selection and curator upload',async()=>{
+    await act(async()=>root.render(null));
+    await render('checklists',{canManage:false,checklists:[{id:'chk_1',name:'物资采购模板',fileName:'采购事项库.xlsx',bytes:2048,updatedBy:'张审管'}]});
+    assert.ok(container.textContent.includes('只读 · 审计管理员维护公共标准事项库'));
+    assert.ok(![...container.querySelectorAll('button')].some(node=>node.textContent==='删除'));
+    await click('用于发起审计');
+    assert.deepEqual(selectedChecklists,[{name:'采购事项库.xlsx',id:'chk_1'}]);
+    await render('checklists',{canManage:true,checklists:[]});
+    const uploadInput=container.querySelector('input[type=file]');
+    Object.defineProperty(uploadInput,'files',{configurable:true,value:[{name:'事项库.xlsx',arrayBuffer:async()=>new Uint8Array([80,75,3,4]).buffer}]});
+    await act(async()=>uploadInput.dispatchEvent(new window.Event('change',{bubbles:true})));
+    assert.ok(container.textContent.includes('新上传事项库'));
+  });
+  await check('shared admins panel renders realName and deptPath and saves updated roster',async()=>{
+    await act(async()=>root.render(null));
+    await render('admins',{canManage:true});
+    assert.ok(container.textContent.includes('张审管（curator1）'));
+    assert.ok(container.textContent.includes('审计部/综合室'));
+    assert.ok(container.textContent.includes('李稽核（auditor2）'));
+    assert.ok(container.textContent.includes('审计部/工程审计处'));
+    await click('设为审计管理员');
+    assert.equal(leaveGuard.getState().dirty,true);
+    await click('保存管理员配置');
+    const putCall=sharedRequests.find(([subpath,opts])=>subpath==='admins'&&opts.method==='PUT');
+    assert.ok(putCall);
+    assert.deepEqual(putCall[1].body,{usernames:['auditor2','curator1']});
+    assert.equal(leaveGuard.getState().dirty,false);
   });
 }catch(error){failures++;console.error(error);process.exitCode=1;}
 finally{

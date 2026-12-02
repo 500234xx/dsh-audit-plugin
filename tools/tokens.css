@@ -1,0 +1,142 @@
+/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */
+:root,
+body,
+.q-root,
+[data-theme="light"] {
+  --q-gray-0: #FFFFFF;
+  --q-gray-25: #FAFBFB;
+  --q-gray-50: #F5F7F7;
+  --q-gray-100: #EEF1F1;
+  --q-gray-150: #E6EAEA;
+  --q-gray-200: #D9DFDE;
+  --q-gray-300: #C2CAC9;
+  --q-gray-400: #97A2A0;
+  --q-gray-500: #727D7B;
+  --q-gray-600: #566160;
+  --q-gray-700: #3D4746;
+  --q-gray-800: #262E2D;
+  --q-gray-900: #141A19;
+
+  --q-teal-50: #EDF6F4;
+  --q-teal-100: #D3EAE5;
+  --q-teal-300: #7FBFB2;
+  --q-teal-500: #14806E;
+  --q-teal-600: #006B5B;
+  --q-teal-700: #005A4C;
+  --q-teal-800: #00473C;
+
+  --q-red-50: #FDF3F2;
+  --q-red-600: #C8372D;
+  --q-amber-50: #FDF6EA;
+  --q-amber-600: #A8650A;
+
+  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);
+  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);
+  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);
+  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);
+  --q-overlay: #FFFFFF;
+  --q-scrim: rgba(20, 26, 25, 0.32);
+
+  --q-text-1: var(--dsw-alias-label-primary, #141A19);
+  --q-text-2: var(--dsw-alias-label-secondary, #566160);
+  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);
+  --q-text-disabled: #A9B2B0;
+  --q-text-on-brand: #FFFFFF;
+
+  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));
+  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));
+
+  --q-brand: #006B5B;
+  --q-brand-hover: #005A4C;
+  --q-brand-press: #00473C;
+  --q-brand-subtle: #EDF6F4;
+  --q-brand-text: #006B5B;
+  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);
+
+  --q-danger: #C8372D;
+  --q-danger-subtle: #FDF3F2;
+  --q-warning: #A8650A;
+  --q-warning-subtle: #FDF6EA;
+
+  --q-dot-idle: #97A2A0;
+  --q-dot-active: #006B5B;
+  --q-dot-done: #566160;
+  --q-dot-warn: #C98A1A;
+  --q-dot-danger: #C8372D;
+
+  --q-shadow-seg: 0 1px 2px rgba(20, 26, 25, 0.08);
+  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 8px 24px rgba(20, 26, 25, 0.08);
+  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.06), -16px 0 40px rgba(20, 26, 25, 0.10);
+  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 24px 64px rgba(20, 26, 25, 0.16);
+
+  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;
+  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;
+  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;
+  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;
+  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;
+  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;
+
+  --q-chart-1: #006B5B;
+  --q-chart-2: #4F7A8A;
+  --q-chart-3: #A88A52;
+  --q-chart-4: #7D6A8C;
+  --q-chart-5: #7F8C5A;
+  --q-chart-6: #9DB0AD;
+  --q-chart-grid: rgba(20, 26, 25, 0.06);
+
+  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;
+
+  --q-fs-caption: 12px;
+  --q-fs-body-sm: 13px;
+  --q-fs-body: 14px;
+  --q-fs-title-sm: 15px;
+  --q-fs-title: 17px;
+  --q-fs-headline: 20px;
+  --q-fs-display: 28px;
+  --q-fs-read: 15px;
+  --q-fs-read-lg: 16px;
+
+  --q-space-1: 4px;
+  --q-space-2: 8px;
+  --q-space-3: 12px;
+  --q-space-4: 16px;
+  --q-space-5: 20px;
+  --q-space-6: 24px;
+  --q-space-8: 32px;
+  --q-space-10: 40px;
+  --q-space-12: 48px;
+  --q-space-16: 64px;
+
+  --q-drawer-s: 480px;
+  --q-drawer-m: 720px;
+  --q-drawer-l: 960px;
+
+  --q-radius-xs: 4px;
+  --q-radius-sm: 6px;
+  --q-radius-md: 8px;
+  --q-radius-lg: 12px;
+
+  --q-ease: cubic-bezier(0.2, 0, 0, 1);
+  --q-dur-1: 120ms;
+  --q-dur-2: 180ms;
+  --q-dur-3: 240ms;
+
+  --q-canvas: var(--q-bg);
+  --q-surface-0: var(--q-overlay);
+  --q-font-sans: var(--q-font);
+  --q-r-sm: var(--q-radius-sm);
+  --q-r-md: var(--q-radius-md);
+  --q-r-lg: var(--q-radius-lg);
+  --q-r-pill: 999px;
+  --q-warn: var(--q-warning);
+  --q-warn-bg: var(--q-warning-subtle);
+  --q-danger-bg: var(--q-danger-subtle);
+  --q-brand-ink: var(--q-text-on-brand);
+  --q-shadow-card: var(--q-shadow-pop);
+  --q-fs-title-lg: var(--q-fs-headline);
+  --q-lh-title-lg: 28px;
+  --q-lh-title-sm: 22px;
+  --q-dur-fast: var(--q-dur-1);
+  color-scheme: light;
+}

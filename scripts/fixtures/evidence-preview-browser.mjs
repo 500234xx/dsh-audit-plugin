@@ -13,7 +13,7 @@ const nativeRoot=resolve(process.env.DSH_CARRIER_ROOT||join(root,'../dsh-audit-d
 const output=process.argv[2]?resolve(process.argv[2]):await mkdtemp(join(tmpdir(),'audit-evidence-browser-'));
 const require=createRequire(join(root,'package.json'));
 const client=await readFile(join(root,'lib/client.js'),'utf8');
-const registration=client.split('\n').find(line=>line.startsWith("window.__ModuleLoader__.load({id:'@dsh-audit/evidence-renderers'"));
+const registration=client.split('\n').find(line=>line.startsWith('const __AUDIT_EVIDENCE_RENDERERS_FACTORY__='));
 if(!registration)throw new Error('Build the migrated production client before the browser fixture');
 const cssDeclaration=client.split('\n')[0].replace(/^\(\(\)=>\{/, '');
 if(!cssDeclaration.startsWith('const __AUDIT_WORD_CSS__='))throw new Error('Cannot locate the built document styles');
@@ -46,12 +46,11 @@ const nativePrimitives=JSON.stringify(join(nativeRoot,'packages/client/ui-primit
 const entry=`import React from 'react';import * as ReactDOM from 'react-dom';import {createRoot} from 'react-dom/client';
 import {Modal,Button,ZoomControls,DOCUMENT_ZOOM} from ${nativePrimitives};
 import {createEvidencePreview} from ${JSON.stringify(join(root,'src/client/evidence-preview.js').replace(/\\/g,'/'))};
-const primitives={Modal,Button,ZoomControls,DOCUMENT_ZOOM},modules=new Map();
-window.__ModuleLoader__={load:definition=>modules.set(definition.id,definition.factory)};
+const primitives={Modal,Button,ZoomControls,DOCUMENT_ZOOM};
 ${registration}
 ${cssDeclaration}
 const styles=document.createElement('style');styles.textContent=__AUDIT_WORD_CSS__;document.head.append(styles);
-const native=modules.get('@dsh-audit/evidence-renderers')(name=>name==='react'?React:name==='react-dom'?ReactDOM:primitives);
+const native=__AUDIT_EVIDENCE_RENDERERS_FACTORY__(name=>name==='react'?React:name==='react-dom'?ReactDOM:primitives);
 const h=React.createElement,fixtures=${JSON.stringify(bytes)},reads=[],conversions=[],references=[],errors=[],workers=new Set(),urls=new Set();
 const BrowserWorker=window.Worker;window.Worker=class extends BrowserWorker{constructor(...args){super(...args);workers.add(this);}terminate(){workers.delete(this);return super.terminate();}};
 const makeURL=URL.createObjectURL.bind(URL),revokeURL=URL.revokeObjectURL.bind(URL);URL.createObjectURL=value=>{const url=makeURL(value);urls.add(url);return url;};URL.revokeObjectURL=url=>{urls.delete(url);revokeURL(url);};
