@@ -11,6 +11,7 @@ import {createAuditTaskActions} from '../src/client/audit-task-actions.js';
 import {EVIDENCE_PREVIEW_INJECT} from '../src/client/evidence-preview.js';
 import * as stateModule from '../src/client/state.js';
 import * as errorModule from '../src/client/errors.js';
+import * as urlsModule from '../src/client/urls.js';
 import {workspaceDisplayTitle} from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 
 // Portable VM handler/contract regression, not DOM, DOCX fidelity or native E2E.
@@ -22,7 +23,7 @@ const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
 for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
-for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';","import { hostApiUrl, sharedApiUrl, isWebSubpathMode } from './urls.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
   {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
@@ -36,15 +37,16 @@ const plain=value=>JSON.parse(JSON.stringify(value));
 const text=node=>node==null?'':Array.isArray(node)?node.map(text).join(''):typeof node==='object'?text(node.children):String(node);
 function nodes(node,test){if(node==null||typeof node!=='object')return [];if(Array.isArray(node))return node.flatMap(n=>nodes(n,test));return [...(test(node)?[node]:[]),...(node.children||[]).flatMap(n=>nodes(n,test))];}
 
-async function harness(storage={launch:null,accepted:new Set(),receipts:new Set()}){
+async function harness(storage={launch:null,accepted:new Set(),receipts:new Set()},options={}){
   const requests=[],navigation=[],registrations=new Map(),registrationSpecs=new Map(),effects=[],hooks=new Map(),intervals=new Set(),windowEvents=new Map(),downloads=[],editors=[],hostCleanups=[],previews=[];
   const nativeFileSaves=[],fileSaveState={status:'saved',error:null};
   let activeHook,captured,confirm=true,legacy=false,missingResult=false,exportError=false,promptFailures=0,uploadFailures=0,beginFailures=0,saveError=false,wordLoadFailures=0,newWorkspaceError=false,holdGet,promptAckLoss=false,saveAckLoss=false,navigationProps,auditVisible=true;
   let result=structuredClone(base),live={running:false,pendingSubmissions:[],awaitingFirstTurn:false},nativeSubscriber;
   let nativeList={phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:{id:base.sessionId,running:false}},projectionsBySession:{}};
   let auditRows,selectModelFailures=0,projectFailures=0;
+  let singleWorkspace=Boolean(options.singleWorkspace),sharedServiceEnabled=Boolean(options.sharedServiceEnabled),sharedBootstrap=options.sharedBootstrap??null;
   let deleteError='',holdDelete,listError='',nativeArchivePanelSwitch=false,activePanel='audit-desktop';
-  let modelCatalog={default:{provider:'audit-intranet',model:'qwen36-27b'},groups:[{id:'audit-intranet',name:'内网',models:[{id:'qwen36-27b',name:'qwen36-27b'}]},{id:'volces',name:'火山引擎',models:[{id:'ark-code-latest',name:'ark-code-latest',reasoning:{defaultEffort:'high',efforts:[{id:'high',name:'高'}]}}]}],failures:[]};
+  let modelCatalog=options.modelCatalog??{default:{provider:'audit-intranet',model:'qwen36-27b'},groups:[{id:'audit-intranet',name:'内网',models:[{id:'qwen36-27b',name:'qwen36-27b'}]},{id:'volces',name:'火山引擎',models:[{id:'ark-code-latest',name:'ark-code-latest',reasoning:{defaultEffort:'high',efforts:[{id:'high',name:'高'}]}}]}],failures:[]};
   const nativeBindings=new Map();
   const run={name:'合成项目',status:'running',workspace:'C:/synthetic',inputDirectory:'C:/synthetic/input',inputs:[],reads:[],errors:[]};
   const React={Fragment:'fragment',createElement:(type,props,...children)=>({type,props:props||{},children}),useSyncExternalStore(subscribe,get){const value=get();React.useEffect(()=>subscribe(()=>{}),[subscribe]);return value;},
@@ -121,6 +123,11 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
       return new Response(new Uint8Array([80,75,3,4]),{headers:{etag:'"old"','x-document-edited':'false','x-source-revision':String(result.revision),'x-analysis-changed':'false'}});
     }
     if(u.pathname.endsWith('/download'))return new Response(new Uint8Array([80,75,3,4]));
+    if(u.pathname==='/services/platform/apps/audit/api/shared/bootstrap')return sharedBootstrap?json(sharedBootstrap):json({detail:'not enabled'},404);
+    if(u.pathname.startsWith('/services/platform/apps/audit/api/shared/checklists/')&&u.pathname.endsWith('/bytes')){
+      return new Response(new Uint8Array([80,75,3,4,1,2,3,4]),{status:200,headers:{'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
+    }
+    if(action==='environment')return json({singleWorkspace,sharedServiceEnabled});
     if(action==='list')return listError?json({error:{message:listError}},500):json({items:auditRows??[{sessionId:result.sessionId,workspace:result.workspace,projectName:result.project.name,recordCount:1,workpaperCount:1,createdAt:'2026-01-01',updatedAt:'2026-05-01',status:'running'}],warnings:[]});
     if(action==='deleteRun'){
       if(holdDelete)await holdDelete;
@@ -143,7 +150,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   function element(type){return {type,textContent:'',parentNode:null,children:[],appendChild(child){child.remove();this.children.push(child);child.parentNode=this;},remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;},click(){if(type==='a')downloads.push(this.download);if(type==='input')requests.push({action:'nativeFileDialog'});}};}
   const document={createElement:element,head:{append(){}},body:{append(){}}};
   const window={__ModuleLoader__:{load:value=>{captured=value;}},confirm:()=>confirm,history:{replaceState(_state,_title,url){location.hash=String(url).slice(String(url).indexOf('#'));}},addEventListener:(name,fn)=>windowEvents.set(name,fn),removeEventListener:name=>windowEvents.delete(name)};
-  const location={hash:''};class TestURL extends URL{static createObjectURL(){return 'blob:synthetic';}static revokeObjectURL(){}}
+  const location={hash:'',pathname:options.pathname||''};class TestURL extends URL{static createObjectURL(){return 'blob:synthetic';}static revokeObjectURL(){}}
   async function mountWord(_container,options){let dirty=false;const editor={destroyed:false,options,get dirty(){return dirty;},change(){dirty=true;options.onDirty(true);},async save(){await options.onSave(new Uint8Array([80,75,9,9]));dirty=false;options.onDirty(false);},destroy(){this.destroyed=true;}};editors.push(editor);return editor;}
   function createEvidencePreview(R,{ctx,api}){
     assert.equal(R,React);assert.equal(ctx,context);assert.equal(typeof api,'function');
@@ -153,7 +160,8 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
       return React.createElement('section',{role:'dialog','aria-label':'证据原文'},props.itemTitle,React.createElement('button',{type:'button',onClick:props.onClose},'关闭证据弹窗'));
     }};
   }
-  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:()=>()=>React.createElement('p',{},'参考库模块独立测试'),__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
+  const resolvedUrls=typeof urlsModule!=='undefined'?urlsModule:await import('../src/client/urls.js');
+  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:()=>()=>React.createElement('p',{},'参考库模块独立测试'),__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
   context.sessions.binding=id=>nativeBindings.get(id);
   const plugin=captured.factory(name=>{
     if(name==='react')return React;
@@ -779,5 +787,40 @@ await check('opening a task asks for one workspace recovery scan and polling nev
   await h.open();assert.equal(recoveries(),1,'the explicit open asks the host to restore the index once');
   await h.poll();await h.poll();assert.equal(recoveries(),1,'six-second polling must not rescan the workspace every tick');
 });
+if(!selectedCheck||selectedCheck==='web subpath single-workspace mode prefixes host routes and supports shared checklists'){
+  const webStorage={launch:null,accepted:new Set(),receipts:new Set()};
+  const h=await harness(webStorage,{
+    pathname:'/user/zhangsan/',
+    singleWorkspace:true,
+    sharedServiceEnabled:true,
+    modelCatalog:{default:null,groups:[{id:'intranet',name:'内网网关',models:[{id:'dsh-default',name:'dsh-default'}]}],failures:[]},
+    sharedBootstrap:{
+      user:{username:'zhangsan',isPlatformAdmin:false,isAuditAdmin:false,canManage:false},
+      references:{digest:'shared-v1',policy:{count:2,valid:true},classification:{count:3,valid:true}},
+      checklists:[{id:'chk_1',name:'物资采购通用模板',fileName:'采购事项库.xlsx',bytes:8,digest:'d1',updatedBy:'auditor_admin'}],
+    },
+  });
+  try{
+    assert.ok(h.requests.some(r=>r.url.includes('/user/zhangsan/api/audit-desktop/data')),'Host requests must carry JupyterHub user subpath');
+    assert.equal(nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计项目').length,0,'单容器工作区模式隐藏工作区下拉');
+    assert.equal(nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型').length,0,'单模型内网环境展示只读模型标签');
+    assert.ok(text(h.tree()).includes('内网网关 · dsh-default'));
+    const sharedSelect=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='公共标准事项库')[0];
+    assert.ok(sharedSelect,'公共标准事项库选择器可见');
+    await sharedSelect.props.onChange({target:{value:'chk_1'}});await h.settle();
+    const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
+    inputs[1].props.onChange({target:{files:[{name:'2026物资采购资料包.zip',size:20}]}});await h.settle();
+    const prompt=h.requests.find(r=>r.action==='nativePrompt');
+    assert.ok(prompt,'选用公共标准事项库并选齐资料包后自动启动审计');
+    assert.deepEqual(h.requests.find(r=>r.action==='nativeSelectModel').body,{sessionId:prompt.body.sessionId,provider:'intranet',model:'dsh-default'});
+    await h.click('审计历史');
+    await h.open(base.sessionId);
+    await h.click('审计成果');
+    await h.click('导出Word');
+    assert.ok(h.requests.some(r=>String(r.url||'').includes('/user/zhangsan/api/audit-desktop/document')),'Word document route uses user subpath');
+    assert.ok(h.requests.some(r=>String(r.url||'').includes('/user/zhangsan/api/audit-desktop/download')),'Word download route uses user subpath');
+    checks++;console.log('PASS web subpath single-workspace mode prefixes host routes and supports shared checklists');
+  }finally{h.cleanup();}
+}
 assert.ok(checks>0,'At least one requested behavior check must execute.');
 console.log(`client-check: ${checks} passed (VM handlers; not DOM/native E2E)`);

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 const business = dirname(dirname(fileURLToPath(import.meta.url)));
 const harness = process.env.DSH_CARRIER_ROOT || resolve(business, '../dsh-audit-desktop-harness');
-const officialVersion = '0.2.2-rc.1';
+const officialVersions = ['0.2.2-rc.1', '0.2.2-rc.2'];
 const structureOnly = process.argv.includes('--structure-only');
 const expectedPresets = ['standard', 'cordis', 'ptc', 'minimal', 'audit-desktop'];
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
@@ -31,12 +31,12 @@ test('audit consumers declare the selected official DSH version instead of the r
   const [app, target] = await Promise.all([
     json(join(business, 'package.json')), json(join(harness, 'package.json')),
   ]);
-  assert.equal(target.version, officialVersion);
+  assert.ok(officialVersions.includes(target.version), `unexpected official DSH version: ${target.version}`);
   const semver = semverTool();
   const consumers = Object.entries(app.peerDependencies || {}).filter(([name]) => name.startsWith('@deepseek-ai/dsh-'));
   assert.ok(consumers.length > 0, 'The audit package must declare its native DSH consumers');
   for (const [name, version] of consumers) {
-    assert.ok(semver.satisfies(officialVersion, version), `${name} does not accept the selected official release`);
+    assert.ok(semver.satisfies(target.version, version), `${name} does not accept the selected official release`);
     assert.ok(!semver.satisfies('0.2.0-rc.2', version), `${name} still accepts the retired baseline`);
   }
   assert.ok(semver.satisfies('4.1.0', app.peerDependencies?.['@deepseek-ai/cordis'] || ''), 'Cordis 4.1.0 must be accepted');

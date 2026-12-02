@@ -1,26 +1,15 @@
-# Glossary
+# Glossary（标准术语表）
 
-Use these terms exactly in issue titles, tests, and UI copy.
+在需求讨论、问题单、测试断言与界面文案中严格使用以下统一术语：
 
-- **审计任务 (run)** — durable local task owned by `%LOCALAPPDATA%\DSH\audit-desktop`
-  plus its `审计成果/<run-id>` and `审计资料/<run-id>` directories under the
-  project workspace. Survives native-session removal.
-- **原生会话 (native session)** — DSH conversation that can be archived, cleared
-  or migrated. A companion of a run, never its owner.
-- **工作区 (workspace)** — DSH workspace registration (id + path). The id can be
-  stale after reinstall; resolve by path before creating a session.
-- **待继续任务 (prepared launch)** — staged metadata in `launches/pending.json`
-  describing files, model, workspace and identity before/while a native prompt is
-  admitted. Not a task until a run exists.
-- **上传收据 (receipt)** — in-memory native file-upload receipt. Invalid after a
-  host restart or session loss; the attachment bytes may still exist, but the
-  user must reselect the original file.
-- **成果 (result)** — `result.json` plus generated/edited DOCX. Durable.
-- **后台同步错误 (sync error)** — a refresh/poll failure. Must never replace a
-  foreground action error.
-- **前台错误 (action error)** — the result of an explicit user action. Shown in
-  the page footer, dismissible, carries a retry affordance.
-- **锁序 (lock order)** — exporter -> service -> runs -> launches(`pending`).
-  Never invert; see `docs/adr/0003-lock-order.md`.
-- **冻结范围 (frozen scope)** — checklist rows confirmed for one run; changing it
-  requires a new task, never a migration of an existing result.
+- **审计任务 (run)** — 独立持久化的单轮审计执行实体（索引位于审计数据根目录 `runs/`，原件快照位于工作空间 `审计资料/<label>`，结构化结果与 Word 成果位于工作空间 `审计成果/<label>`）。原生会话被归档或清理后，审计任务与成果依然完整保留。
+- **原生会话 (native session)** — DSH 对话会话，作为审计任务的执行与补查伴生通道，不是审计成果的所有者。
+- **工作空间 / 工作区 (workspace)** — DSH 工作区目录（id + path）。在 DSH 内网 Web 端固定为唯一默认工作空间 `/home/dsh/工作空间`（与左侧「资料库」1:1 同源映射）；在多工作区桌面端支持按项目新建或选择已有工作区。
+- **待继续任务 (prepared launch)** — 提交原生会话前暂存在 `launches/pending.json` 的发起准备元数据（记录项目名、事项库来源、待传资料包、模型与工作区绑定），尚未入队前可恢复续传或放弃。
+- **上传收据 (receipt)** — 原生文件上传通道返回的内存态收据，宿主重启后失效需重新补选原文件；与审计读取工具签发的持久化 **读取回执 (read receipt)** 严格区分。
+- **冻结范围 (frozen scope)** — 开审时由页面选择或用户在原会话明确声明所锁定的事项库物理行集合；变更核查范围须另建新审计任务，严禁迁移改写已有成果。
+- **成果 (result)** — `result.json` 结构化记录及生成的《审计记录.docx》《审计底稿.docx》（含人工修订状态、`ETag` 摘要与历史文稿版本）。
+- **公共素材服务 (shared assets service)** — Web 端随一体包自动部署的轻量托管服务（`dsh-app-audit`，持久化卷 `/data`），集中存放全员共享的 **公共标准事项库模板**、**公共政策依据库** 与 **公共问题分类库**；绝不存储任何具体被审项目资料或审计成果。
+- **审计管理员 (audit admin)** — 由平台管理员（`platform-admin`）在审计场景内从底座组织人员名录指派的业务专管员，拥有维护上述三类公共标准素材的写权限；普通审计员对公共素材只读引用，并在开审时冻结本轮快照。
+- **锁序 (lock order)** — `exporter -> service -> runs -> launches(pending)`，严禁反向加锁（见 `docs/adr/0003-lock-order.md`）。
+- **前台错误 (action error) / 后台同步错误 (sync error)** — 用户主动操作触发的错误展示在页脚操作错误栏并附重试动作；定时轮询或后台刷新失败走独立同步状态栏，绝不覆盖用户正在阅读的前台错误。

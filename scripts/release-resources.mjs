@@ -26,10 +26,10 @@ export function runtimeResourceDecision(path) {
 }
 
 export const PUBLIC_RELEASE_DOCUMENTS = Object.freeze(['docs/USER-GUIDE.md', 'docs/INSTALL-OFFLINE.md', 'docs/SOURCE-AND-INTERFACES.md'])
-export const BUSINESS_SOURCE_ROOTS = Object.freeze(['src', 'assets', 'presets', 'scripts', 'desktop', 'components', 'patches', '.github'])
+export const BUSINESS_SOURCE_ROOTS = Object.freeze(['src', 'service', 'assets', 'presets', 'scripts', 'desktop', 'components', 'patches', '.github'])
 export const BUSINESS_SOURCE_FILES = Object.freeze(['THIRD_PARTY_NOTICES.md', 'LICENSE', 'LICENSE.md', '.gitignore', '.npmrc', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml', ...PUBLIC_RELEASE_DOCUMENTS])
 export const BUSINESS_SOURCE_EXCLUSIONS = Object.freeze(['scripts/real-input-compat-check.mjs'])
-const generatedNames = new Set(['node_modules', '.git', '.zcode', 'runtime', 'target', 'dist', 'lib', 'evidence'])
+const generatedNames = new Set(['node_modules', '.git', '.zcode', 'runtime', 'target', 'dist', 'lib', 'evidence', '__pycache__', '.pytest_cache'])
 
 /** Collect explicit business build/source inputs without traversing arbitrary sibling data roots. */
 export async function listBusinessSourceFiles(root) {

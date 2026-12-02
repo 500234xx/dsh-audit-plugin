@@ -14,6 +14,7 @@
   },
   "include": [
     "src/client/state.js",
-    "src/client/errors.js"
+    "src/client/errors.js",
+    "src/client/urls.js"
   ]
 }

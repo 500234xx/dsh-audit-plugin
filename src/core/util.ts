@@ -47,7 +47,8 @@ export function inside(root: string, candidate: string): string {
     return p;
 }
 export async function existingInside(root: string, candidate: string): Promise<string> {
-    const p = inside(root, candidate);
+    if (!isAbsolute(candidate)) inside(root, candidate);
+    const p = resolve(root, candidate);
     const actual = await realpath(p);
     const base = await realpath(root);
     inside(base, actual);

@@ -271,7 +271,9 @@ export class AuditService {
                 try { result = await jsonFile<Result>(join(legacy, 'result.json')); }
                 catch (error) { if (!isMissing(error)) throw error; }
                 if (result) {
-                    if (result.schemaVersion !== 1 || result.sessionId !== sessionId || resolve(result.workspace) !== resolve(run.workspace))
+                    const sameWorkspace = resolve(result.workspace) === resolve(run.workspace)
+                        || (await realpath(result.workspace).catch(() => resolve(result.workspace))) === (await realpath(run.workspace).catch(() => resolve(run.workspace)));
+                    if (result.schemaVersion !== 1 || result.sessionId !== sessionId || !sameWorkspace)
                         throw new AuditError('RUN_DELETE_PATH', '历史成果与当前任务身份不匹配，未删除历史成果', 409);
                     if ((await lstat(legacy)).isSymbolicLink()) throw new AuditError('RUN_DELETE_PATH', '历史成果目录是链接，未执行删除', 409);
                     inside(await realpath(join(this.root, '成果')), await realpath(legacy));

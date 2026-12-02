@@ -1,6 +1,6 @@
 /** Shared audit Office conversion at the real Host boundary and with the existing offline runtime. */
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, copyFile, access, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, copyFile, access, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ import { RunStore } from '../lib/core/runs.js';
 const exists = path => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 async function fixture(work) {
-  const root = await mkdtemp(join(tmpdir(), 'audit-office-preview-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'audit-office-preview-')));
   try { const workspace = join(root, 'workspace'); await mkdir(workspace); await work({ root, workspace }); }
   finally { await rm(root, { recursive: true, force: true }); }
 }

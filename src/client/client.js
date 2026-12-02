@@ -9,6 +9,7 @@ import { createAuditTaskDelete } from './audit-task-delete.js';
 import { createAuditTaskActions } from './audit-task-actions.js';
 import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';
+import { hostApiUrl, sharedApiUrl, isWebSubpathMode } from './urls.js';
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 import './audit-ui.css';
 /** One audit page. DSH owns native workspaces, sessions, uploads, execution and original previews. */
@@ -21,7 +22,7 @@ window.__ModuleLoader__.load({
     const { Modal } = ui;
     const h = React.createElement;
     const PANEL = 'audit-desktop';
-    let ctx, modelCatalog=null, modelLoading=false, modelError='';
+    let ctx, modelCatalog=null, modelLoading=false, modelError='', environmentLoaded=false;
     // Native models expose instance methods; preserve their receiver in React callbacks.
     const subscribeWorkspaces = callback => ctx.workspaces.list.subscribe(callback);
     const workspaceSnapshot = () => ctx.workspaces.list.getSnapshot();
@@ -36,7 +37,7 @@ window.__ModuleLoader__.load({
       if(state.busy||state.referenceBusy)return;
       if(!run.createdAt){commit({error:'缺少任务开始时间，暂不能删除；请重新读取任务。'});return;}
       const project=buildAuditNavigation({workspaces:workspaceSnapshot(),sessions:sessionSnapshot(),runs:state.list}).find(project=>project.runs.some(row=>row.sessionId===run.sessionId));
-      commit({deleteTask:{sessionId:run.sessionId,createdAt:run.createdAt,title:project?.title||run.projectName||'本次审计'},deleteError:''});
+      commit({deleteTask:{sessionId:run.sessionId,createdAt:run.createdAt,title:run.projectName||project?.title||'本次审计'},deleteError:''});
     }
     async function deleteTask(){
       const task=state.deleteTask;
@@ -97,12 +98,24 @@ window.__ModuleLoader__.load({
     const canReviseStart=attempt=>!attempt||!(attempt.workspacePath||attempt.workspaceId||attempt.prepared||attempt.sent||attempt.files.some(file=>file.receiptId||file.attachmentId));
     const modelKey=selection=>selection?JSON.stringify([selection.provider,selection.model]):'';
     const catalogModel=selection=>modelCatalog?.groups.find(group=>group.id===selection?.provider)?.models.find(model=>model.id===selection?.model);
+    const catalogChoices=()=>(modelCatalog?.groups||[]).flatMap(group=>group.models.map(choice=>({provider:group.id,groupName:group.name,choice})));
     async function loadModels(){
       if(modelLoading)return;
       modelLoading=true;modelError='';commit({});
       try{
         modelCatalog=remoteValue(await ctx.remote.session.modelCatalog());
-        if(!state.start.model&&catalogModel(modelCatalog.default))updateStart({model:clone(modelCatalog.default)});
+        if(!state.start.model){
+          if(catalogModel(modelCatalog.default)){
+            updateStart({model:clone(modelCatalog.default)});
+          }else{
+            const choices=catalogChoices();
+            if(choices.length===1){
+              const sole={provider:choices[0].provider,model:choices[0].choice.id};
+              if(choices[0].choice.reasoning?.defaultEffort)sole.reasoningEffort=choices[0].choice.reasoning.defaultEffort;
+              updateStart({model:sole});
+            }
+          }
+        }
       }catch(error){modelError='模型列表读取失败：'+describe(error);}
       finally{
         modelLoading=false;commit({});
@@ -154,7 +167,7 @@ window.__ModuleLoader__.load({
       return input?.name || normalized.split('/').filter(Boolean).at(-1) || '未命名文件';
     }
     async function api(action, payload, signal) {
-      const url = '/api/audit-desktop/data';
+      const url = hostApiUrl('data', location);
       const response = await fetch(payload === undefined ? url + '?' + new URLSearchParams(action) : url, {
         method: payload === undefined ? 'GET' : 'POST',
         ...(payload === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...payload }) }),
@@ -164,10 +177,90 @@ window.__ModuleLoader__.load({
       if (!response.ok || value.error) { const error = new Error(value.error?.message || `读取失败（${response.status}）`); error.code=value.error?.code; throw error; }
       return value;
     }
+    async function sharedRequest(subpath, options = {}) {
+      const url = sharedApiUrl(subpath);
+      const method = options.method || 'GET';
+      const rawBody = options.body;
+      const isBinary = rawBody instanceof Uint8Array || (typeof ArrayBuffer !== 'undefined' && rawBody instanceof ArrayBuffer);
+      const headers = {
+        'X-DSH-Source': 'browser',
+        ...(rawBody !== undefined && !isBinary ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {}),
+      };
+      const response = await fetch(url, {
+        method,
+        headers,
+        ...(rawBody === undefined ? {} : { body: isBinary ? rawBody : JSON.stringify(rawBody) }),
+        signal: options.signal ?? lifetime.signal,
+      });
+      if (options.raw) {
+        if (!response.ok) {
+          let message = `公共素材读取失败（${response.status}）`;
+          try { const err = await response.json(); message = err.detail || err.error?.message || message; } catch {}
+          const error = new Error(message);
+          error.status = response.status;
+          throw error;
+        }
+        return { bytes: new Uint8Array(await response.arrayBuffer()), mediaType: response.headers.get('content-type') || '', url };
+      }
+      const value = await response.json();
+      if (!response.ok || value?.error || (typeof value?.detail === 'string' && !response.ok)) {
+        const error = new Error(value?.detail || value?.error?.message || `公共服务请求失败（${response.status}）`);
+        error.code = value?.error?.code;
+        error.status = response.status;
+        throw error;
+      }
+      return value;
+    }
+    async function refreshSharedBootstrap(required = state.sharedServiceEnabled) {
+      try {
+        const bootstrap = await sharedRequest('bootstrap');
+        commit({ sharedBootstrap: bootstrap });
+      } catch (error) {
+        if (!required && error?.status === 404) return;
+        commit({ syncError: '公共审计素材同步失败：' + describe(error) });
+      }
+    }
+    async function loadWebEnvironment() {
+      environmentLoaded = true;
+      let sharedEnabled = false;
+      try {
+        const env = await api({ action: 'environment' });
+        sharedEnabled = Boolean(env.sharedServiceEnabled);
+        commit({ singleWorkspace: Boolean(env.singleWorkspace), sharedServiceEnabled: sharedEnabled });
+      } catch (error) {
+        if (error?.code !== 'UNKNOWN_ACTION') commit({ syncError: '工作台环境信息读取失败：' + describe(error) });
+      }
+      await refreshSharedBootstrap(sharedEnabled);
+    }
+    async function referenceApi(action, payload, signal) {
+      if (!state.sharedBootstrap) return api(action, payload, signal);
+      if (typeof action === 'object' && action !== null) {
+        if (action.action === 'references') {
+          const query = new URLSearchParams({ kind: action.kind, q: action.q || '', offset: String(action.offset || 0), limit: String(action.limit || 12) });
+          return sharedRequest('references?' + query, { signal });
+        }
+        if (action.action === 'referenceExport') {
+          return sharedRequest('references/export?' + new URLSearchParams({ kind: action.kind }), { signal });
+        }
+      }
+      if (action === 'referenceImport') return sharedRequest('references/import', { method: 'POST', body: payload, signal });
+      if (action === 'referenceUpsert') return sharedRequest('references/upsert', { method: 'POST', body: payload, signal });
+      if (action === 'referenceRemove') return sharedRequest('references/remove', { method: 'POST', body: payload, signal });
+      return api(action, payload, signal);
+    }
     async function refresh() {
       try {
         const value = await api({ action: 'list' });
-        commit({ list: value.items, listWarnings: value.warnings || [], loaded: true, ...(state.syncError ? { syncError: '' } : {}) });
+        commit({
+          list: value.items,
+          listWarnings: value.warnings || [],
+          loaded: true,
+          ...(state.syncError ? { syncError: '' } : {}),
+        });
+        if (!environmentLoaded && isWebSubpathMode(location)) {
+          void loadWebEnvironment();
+        }
         return true;
       } catch (error) {
         // Background synchronization owns its own channel; it must never replace
@@ -283,13 +376,13 @@ window.__ModuleLoader__.load({
       });
     }
     const exportNotice=value=>value.status==='saved'?'Word已导出到：'+value.path:value.status==='cancelled'?'已取消导出。':'已提交Word下载，请查看下载列表。';
-    function saveFile(blob,name,url='/api/audit-desktop/data'){
+    function saveFile(blob,name,url=hostApiUrl('data',location)){
       return ctx.fileActions.save({url,name,mediaType:blob.type,read:async signal=>{signal.throwIfAborted();return blob;}},'download');
     }
     async function download(kind,version) {
       if (!state.exported && !version) return;
       {
-        const url='/api/audit-desktop/download?' + new URLSearchParams({ session: state.sessionId, kind,...(version?{version}:{}) });
+        const url=hostApiUrl('download',location) + '?' + new URLSearchParams({ session: state.sessionId, kind,...(version?{version}:{}) });
         const response = await fetch(url,{signal:lifetime.signal});
         if (!response.ok) { let message = `文件读取失败（${response.status}）`; try { message = (await response.json()).error.message; } catch {} throw new Error(message); }
         const name=version?'历史-'+(kind==='record'?'审计记录.docx':'审计底稿.docx'):kind === 'record' ? '审计记录.docx' : '审计底稿.docx';
@@ -319,10 +412,34 @@ window.__ModuleLoader__.load({
           h('small',null,names.length ? names.join('、') : hint),status?h('small',null,status):null),
         h('button',{type:'button',className:'ad-btn',disabled,'aria-label':inputLabel+'，选择文件',onClick:()=>input.current?.click()},'选择文件'));
     }
-    const ReferencePanel=createReferencePanel(React,{api,saveFile,onNotice:notice=>commit({notice}),
+    const ReferencePanel=createReferencePanel(React,{
+      api:referenceApi,
+      sharedRequest,
+      saveFile,
+      onNotice:notice=>commit({notice}),
+      onSharedRefresh:()=>void refreshSharedBootstrap(),
+      onSelectChecklist:(file,checklistId)=>void leaveWith(()=>{
+        commit({page:'start',...startPatch(state,{library:file,sharedChecklistId:checklistId||''}),error:'',notice:`已选用公共事项库：${file.name}`});
+        queueMicrotask(requestAutoStart);
+      }),
       onEditState:({dirty,busy})=>{if(state.referenceDirty!==dirty||state.referenceBusy!==busy)commit({referenceDirty:dirty,referenceBusy:busy});},
       registerLeaveGuard:guard=>{referenceGuard=guard;return()=>{if(referenceGuard===guard){referenceGuard=undefined;if(state.referenceDirty||state.referenceBusy)commit({referenceDirty:false,referenceBusy:false});}};},
     });
+    async function selectSharedChecklist(checklistId){
+      if(!checklistId){
+        updateStart({sharedChecklistId:'',...(state.start.sharedChecklistId?{library:null}:{})});
+        return;
+      }
+      const meta=(state.sharedBootstrap?.checklists||[]).find(item=>item.id===checklistId);
+      if(!meta)return;
+      return action('正在读取公共标准事项库',async()=>{
+        const {bytes,mediaType}=await sharedRequest('checklists/'+encodeURIComponent(checklistId)+'/bytes',{raw:true});
+        const file=typeof File==='function'
+          ? new File([bytes],meta.fileName,{type:mediaType||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+          : {name:meta.fileName,size:bytes.byteLength};
+        updateStart({library:file,sharedChecklistId:checklistId},true);
+      });
+    }
     async function startAudit(){return action('准备审计',async()=>{
       const draft=state.start;
       let current=draft.attempt;
@@ -402,7 +519,7 @@ window.__ModuleLoader__.load({
     });}
     function StartAudit(){
       const ws = React.useSyncExternalStore(subscribeWorkspaces,workspaceSnapshot,workspaceSnapshot);
-      const { name, target, library, packages, attempt, progress, started, model } = state.start;
+      const { name, target, library, sharedChecklistId, packages, attempt, progress, model } = state.start;
       const editable=canReviseStart(attempt);
       // Project/file binding may be frozen, but a catalog change before admission
       // must not strand a prepared task on a model that no longer exists.
@@ -410,6 +527,9 @@ window.__ModuleLoader__.load({
       const selection = modelEditable ? model : attempt?.model || model;
       const modelStale=Boolean(selection&&!catalogModel(selection));
       const locked = Boolean(state.busy || !editable);
+      const choices = catalogChoices();
+      const singleModelReadonly = Boolean(state.singleWorkspace && choices.length === 1 && !modelStale && selection);
+      const sharedChecklists = state.sharedBootstrap?.checklists || [];
       React.useEffect(()=>{void loadModels();},[]);
       // Auto-start is an event of an explicit user selection (files/model), never a
       // remount side effect. A resumed attempt always waits for its own button.
@@ -418,24 +538,35 @@ window.__ModuleLoader__.load({
           h('p',null,attempt.sessionAvailable===false?'原会话记录已不存在；继续后将创建新的原生会话，并需重新选择原附件。'
             :editable?'项目尚未创建，可修改名称或选择已有项目后继续。':'已上传 '+attempt.files.filter(file=>file.receiptId).length+'/'+attempt.files.length+' 个文件，继续使用原任务。')) : null,
         h('div',{className:'ad-start-fields'},
-          h('label',{className:'ad-field'},h('span',null,'审计项目'),
-            h('select',{'aria-label':'审计项目',value:target,disabled:locked,onChange:event=>updateStart({target:event.target.value})},
-              h('option',{value:'new'},'新建项目'),
-              ...ws.items.map(item=>h('option',{key:item.workspaceId,value:item.workspaceId},workspaceDisplayTitle(item.title,'默认工作区'))))),
-          h('label',{className:'ad-field'},h('span',null,'审计模型'),
-            h('select',{'aria-label':'审计模型',value:modelStale?'':modelKey(selection),disabled:Boolean(state.busy || modelLoading || !modelEditable),onChange:event=>{
-              const [provider,id]=JSON.parse(event.target.value);
-              const choice=catalogModel({provider,model:id});if(!choice)return;
-              const selected={provider,model:id};
-              if(choice.reasoning?.defaultEffort)selected.reasoningEffort=choice.reasoning.defaultEffort;
-              updateStart({model:selected},true);
-            }},h('option',{value:'',disabled:true},modelLoading?'正在读取模型…':modelStale?'原模型已不可用，请重新选择':'请选择模型'),
-              modelStale?h('option',{value:modelKey(selection),disabled:true},selection.provider+' / '+selection.model+'（原模型已不可用）'):null,
-              ...(modelCatalog?.groups || []).map(group=>h('optgroup',{key:group.id,label:group.name},...group.models.map(choice=>
-                h('option',{key:choice.id,value:modelKey({provider:group.id,model:choice.id})},choice.name))))))),
-        target==='new' ? h('label',{className:'ad-field'},h('span',null,'项目名称'),
+          state.singleWorkspace
+            ? h('label',{className:'ad-field'},h('span',null,'项目名称'),
+              h('input',{type:'text','aria-label':'项目名称',value:name,placeholder:'默认使用资料包名称',disabled:Boolean(state.busy),readOnly:!editable,
+                onChange:event=>{if(editable)updateStart({name:event.target.value});}}))
+            : h('label',{className:'ad-field'},h('span',null,'审计项目'),
+              h('select',{'aria-label':'审计项目',value:target,disabled:locked,onChange:event=>updateStart({target:event.target.value})},
+                h('option',{value:'new'},'新建项目'),
+                ...ws.items.map(item=>h('option',{key:item.workspaceId,value:item.workspaceId},workspaceDisplayTitle(item.title,'默认工作区'))))),
+          singleModelReadonly
+            ? h('div',{className:'ad-field'},h('span',null,'审计模型'),
+              h('div',{className:'ad-readonly-value','aria-label':'审计模型'},`${choices[0].groupName} · ${choices[0].choice.name}`))
+            : h('label',{className:'ad-field'},h('span',null,'审计模型'),
+              h('select',{'aria-label':'审计模型',value:modelStale?'':modelKey(selection),disabled:Boolean(state.busy || modelLoading || !modelEditable),onChange:event=>{
+                const [provider,id]=JSON.parse(event.target.value);
+                const choice=catalogModel({provider,model:id});if(!choice)return;
+                const selected={provider,model:id};
+                if(choice.reasoning?.defaultEffort)selected.reasoningEffort=choice.reasoning.defaultEffort;
+                updateStart({model:selected},true);
+              }},h('option',{value:'',disabled:true},modelLoading?'正在读取模型…':modelStale?'原模型已不可用，请重新选择':'请选择模型'),
+                modelStale?h('option',{value:modelKey(selection),disabled:true},selection.provider+' / '+selection.model+'（原模型已不可用）'):null,
+                ...(modelCatalog?.groups || []).map(group=>h('optgroup',{key:group.id,label:group.name},...group.models.map(choice=>
+                  h('option',{key:choice.id,value:modelKey({provider:group.id,model:choice.id})},choice.name))))))),
+        !state.singleWorkspace && target==='new' ? h('label',{className:'ad-field'},h('span',null,'项目名称'),
           h('input',{type:'text',value:name,placeholder:'默认使用资料包名称',disabled:Boolean(state.busy),readOnly:!editable,
             onChange:event=>{if(editable)updateStart({name:event.target.value});}})) : null,
+        !attempt && sharedChecklists.length ? h('label',{className:'ad-field'},h('span',null,'公共标准事项库'),
+          h('select',{'aria-label':'公共标准事项库',value:sharedChecklistId||'',disabled:locked,onChange:event=>void selectSharedChecklist(event.target.value)},
+            h('option',{value:''},'本地上传事项库 Excel…'),
+            ...sharedChecklists.map(item=>h('option',{key:item.id,value:item.id},`${item.name}（${item.fileName}）`)))) : null,
         modelError?h('p',{className:'ad-error',role:'alert'},modelError):null,
         modelStale&&!modelLoading?h('p',{className:'ad-warning',role:'status'},'原审计模型已不在当前模型列表中，请重新选择后继续。'):null,
         !modelLoading&&(!modelCatalog?.groups.some(group=>group.models.length)||modelCatalog.failures?.length||modelError)?h(Button,{onClick:loadModels},'刷新模型列表'):null,
@@ -450,13 +581,15 @@ window.__ModuleLoader__.load({
           },
         })):[
           h(FilePicker,{label:'事项库 Excel',artwork:h(ui.FileTypeIcon,{kind:'excel',size:26}),accept:'.xlsx,.xls',disabled:locked,
-            files:library?[library]:[],hint:'选择 XLSX 或 XLS 文件',onFiles:files=>updateStart({library:files[0]||null},true)}),
+            files:library?[library]:[],hint:sharedChecklistId?'已选用公共标准事项库模板，也可改选本地文件':'选择 XLSX 或 XLS 文件',
+            status:sharedChecklistId?'来自公共标准事项库':undefined,
+            onFiles:files=>updateStart({library:files[0]||null,sharedChecklistId:''},true)}),
           h(FilePicker,{label:'资料包',artwork:h(ui.IconArchiveOutlineRegular,{size:23}),accept:'.zip,.rar',multiple:true,disabled:locked,
             files:packages,hint:'选择 ZIP 或 RAR，可多选',onFiles:files=>{
               updateStart({packages:files,...(!name.trim()&&files[0]?{name:files[0].name.replace(/\.(zip|rar)$/i,'')}:{})},true);
             }})])),
         progress || !attempt ? h('p',{className:'ad-start-status',role:'status','aria-live':'polite'},progress||'事项库和资料包选齐后自动开始审计。') : null,
-        !attempt&&library&&packages.length?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:Boolean(state.busy)||!catalogModel(model)},'开始审计'),h(Button,{onClick:()=>updateStart({library:null,packages:[]})},'清空选择')):null,
+        !attempt&&library&&packages.length?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:Boolean(state.busy)||!catalogModel(model)},'开始审计'),h(Button,{onClick:()=>updateStart({library:null,sharedChecklistId:'',packages:[]})},'清空选择')):null,
         attempt&&!attempt.sent?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:attempt.files.some((file,index)=>!file.receiptId&&!attempt.browserFiles[index])},'继续上传并开始'),h(Button,{onClick:abandonStart},'放弃本次准备')):null);
     }
     function WordEditor({sessionId,kind}){
@@ -476,7 +609,7 @@ window.__ModuleLoader__.load({
         const targetRevision=state.result?.revision;
         failedRevision.current=undefined;
         const controller=new AbortController();let active=true,handle,etag;word=undefined;commit({wordLoading:true,wordDirty:false,documentMeta:null});
-        const url='/api/audit-desktop/document?'+new URLSearchParams({session:sessionId,kind,...(version?{version}:{})});
+        const url=hostApiUrl('document',location)+'?'+new URLSearchParams({session:sessionId,kind,...(version?{version}:{})});
         void(async()=>{
           const history=await api({action:'documentVersions',session:sessionId,kind},undefined,controller.signal);
           if(!active)return;setVersions(history.versions);
@@ -509,10 +642,10 @@ window.__ModuleLoader__.load({
     };}
     function describeLastRead(last) {
       if (!last) return '';
-      const location = last.searchOnly
+      const locationText = last.searchOnly
         ? (last.scannedRange ? ' · 物理第'+last.scannedRange.from+'–'+last.scannedRange.to+'页' : ' · 扫描范围未记录')
         : (last.page ? ' · 第'+last.page+'页' : '');
-      return (last.searchOnly ? '最近定位：' : '最近读取：') + fileName(last.path) + location;
+      return (last.searchOnly ? '最近定位：' : '最近读取：') + fileName(last.path) + locationText;
     }
     function Progress({catalog}){
       const run=state.run,result=state.result,last=run?.reads.at(-1),status=run?.status||'preparing';
@@ -547,6 +680,7 @@ window.__ModuleLoader__.load({
           h('p',{className:'ad-muted'},`资料读取 ${run.reads.filter(read=>read.searchOnly!==true).length} 次 · 正文定位 ${run.reads.filter(read=>read.searchOnly===true).length} 次${recovered.length?' · 已恢复 '+recovered.length+' 项异常':''}。读取失败不代表资料缺失。`),
           run.reads.length ? h('p',{className:'ad-muted'},describeLastRead(run.reads.at(-1))) : null,...recovered.map(row)) : null);
     }
+    const referenceTitles = { policy: '政策依据', classification: '问题分类', checklists: '公共事项库', admins: '审计管理员' };
     function Panel({SessionProvider,renderSlot}) {
       const s=React.useSyncExternalStore(subscribe,snapshot,snapshot);
       const catalog=React.useSyncExternalStore(subscribeSessions,sessionSnapshot,sessionSnapshot);
@@ -554,11 +688,15 @@ window.__ModuleLoader__.load({
       const r=s.result;
       const navigation=buildAuditNavigation({workspaces:ws,sessions:catalog,runs:s.list});
       const project=navigation.find(project=>project.sessions.some(row=>row.sessionId===s.sessionId));
-      const title=project?.title||r?.project.name||s.run?.name||'准备审计';
+      const title=r?.project.name||s.run?.name||project?.title||'准备审计';
       const startedAt=s.run?.createdAt||s.list.find(row=>row.sessionId===s.sessionId)?.createdAt||r?.createdAt;
-      const viewTitle=s.page==='start'?'发起审计':s.page==='references'?s.referenceKind==='policy'?'政策依据':'问题分类':!s.sessionId?'审计历史':s.view==='word'?'审计成果':'审计过程';
+      const viewTitle=s.page==='start'?'发起审计':s.page==='references'?(referenceTitles[s.referenceKind]||'参考库'):!s.sessionId?'审计历史':s.view==='word'?'审计成果':'审计过程';
       const taskPage=s.page==='results' && Boolean(s.sessionId);
       const accessibleTitle=taskPage ? [viewTitle,title,startedAt ? new Date(startedAt).toLocaleString() : ''].filter(Boolean).join(' · ') : viewTitle;
+      const canManageReferences = s.sharedBootstrap ? Boolean(s.sharedBootstrap.user?.canManage) : true;
+      const referenceExportUrl = kind => s.sharedBootstrap
+        ? sharedApiUrl('references/export?' + new URLSearchParams({ kind }))
+        : hostApiUrl('data', location) + '?' + new URLSearchParams({ action: 'referenceExport', kind });
       return h('div',{className:'ad-workbench'},
         h(AuditSidebar,{useAudit:select=>select(s),useWorkspaces:select=>select(ws),useSessions:select=>select(catalog),...navigationActions()}),
         h('main',{className:'audit-desktop','aria-label':accessibleTitle},
@@ -566,7 +704,7 @@ window.__ModuleLoader__.load({
 
         s.busy||s.notice?h('div',{role:'status',className:'ad-message'},s.busy||s.notice):null,
         s.syncError?h('div',{role:'status',className:'ad-message ad-warning ad-sync'},h('span',null,s.syncError),h(Button,{onClick:()=>action('重新同步',async()=>{await refresh();await pollSelected();})},'重新同步')):null,
-        s.page==='start'?h(StartAudit):s.page==='references'?h('section',{className:'ad-stage'},h(ReferencePanel,{kind:s.referenceKind})):
+        s.page==='start'?h(StartAudit):s.page==='references'?h('section',{className:'ad-stage'},h(ReferencePanel,{kind:s.referenceKind,canManage:canManageReferences,checklists:s.sharedBootstrap?.checklists||[],exportUrl:referenceExportUrl})):
         h('div',{className:'ad-body'},s.sessionId?h('section',{key:s.sessionId+':'+s.view,className:'ad-stage'+(s.view==='word'?' ad-word-view':'')},h(Progress,{catalog}),
             s.view==='word'?r?h(React.Fragment,null,
               h('div',{className:'ad-word-toolbar'},h('label',{className:'ad-word-choice'},h('span',null,'文稿'),h('select',{'aria-label':'文稿',value:s.wordKind,disabled:Boolean(s.busy),onChange:e=>navigate({wordKind:e.target.value,wordVersion:''})},h('option',{value:'record'},'审计记录'),h('option',{value:'workpaper'},'审计底稿'))),
@@ -597,6 +735,12 @@ window.__ModuleLoader__.load({
     }
     return {inject:['layout','uiWorkspace','remote.session','remote.workspace','workspaces','fileUpload','fileActions',...EVIDENCE_PREVIEW_INJECT],apply(context){
       ctx=context;
+      if(!context?.fileUpload||!context?.remote?.session||!context?.workspaces?.list){
+        registerAuditEntry(context,ui.IconChecklistOutlineRegular);
+        context.effect(()=>styles(),'audit-desktop: panel style');
+        context.slots.inject('main',()=>context.slots.register({name:'main',key:PANEL,label:'审计'},()=>h('main',{className:'audit-desktop'},h('section',{className:'ad-stage ad-empty'},h('h1',null,'审计智能体已启用'),h('p',null,'请在应用中心或顶栏重启一次当前工作台实例，完成后台审计引擎与工具集加载。')))));
+        return;
+      }
       lifetime = new AbortController();
       panelContainer=document.createElement('div');panelContainer.className='ad-panel-root';
       panelParking=document.createElement('div');panelParking.className='ad-panel-parking';panelParking.hidden=true;panelParking.inert=true;

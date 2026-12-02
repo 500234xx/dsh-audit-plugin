@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
@@ -15,7 +15,16 @@ export interface RuntimePaths {
     sevenZip: string;
 }
 /** Never consult PATH or download a missing component on an end-user machine. */
-export function runtimePaths(root: string): RuntimePaths { return { office: join(root, 'office', 'program', process.platform === 'win32' ? 'soffice.com' : 'soffice'), java: join(root, 'java', 'bin', process.platform === 'win32' ? 'java.exe' : 'java'), ofdJar: join(root, 'ofd', 'ofdrw-renderer.jar'), sevenZip: join(root, '7zip', process.platform === 'win32' ? '7z.exe' : '7z') }; }
+export function runtimePaths(root: string, fallbackOfdJar?: string): RuntimePaths {
+    const primaryOfd = join(root, 'ofd', 'ofdrw-renderer.jar');
+    const ofdJar = fallbackOfdJar && !existsSync(primaryOfd) && existsSync(fallbackOfdJar) ? fallbackOfdJar : primaryOfd;
+    return {
+        office: join(root, 'office', 'program', process.platform === 'win32' ? 'soffice.com' : 'soffice'),
+        java: join(root, 'java', 'bin', process.platform === 'win32' ? 'java.exe' : 'java'),
+        ofdJar,
+        sevenZip: join(root, '7zip', process.platform === 'win32' ? '7z.exe' : '7z'),
+    };
+}
 export async function run(binary: string, args: string[], options: {
     cwd: string;
     signal?: AbortSignal;

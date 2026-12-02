@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdir, stat, realpath, readdir } from 'node:fs/promises';
 import { AuditService, normalizeRegistrationItems, qualityWarnings } from './core/service.js';
 import { References } from './core/references.js';
+import { SharedAssetsClient } from './core/shared-client.js';
 import { WordExporter } from './core/exporter.js';
 import { AuditError, array, int, object, safeName, text, hash, existingInside, inside, isMissing, KeyedWrites } from './core/util.js';
 import { RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core/runs.js';
@@ -38,33 +39,54 @@ export class AuditDesktop extends Service {
     declare service: AuditService;
     declare reader: DocumentReader;
     declare refs: References;
+    declare shared: SharedAssetsClient;
     declare exporter: WordExporter;
     declare runs: RunStore;
     declare launches: LaunchStore;
     private checklistCache = new Map<string, { size: number; modified: number; snapshot: ChecklistSnapshot }>();
     private sessionRequests = new KeyedWrites();
     constructor(ctx: Context, readonly config: Config = {}) { super(ctx, 'auditDesktop'); }
+    private async singleContainerWorkspace(): Promise<string | null> {
+        const envRoot = (process.env.DSH_WORKSPACE_ROOT || '').trim();
+        const candidate = envRoot || (process.env.JUPYTERHUB_USER ? join(homedir(), '工作空间') : '');
+        if (!candidate) return null;
+        try {
+            const info = await stat(candidate);
+            return info.isDirectory() ? await realpath(candidate) : null;
+        } catch {
+            return null;
+        }
+    }
     protected async [Service.init](): Promise<void> {
         const assetRoot = fileURLToPath(new URL('../assets/', import.meta.url));
         const root = this.config.dataRoot ?? join(process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'), 'DSH', 'audit-desktop');
-        const runtime = this.config.runtimeRoot ?? fileURLToPath(new URL('../runtime/win32-x64/', import.meta.url));
+        const runtime = this.config.runtimeRoot ?? process.env.DSH_DOC_RUNTIME_DIR ?? fileURLToPath(new URL(`../runtime/${process.platform}-${process.arch}/`, import.meta.url));
+        const fallbackOfd = this.config.runtimeRoot ? undefined : fileURLToPath(new URL('./ofd/ofdrw-renderer.jar', import.meta.url));
         this.refs = new References(join(assetRoot, 'reference'), join(root, '参考资料'));
         await this.refs.load();
+        this.shared = new SharedAssetsClient();
+        if (this.shared.enabled) {
+            await this.shared.syncReferences(this.refs).catch(error => {
+                this.ctx.logger.warn(`启动期同步公共参考库未就绪：${error instanceof Error ? error.message : String(error)}`);
+            });
+        }
         this.runs = new RunStore(root);
         this.launches = new LaunchStore(root);
         // The local index can be lost with a profile reset while 审计成果 remains.
         // Scan only the plugin's own bounded project root; per-run identity is still
         // verified by RunStore before any pointer is recreated.
-        const workspaceRoot = this.config.workspaceRoot ?? join(homedir(), 'Documents', '审计工作区');
-        const workspaces = await auditWorkspaceRoots(workspaceRoot).catch(error => {
+        const workspaceRoot = this.config.workspaceRoot ?? (this.config.dataRoot ? join(this.config.dataRoot, '审计工作区') : join(homedir(), 'Documents', '审计工作区'));
+        const workspaces = await auditWorkspaceRoots(workspaceRoot).catch((error): string[] => {
             // An unreadable project root must degrade history, not disable the plugin.
             this.ctx.logger.warn(`审计工作区扫描失败（${workspaceRoot}）：${error instanceof Error ? error.message : String(error)}`);
             return [];
         });
-        await this.runs.load(workspaces);
+        const containerWs = await this.singleContainerWorkspace();
+        const allWorkspaces = containerWs && !workspaces.includes(containerWs) ? [...workspaces, containerWs] : workspaces;
+        await this.runs.load(allWorkspaces);
         this.service = new AuditService(root, this.refs, this.runs);
         this.registerRunLifecycle();
-        this.reader = new DocumentReader(runtimePaths(runtime));
+        this.reader = new DocumentReader(runtimePaths(runtime, fallbackOfd));
         this.exporter = new WordExporter(join(assetRoot, 'templates'), this.service);
         const connection = this.ctx.get('connection') as HostConnectionHandle | undefined;
         if (!connection?.fetch?.register)
@@ -243,6 +265,11 @@ export class AuditDesktop extends Service {
         return itemsFromChecklists(items, original.checklists);
     }
     async ensureRun(ctx: SessionContext, name = '') {
+        if (this.shared?.enabled && !this.runs.directory(ctx.sessionId)) {
+            await this.shared.syncReferences(this.refs).catch(error => {
+                this.ctx.logger.warn(`开审前同步公共参考库失败，沿用最近已载入快照：${error instanceof Error ? error.message : String(error)}`);
+            });
+        }
         return this.runs.ensure(ctx, name, this.refs.snapshot());
     }
     /**
@@ -523,11 +550,17 @@ export class AuditDesktop extends Service {
                 return new Response(new Uint8Array(value.bytes), { headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(value.fileName||name)}`, 'cache-control': 'no-store', etag: '"' + value.digest + '"', 'x-document-edited': String(value.edited), 'x-document-read-only':String(Boolean(value.readOnly)), 'x-source-revision': value.sourceRevision === null ? '' : String(value.sourceRevision), 'x-analysis-changed': String(value.analysisChanged) } });
             }
             if (request.method === 'GET') {
+                if (url.searchParams.get('action') === 'environment') {
+                    const containerWs = await this.singleContainerWorkspace();
+                    return json({
+                        singleWorkspace: Boolean(containerWs),
+                        sharedServiceEnabled: Boolean(this.shared?.enabled),
+                    });
+                }
                 if(url.searchParams.get('action')==='launchRecover')return json({launch:await this.launchRecovery()});
                 const action = url.searchParams.get('action') ?? 'list';
                 if (action === 'list') {
-                    const list = await this.service.list();
-                    return json(list);
+                    return json(await this.service.list());
                 }
                 if (action === 'references') {
                     const kind = referenceKind(url.searchParams.get('kind'));
@@ -620,7 +653,20 @@ export class AuditDesktop extends Service {
                 return json({abandoned:true});
             }
             if (action === 'createProject') {
-                const name = text(v.name, '项目名称', true, 500), base = join(homedir(), 'Documents', '审计工作区');
+                const name = text(v.name, '项目名称', true, 500);
+                const containerWs = await this.singleContainerWorkspace();
+                if (containerWs) {
+                    if (v.requestId) {
+                        const launch = await this.launches.read();
+                        if (!launch || launch.requestId !== v.requestId || launch.title !== name)
+                            throw new AuditError('LAUNCH_NOT_FOUND', '待继续任务与项目不匹配');
+                        if (launch.workspacePath) return json({ workspacePath: launch.workspacePath, launch });
+                        const saved = await this.launches.update(launch.requestId, launch.revision, { workspacePath: containerWs });
+                        return json({ workspacePath: containerWs, launch: saved });
+                    }
+                    return json({ workspacePath: containerWs });
+                }
+                const base = join(homedir(), 'Documents', '审计工作区');
                 await mkdir(base, { recursive: true });
                 const workspacePath = join(base, safeName(name));
                 if(v.requestId){

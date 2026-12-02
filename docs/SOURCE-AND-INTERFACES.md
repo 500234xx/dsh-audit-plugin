@@ -1,6 +1,6 @@
 # 接入依据与接口
 
-审计以独立 TGZ 在未经修改的官方 DSH Desktop `0.2.2-rc.1` 上附加 Host、preset、工具、Skill 和页面；模型由原生DSH配置。原生界面、导航、工作区、会话、工具、设置及账户继续复用，网络接线使用官方Host。本页描述接口与数据边界，实际运行及交付状态见[状态页](../docs/MAINTENANCE.md)。
+审计能力以一套同源源码同时适配 DSH 内网多用户平台（`dsh-web-intranet` `0.2.2-rc.2`）与官方/定制 DSH Desktop `0.2.2-rc.2` 客户端。权威架构与双端自适应契约见 [docs/specs/audit.md](specs/audit.md)，本页列出宿主相对接口与公共素材服务协议。
 
 ## 原生接入
 
@@ -8,12 +8,13 @@
 |---|---|
 | 插件bundle/preset | `cordis.patch.yml` 正式附加审计插件；原生 `llm-pi-ai` entry 不替换，审计作用域只增加自己的能力 |
 | `sidebar.panellist`、layout/main | 新增唯一“审计”入口及Panel，内部发起/历史/参考库；不覆盖brand、workspaces或conversation渲染 |
-| `uiWorkspace`、sessions、fileUpload | 页面和聊天共用原生Workspace/Session、附件收据、prompt、状态、取消和归档 |
-| 原生 `fileActions` | Word及CSV通过公开文件保存服务导出，原生完成后提示实际路径；取消、浏览器请求与本机已保存分别反馈，不仅发起Blob链接就称成功 |
+| `uiWorkspace`、sessions、fileUpload | 页面和聊天共用原生Workspace/Session、附件收据、prompt、状态、取消和归档；单工作空间环境自动绑定默认工作空间 |
+| 原生 `fileActions` | Word及CSV通过公开文件保存服务导出（桌面端弹出系统保存框并反馈实际路径，Web 端触发浏览器下载） |
 | `skills.register` | 在审计scope注册`audit-project`，content直接复用`AUDIT_PROMPT`，不维护第二份方法文本 |
-| `connection.fetch`、原生Connection/Gateway | 相对接口用于上传、下载、客户端资源和流；复用官方Host回环连接，插件不另开监听 |
-| 原生文档预览组件 | 证据弹窗复用同版公开PDF/Excel绘制与原会话文件读取，传递页、表格区域或文本位置；Office统一复用审计既有离线转换链生成PDF，不新增转换器/fallback，不修改官方预览核心 |
-| 模型与compaction | 原生Models维护模型、能力和凭据；预配200000/100000与两项600000ms超时，压缩使用目标官方实现，不继承旧底座额外门控 |
+| `connection.fetch`、原生Connection/Gateway | 客户端自动感知根路径 `/` 或 JupyterHub `/user/<username>/` 子路径发起同源请求；插件不另开独立端口 |
+| 公共素材同源服务（Web 模式） | 一体包 `service/app.py` 经底座 `/services/platform/apps/audit/api/shared/*` 托管公共事项库模板与公共参考库，平台管理员在场景内指派审计管理员维护，实例侧经 `http://platform:8000/apps/audit/api/shared/*` 只读同步并冻结任务快照 |
+| 原生文档预览组件 | 证据弹窗复用同版 `0.2.2-rc.2` 公开PDF/Excel绘制与原会话文件读取，传递页、表格区域或文本位置；Office统一复用审计既有离线转换链生成PDF，OFD复用随包跨平台 `ofdrw-renderer.jar` |
+| 模型与compaction | 多模型环境展示模型选择，单逻辑模型网关环境（如 `dsh-default`）自动绑定默认模型；压缩使用目标官方实现 |
 
 ## 业务Fetch协议
 

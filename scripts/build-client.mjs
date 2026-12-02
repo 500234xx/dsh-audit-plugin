@@ -1,4 +1,5 @@
 import {mkdir,writeFile,readFile,readdir,stat,rm} from 'node:fs/promises';
+import {gzipSync} from 'node:zlib';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
@@ -7,7 +8,7 @@ const root=fileURLToPath(new URL('..',import.meta.url));
 const nativeRoot=path.resolve(process.env.DSH_CARRIER_ROOT||path.join(root,'../dsh-audit-desktop-harness'));
 const previewPackage=path.join(nativeRoot,'packages/client/ui-sidebar-documentpreview/package.json');
 const previewInfo=JSON.parse(await readFile(previewPackage,'utf8'));
-if(previewInfo.version!=='0.2.2-rc.1')throw new Error('Audit evidence renderers require the matching official DSH 0.2.2-rc.1 source');
+if(!['0.2.2-rc.1','0.2.2-rc.2'].includes(previewInfo.version))throw new Error('Audit evidence renderers require the matching official DSH 0.2.2-rc.1 or 0.2.2-rc.2 source');
 const nativeRequire=createRequire(previewPackage),businessRequire=createRequire(path.join(root,'package.json'));
 const component=file=>JSON.stringify(path.join(path.dirname(previewPackage),'src/client',file).replace(/\\/g,'/'));
 const pdfPackage=nativeRequire.resolve('pdfjs-dist/package.json'),pdfRoot=path.dirname(pdfPackage);
@@ -67,14 +68,15 @@ const rendererEntry=[
 ].join('\n');
 // Keep official components on the native React instance; the Word editor keeps
 // its existing standalone React graph. ESM preserves PDF.js module semantics.
-const nativeOutput=await build({absWorkingDir:nativeRoot,stdin:{contents:rendererEntry,resolveDir:path.dirname(previewPackage),sourcefile:'audit-official-renderers.js',loader:'js'},outfile:path.join(root,'lib/evidence-renderers.mjs'),bundle:true,write:false,metafile:true,format:'esm',platform:'browser',target:'chrome120',jsx:'automatic',legalComments:'eof',define:{'process.env.NODE_ENV':'"production"','__DSH_PDFJS_ASSETS__':JSON.stringify(pdfAssets)},plugins:nativePlugins,loader:{'.svg':'dataurl','.png':'dataurl','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'}});
-const output=await build({absWorkingDir:root,entryPoints:['src/client/client.js'],outfile:'lib/client.js',bundle:true,write:false,metafile:true,format:'iife',platform:'browser',target:'chrome120',legalComments:'eof',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl','.png':'dataurl','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'}});
+const nativeOutput=await build({absWorkingDir:nativeRoot,stdin:{contents:rendererEntry,resolveDir:path.dirname(previewPackage),sourcefile:'audit-official-renderers.js',loader:'js'},outfile:path.join(root,'lib/evidence-renderers.mjs'),bundle:true,write:false,metafile:true,format:'esm',platform:'browser',target:'chrome120',jsx:'automatic',minify:true,legalComments:'none',define:{'process.env.NODE_ENV':'"production"','__DSH_PDFJS_ASSETS__':JSON.stringify(pdfAssets)},plugins:nativePlugins,loader:{'.svg':'dataurl','.png':'dataurl','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'}});
+const output=await build({absWorkingDir:root,entryPoints:['src/client/client.js'],outfile:'lib/client.js',bundle:true,write:false,metafile:true,format:'iife',platform:'browser',target:'chrome120',minify:true,legalComments:'none',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl','.png':'dataurl','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'}});
 const graphs=[output.metafile,nativeOutput.metafile,...workerGraphs];
 const external=graphs.flatMap(graph=>Object.values(graph.outputs).flatMap(out=>out.imports)).filter(item=>item.external&&!item.path.startsWith('data:'));
 if(external.length)throw new Error('Unexpected external dependency: '+JSON.stringify(external));
 const css=[...output.outputFiles,...nativeOutput.outputFiles].filter(file=>file.path.endsWith('.css')).map(file=>file.text).join('\n'),js=output.outputFiles.find(file=>file.path.endsWith('.js')).text;
 const nativeSource=nativeOutput.outputFiles.find(file=>file.path.endsWith('.mjs')).text;
-const nativeRegistration=`window.__ModuleLoader__.load({id:'@dsh-audit/evidence-renderers',factory:require=>{let pending;return {load(){if(!pending)pending=(async()=>{const name='@dsh-audit/evidence-runtime/'+crypto.randomUUID(),key=Symbol.for(name);globalThis[key]={React:require('react'),ReactDOM:require('react-dom'),primitives:require('@deepseek-ai/dsh-client-ui-primitives')};const source=${JSON.stringify(nativeSource)}.replaceAll('__AUDIT_NATIVE_RUNTIME__',name),url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));try{return await import(url);}finally{URL.revokeObjectURL(url);delete globalThis[key];}})().catch(error=>{pending=undefined;throw error;});return pending;}};}});`;
+const nativeGzBase64=gzipSync(Buffer.from(nativeSource,'utf8'),{level:9}).toString('base64');
+const nativeRegistration=`window.__ModuleLoader__.load({id:'@dsh-audit/evidence-renderers',factory:require=>{let pending;return {load(){if(!pending)pending=(async()=>{const name='@dsh-audit/evidence-runtime/'+crypto.randomUUID(),key=Symbol.for(name);globalThis[key]={React:require('react'),ReactDOM:require('react-dom'),primitives:require('@deepseek-ai/dsh-client-ui-primitives')};const bin=atob(${JSON.stringify(nativeGzBase64)}),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);const source=(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()).replaceAll('__AUDIT_NATIVE_RUNTIME__',name),url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));try{return await import(url);}finally{URL.revokeObjectURL(url);delete globalThis[key];}})().catch(error=>{pending=undefined;throw error;});return pending;}};}});`;
 await mkdir(path.join(root,'lib'),{recursive:true});
 await writeFile(path.join(root,'lib/client.js'),`(()=>{const __AUDIT_WORD_CSS__=${JSON.stringify(css)};\n${nativeRegistration}\n${js}\n})();\n`);
 const meta={inputs:Object.assign({},...graphs.map(graph=>graph.inputs)),outputs:Object.assign({},...graphs.map(graph=>graph.outputs)),officialEvidence:{version:previewInfo.version,pdfjs:pdfInfo.version,source:previewPackage,renderers:['PdfBody','ZoomViewport','parseExcel','Workbook']}};

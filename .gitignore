@@ -16,3 +16,7 @@ evidence/
 # Local agent skills and scratch artifacts (not part of the product or source release)
 .zcode/
 .scratch/
+dist/
+.pytest_cache/
+__pycache__/
+*.pyc

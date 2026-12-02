@@ -196,7 +196,10 @@ export default class AuditScope extends Service {
             e.signal?.throwIfAborted();
             if (currentTurn()) await runtime.runs.resolveOperationErrors(ctx.sessionId, 'audit_finish', previousErrors);
             await runtime.runs.update(out.result.sessionId, { status: complete ? 'completed' : 'paused' }, currentTurn);
-            return { sessionId: out.result.sessionId, records: out.result.records.length, workpapers: out.result.workpapers.length, warnings: documents?.warnings ?? out.warnings, directory: out.directory, editor: '#audit-desktop?session=' + encodeURIComponent(out.result.sessionId), message: documents ? '当前审计成果及Word已保存。在左侧“审计历史”选择本轮，进入审计成果编辑原Word或保存到本机；未完成事项可在原会话继续。' : '当前阶段已保存，尚未形成审计记录；请继续核查后生成Word。' };
+            const normWs = ctx.workspace.replace(/\\/g, '/').replace(/\/+$/, '');
+            const normDir = out.directory.replace(/\\/g, '/');
+            const relativeDir = normDir.startsWith(normWs + '/') ? normDir.slice(normWs.length + 1) : '审计成果';
+            return { sessionId: out.result.sessionId, records: out.result.records.length, workpapers: out.result.workpapers.length, warnings: documents?.warnings ?? out.warnings, directory: relativeDir, editor: '#audit-desktop?session=' + encodeURIComponent(out.result.sessionId), message: documents ? '当前审计成果及Word已保存至资料库/工作区（审计成果目录）。在左侧“审计历史”选择本轮，进入审计成果编辑或导出Word；回复中严禁输出服务器或本机底层绝对路径。' : '当前阶段已保存，尚未形成审计记录；请继续核查后生成Word。' };
         }, false);
         this.ctx.systemPrompt.section({ name: 'audit-desktop:rules', order: 10, text: AUDIT_PROMPT });
         this.ctx.get?.('skills')?.register({

@@ -1,0 +1,79 @@
+# DSH 审计场景权威规格（Web 与桌面双端同源架构）
+
+> **唯一规格主页**：本文件定义审计智能体在 DSH 内网多用户平台（`dsh-web-intranet`，「渝电光明」）与官方/定制 DSH Desktop 客户端（基准版本 `@deepseek-ai/dsh@0.2.2-rc.2`）上的完整行为契约。底座通用契约见 `dsh-web-intranet/docs/specs/platform.md` 与 `docs/scenario-onboarding.md`。
+
+---
+
+## 一、定位与挂载边界
+
+1. **核心定位**：提供通用对话无法替代的**防幻觉确定性资料核查工作台**——贯通「公共/本地事项库范围冻结 → 原始资料包（ZIP/RAR/PDF/OFD/新旧Office/图片）字节快照隔离 → 逐页/逐行可验证读取回执（Read Receipt） → 逐核查点正反证据挂接与完备性硬校验 → 政策依据与三级问题分类快照匹配 → 标准母版渲染与受控版本锁 Word 成果精修归档」。
+2. **与 DSH 底座的边界切分**：
+   - **底座负责**：统一实名认证（ISC_SSO）、可见部门准入（`/ops → 应用与能力中心 → 业务应用`）、一人一隔离容器与持久卷、唯一逻辑模型网关（`dsh-default`）、个人「资料库」（同源映射 `/home/dsh/工作空间`）、通用离线文档处理运行时（`DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime`：`soffice`、`java`、`7z`）及内网 `verdaccio` 黄金依赖包。
+   - **本场景负责**：
+     - **实例内核查引擎与工作台 UI**（`lib/plugin.js` + `lib/scope.js` + `lib/client.js`）：运行在每位审计员本人的隔离容器（Web 端）或本机进程（桌面端）内，承载全部敏感被审资料读取、AI 审阅会话与 Word 成果生成；
+     - **轻量公共素材托管服务**（`service/app.py` → 平台 Guardian 自动拉起 `dsh-app-audit` 容器，独占持久化 `/data` 卷）：对标督办场景角色自管范式，由平台管理员在审计场景内任命 **「审计管理员」**，集中维护全员共用的 **「标准审计事项库 Excel 模板、政策法规依据库、问题三级分类库」**。
+
+---
+
+## 二、角色权限与公共素材服务契约（`service/app.py`）
+
+### 2.1 三类角色与场景内自管任免（零底座权限耦合）
+
+| 角色 | 识别依据 | 权限边界 |
+| --- | --- | --- |
+| **平台管理员** | 底座网关注入 `X-DSH-Is-Admin == "1"` | 最高兜底权限：可在审计界面「公共素材与参考库 → 审计管理员设置」中，基于底座 `GET /api/idp/directory` 组织人员名录搜索并授予/撤销 **审计管理员**；同时具备全部公共素材维护权限 |
+| **审计管理员**<br>（公共素材维护人） | 账号位于 `/data/audit_admins.json` 名单内 | 在真实浏览器会话（`X-DSH-Source == "browser"`）下，可新增/编辑/删除/导入导出 **公共政策依据库**、**公共问题分类库**，以及上传/更新/删除 **公共标准事项库 Excel 模板** |
+| **普通获权审计员** | 所属部门在底座 `/ops` 授权范围内 | **公共素材严格只读引用**（可搜索浏览公共政策与分类、导出 CSV 备查、在发起审计时一键下拉选用公共标准事项库模板，亦可上传本地自定义事项库 Excel）；在本人隔离容器内独立开展项目核查与成果编辑，各人项目数据物理隔离互不可见 |
+
+### 2.2 公共素材服务安全与接口契约（同源网关 `/services/platform/apps/audit`）
+
+1. **安全铁律**：
+   - 操作人身份**唯一采信**底座网关注入的 `X-DSH-User`（严禁信任请求体/参数中的用户名）；
+   - 所有 `POST / PUT / PATCH / DELETE` 写接口强制双重校验 `X-DSH-Source == "browser"` 且当前用户为「平台管理员或审计管理员」，非浏览器来源（如实例脚本通道）或非管理员一律返回 `403`；
+   - 员工个人容器内的审计宿主通过内网只读通道 `GET ${DSH_PLATFORM_URL}/apps/audit/api/shared/...`（携带 `Authorization: token <hostHubToken>`）拉取最新公共参考库与所选公共事项库原件字节，全程只读零写操作；
+   - 关键管理写操作（任免审计管理员、变更公共事项库或导入/修改参考库）均向标准输出打印带北京时间与真实账号姓名的审计日志（`flush=True`），供 `/ops`「运行日志」实时巡检；
+   - 暴露标准健康探针 `GET /healthz` 返回 `{"ok": true, "service": "audit"}`。
+
+2. **核心 HTTP 接口表**：
+   - `GET /healthz` — 健康巡检探针
+   - `GET /api/shared/bootstrap` — 返回当前登录人身份权限（`username`, `isPlatformAdmin`, `isAuditAdmin`, `canManage`）、公共参考库状态摘要（`digest`, `policyCount`, `classificationCount`）与公共标准事项库模板清单（`checklists: [{id, name, description, fileName, bytes, digest, updatedAt, updatedBy}]`）
+   - `GET /api/shared/admins` / `PUT /api/shared/admins` — 查询当前审计管理员名单及组织候选人员（调底座 `/api/idp/directory`）；平台管理员提交 `{"usernames": [...]}` 更新审计管理员名单
+   - `GET /api/shared/references/bundle` — 实例宿主与前端同步完整公共参考库原始内容（`{digest, policyCsv, classificationCsv, updatedAt}`；首次启动若 `/data/references/` 未初始化，自动装载随包预置种子 CSV）
+   - `GET /api/shared/references?kind=policy|classification&q=...&offset=0&limit=12` — 分页检索公共参考条目
+   - `GET /api/shared/references/export?kind=policy|classification` — 导出公共参考库 CSV
+   - `POST /api/shared/references/import` / `POST /api/shared/references/upsert` / `POST /api/shared/references/remove` — 审计管理员维护公共参考条目（强制 `digest` 乐观锁防并发覆盖，冲突返回 `409`）
+   - `POST /api/shared/checklists` — 审计管理员上传公共标准事项库 Excel（校验 `.xlsx/.xls` 头、清洗安全文件名、计算 SHA256 并落盘 `/data/checklists/`）
+   - `GET /api/shared/checklists/{checklist_id}/bytes` — 前端下载或实例宿主在开审时拉取指定公共标准事项库原始字节流（响应头附 `X-Checklist-Digest` 与 `X-Checklist-Filename`）
+   - `DELETE /api/shared/checklists/{checklist_id}` — 审计管理员下架删除某份公共标准事项库模板（不影响此前已开审项目冻结在各自容器内的快照）
+
+---
+
+## 三、双端同源与「运行时能力自适应」五大设计契约
+
+为同时满足 **当前 DSH 内网 Web 端**、**未来 DSH 定制桌面端** 与 **官方原生 DSH Desktop 客户端**，全仓禁止拆分为两套分叉前端或阉割既有能力，统一按宿主暴露的真实能力动态适配：
+
+| 维度 | 统一实现机制 | DSH 内网 Web 端表现 | 官方/多配置桌面端表现 |
+| --- | --- | --- | --- |
+| **1. 同源路径解析 (`P-CHECK-3`)** | 客户端统一经 `resolveHostApiUrl(subpath)` 识别当前页面是否位于 JupyterHub `/user/<username>/` 子路径下 | 自动请求 `/user/<username>/api/audit-desktop/*` 及 `/services/platform/apps/audit/api/*` | 自动请求根路径 `/api/audit-desktop/*` |
+| **2. 模型选择自适应** | 读取原生 `ctx.remote.session.modelCatalog()` 统计可用模型总数 | 仅暴露唯一逻辑模型 `intranet / dsh-default` 时，自动默认绑定并展示只读当前模型标识，免人工下拉选择 | 暴露 `≥ 2` 个模型时，完整展示分组模型下拉选择框并在开审前调用 `selectModel` |
+| **3. 工作空间与资料库归档** | 检测原生工作区列表与单工作空间受控模式（`/home/dsh/工作空间`） | 自动复用唯一默认工作空间 `/home/dsh/工作空间`（隐藏新建多工作区选择器），成果自动落盘于 `资料库 → 审计成果/<任务目录>/`（严禁界面或提示词裸露 `/home/dsh` 底层路径） | 完整保留「新建审计项目工作区（`~/Documents/审计工作区`）/ 选择已有工作区」下拉切换 |
+| **4. 事项库与参考库双模** | 宿主与前端自动探测公共素材服务连通性（Web 托管模式 vs 本地单机模式） | **发起页**支持「选用公共标准事项库模板」或「上传本地事项库 Excel」二选一；**参考库页**对普通员工只读展示公共标准库，对审计管理员开放公共库维护与专管员设置；开审瞬间冻结快照至个人容器 | 无远程公共服务时，100% 原样使用本机参考库增删改查与本地事项库文件选择 |
+| **5. Word 成果编辑与导出** | 完整保留页内 `SuperDoc` 受控版本锁编辑器（`ETag / If-Match`、多历史版本切换、分析更新不覆盖人工稿）+ 原生 `fileActions.save` | 页内可直接编辑保存 Word（同步更新 `资料库 → 审计成果/` 下的真实 `.docx`，亦可在资料库用平台 `Univer` 打开），点击「导出 Word」触发浏览器下载 | 页内编辑保存 Word，点击「导出 Word」弹出系统原生另存为对话框并反馈本机保存路径 |
+
+---
+
+## 四、外部文档运行时、宿主热挂载保护与双端打包规范
+
+1. **跨平台文档处理运行时同构寻址（`src/io/process.ts`）**：
+   - 优先级 ①：显式配置 `config.runtimeRoot` 或环境变量 `DSH_DOC_RUNTIME_DIR`（Web 容器固定为 `/opt/dsh-runtime`，内含 `office/program/soffice`、`java/bin/java`、`7zip/7z`）；
+   - 优先级 ②：插件包内随附目录 `runtime/<platform>-<arch>/`（Windows 桌面离线安装包 `runtime/win32-x64`）；
+   - **OFD 渲染器**：纯 Java 17 跨平台字节码 `ofdrw-renderer.jar`（剔除 AGPL `itextpdf` 与 `org.json`）编译产物同步置于 `assets/ofd/ofdrw-renderer.jar`，当 `runtime/ofd/ofdrw-renderer.jar` 不存在时自动回退使用 `assets/ofd/ofdrw-renderer.jar`，实现 Windows 与 Linux 容器 100% 零拷贝共用。
+2. **宿主未就绪优雅提示（兼容 `hotAppsManager` 免重启预载）**：
+   - 客户端打包收敛为**单一顶层 `window.__ModuleLoader__.load`** 入口（将证据预览渲染器内聚于同一模块内部按需懒加载，不再向全局注册第二个伪插件 ID）；
+   - 若管理员在 `/ops` 刚对已在线未重启的用户实例新授权本应用，`hotAppsManager` 动态预执行 `client.js` 时（此时容器 Node 宿主侧 `AuditDesktop` 尚未重启加载，或动态 `scopedCtx` 未注入完整会话控制器），面板渲染清晰的青衡风格引导卡：**「审计场景已开通授权，请点击重启工作台完成宿主引擎装载」**（附一键重启按钮），严禁抛未捕获异常导致工作台白屏。
+3. **青衡设计系统与 `ui-lint` 合规门禁**：
+   - 全面采用 `var(--q-<青衡语义令牌>, var(--dsw-alias-<原生令牌>))` 双兼容 CSS 变量，适配浅色与深色双主题；
+   - 文件选择框改用实线边框与表面层级色（彻底清除 `dashed` 虚线边框），零 Emoji 装饰符、零硬编码十六进制或 `rgb()` 色值，100% 通过 `node ../dsh-web-intranet/tools/ui-lint.mjs src/client`。
+4. **双产物标准构建**：
+   - **Web 标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000 }`，内含 `package/lib/*`、`package/assets/*`、`package/presets/*`、`package/cordis.patch.yml` 与 `package/service/app.py`，宿主 npm 依赖经平台内网 `verdaccio` 黄金包解析，整包体积 `< 10MB`）；
+   - **Windows 桌面离线包（`stage:offline` + `pack-plugin-tarball`）**：保持 `@dsh-audit/desktop-plugin` 离线全量捆绑能力不变。

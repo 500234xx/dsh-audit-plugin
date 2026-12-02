@@ -135,6 +135,22 @@ export class References {
         };
         this.digest = hash(p.raw + '\0' + c.raw);
     }
+    /** Apply an authenticated shared reference bundle pulled from the platform service without mutating bundled files. */
+    applySharedBundle(policyRaw: string, classificationRaw: string): ReferenceStatus {
+        const classifications = parseClassifications(classificationRaw);
+        let policies: Policy[] = [], error = '';
+        try { policies = parsePolicies(policyRaw); }
+        catch (e) { error = e instanceof Error ? e.message : String(e); }
+        this.raw = { policy: policyRaw, classification: classificationRaw };
+        this.policies = policies;
+        this.classifications = classifications;
+        this.state = {
+            policy: { count: policies.length, valid: !error, error, source: 'shared' },
+            classification: { count: classifications.length, valid: true, error: '', source: 'shared' },
+        };
+        this.digest = hash(policyRaw + '\0' + classificationRaw);
+        return this.status();
+    }
     status(): ReferenceStatus { return structuredClone({ digest: this.digest, ...this.state }); }
     snapshot(): ReferenceSnapshot { return structuredClone({ digest: this.digest, policies: this.policies, classifications: this.classifications, status: this.status() }); }
     static fromSnapshot(snapshot: ReferenceSnapshot): References {

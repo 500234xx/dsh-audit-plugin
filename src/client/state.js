@@ -7,7 +7,8 @@
 
 /**
  * @typedef {{ provider:string, model:string, reasoningEffort?:string }} ModelSelection
- * @typedef {{ target:string, name:string, library:File|null, packages:File[], model:ModelSelection|null,
+ * @typedef {'policy'|'classification'|'checklists'|'admins'} ReferenceViewKind
+ * @typedef {{ target:string, name:string, library:File|null, sharedChecklistId:string, packages:File[], model:ModelSelection|null,
  *   attempt:any|null, started:boolean, progress:string, autoPending:boolean }} StartState
  * @typedef {{ page:'start'|'results'|'references', view:'review'|'word', wordKind:'record'|'workpaper',
  *   wordVersion:string, wordGeneration:number, sessionId:string|null, run:any|null, live:any|null,
@@ -15,9 +16,9 @@
  *   wordLoading:boolean, documentMeta:any|null, list:any[], listWarnings:string[], loaded:boolean,
  *   result:any|null, busy:string, busyId:number, error:string, syncError:string, notice:string,
  *   warnings:string[], exported:any|null, preview:any|null, nativeSessionError:string,
- *   deleteTask:any|null, deleteError:string, referenceKind:'policy'|'classification',
- *   referencePath:string, referenceVersion:number, expandedProjects:Record<string,boolean>,
- *   referenceDirty:boolean, referenceBusy:boolean, start:StartState }} AuditState
+ *   deleteTask:any|null, deleteError:string, referenceKind:ReferenceViewKind,
+ *   expandedProjects:Record<string,boolean>, referenceDirty:boolean, referenceBusy:boolean,
+ *   singleWorkspace:boolean, sharedServiceEnabled:boolean, sharedBootstrap:any|null, start:StartState }} AuditState
  */
 
 /** @returns {AuditState} */
@@ -30,15 +31,16 @@ export function createInitialState() {
     list: [], listWarnings: [], loaded: false, result: null,
     busy: '', busyId: 0, error: '', syncError: '', notice: '', warnings: [], exported: null, preview: null,
     nativeSessionError: '', deleteTask: null, deleteError: '',
-    referenceKind: 'policy', referencePath: '', referenceVersion: 0,
+    referenceKind: 'policy',
     expandedProjects: {}, referenceDirty: false, referenceBusy: false,
-    start: { target: 'new', name: '', library: null, packages: [], model: null, attempt: null, started: false, progress: '', autoPending: false },
+    singleWorkspace: false, sharedServiceEnabled: false, sharedBootstrap: null,
+    start: { target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: null, attempt: null, started: false, progress: '', autoPending: false },
   };
 }
 
 /** @param {AuditState} state @returns {StartState} */
 export function defaultStart(state) {
-  return { target: 'new', name: '', library: null, packages: [], model: state.start.model || null, attempt: null, started: false, progress: '', autoPending: false };
+  return { target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: state.start.model || null, attempt: null, started: false, progress: '', autoPending: false };
 }
 
 /**

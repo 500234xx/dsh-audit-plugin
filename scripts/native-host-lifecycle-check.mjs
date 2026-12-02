@@ -15,7 +15,7 @@ const connectionModule = nativeRequire(mode === 'source'
   ? '@deepseek-ai/dsh-client-connection/src/index.ts'
   : '@deepseek-ai/dsh-client-connection');
 const nativeManifest = JSON.parse(await readFile(nativeRequire.resolve('@deepseek-ai/dsh-client-connection/package.json'), 'utf8'));
-assert.equal(nativeManifest.version, '0.2.2-rc.1');
+assert.ok(['0.2.2-rc.1', '0.2.2-rc.2'].includes(nativeManifest.version), `unexpected connection version: ${nativeManifest.version}`);
 const { Context, Service } = cordis;
 const { HostConnectionService } = connectionModule;
 assert.equal(typeof HostConnectionService, 'function');

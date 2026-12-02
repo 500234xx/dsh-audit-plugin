@@ -8,6 +8,7 @@ import {
   navigatedPatch, canAutoStart, startPatch,
 } from '../src/client/state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from '../src/client/errors.js';
+import { hostApiUrl, sharedApiUrl, isWebSubpathMode, userSubpathPrefix } from '../src/client/urls.js';
 
 const state = createInitialState();
 for (const field of ['page', 'sessionId', 'run', 'result', 'preview', 'error', 'syncError', 'busy', 'busyId', 'deleteTask', 'deleteError', 'nativeSessionError', 'wordVersion', 'start']) {
@@ -53,4 +54,11 @@ assert.equal(displayError(new Error('other')), 'other');
 assert.match(deleteFailure(Object.assign(new Error('x'), { code: 'RUN_WORKSPACE_CONFLICT' })), /工作区记录不一致/);
 assert.match(deleteFailure(new Error('EPERM: operation not permitted')), /文件正被其他程序占用/);
 assert.match(deleteFailure(new Error('DELETE_FAILED: 合成文件占用')), /删除未完成：DELETE_FAILED/);
-console.log(JSON.stringify({ kind: 'client-state', fields: Object.keys(state).length, checks: 22 }));
+assert.equal(userSubpathPrefix({ pathname: '/' }), '');
+assert.equal(userSubpathPrefix({ pathname: '/user/zhangsan/' }), '/user/zhangsan');
+assert.equal(isWebSubpathMode({ pathname: '/' }), false);
+assert.equal(isWebSubpathMode({ pathname: '/user/zhangsan/workbench' }), true);
+assert.equal(hostApiUrl('data', { pathname: '/' }), '/api/audit-desktop/data');
+assert.equal(hostApiUrl('document', { pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/document');
+assert.equal(sharedApiUrl('bootstrap'), '/services/platform/apps/audit/api/shared/bootstrap');
+console.log(JSON.stringify({ kind: 'client-state', fields: Object.keys(state).length, checks: 29 }));

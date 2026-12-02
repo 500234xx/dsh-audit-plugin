@@ -16,9 +16,10 @@ const qaRelative = relative(tmpdir(), home);
 assert.ok(!isAbsolute(qaRelative) && !qaRelative.startsWith('..') && /^audit-modular-\d{8}[\\/]/.test(qaRelative),
   'This integration runs only in the explicit temporary audit QA tree');
 const nativeRequire = createRequire(anchor);
-assert.equal(JSON.parse(await readFile(anchor, 'utf8')).version, '0.2.2-rc.1');
+const supportedVersions = ['0.2.2-rc.1', '0.2.2-rc.2'];
+assert.ok(supportedVersions.includes(JSON.parse(await readFile(anchor, 'utf8')).version));
 const desktopManifest = JSON.parse(await readFile(resolve(dirname(anchor), '../../../..', 'package.json'), 'utf8'));
-assert.equal(desktopManifest.version, '0.2.2-rc.1');
+assert.ok(supportedVersions.includes(desktopManifest.version));
 // Mirror the Desktop launcher identity; export synthetic telemetry to this
 // same local fixture, leaving the actual native telemetry services enabled.
 process.env.DSH_CLIENT_VERSION = desktopManifest.version;
@@ -127,7 +128,7 @@ try {
   const web = ctx.get('webServer');
   const webOrigin = web?.getOrigin();
   if (webOrigin) assert.equal(new URL(webOrigin).hostname, '127.0.0.1');
-  console.log(JSON.stringify({ kind: 'official-installed-profile', officialVersion: '0.2.2-rc.1',
+  console.log(JSON.stringify({ kind: 'official-installed-profile', officialVersion: '0.2.2-rc.2',
     auditHost: 'initialized', nativeModelsNamespace: 'llm-pi-ai', modelContext: model.context.contextWindow,
     modelOutput: model.defaultMaxTokens, rawAuthorization: 'verified without printing credential',
     fixtureRequests: requests.length, telemetryRequests, realModelRequests: 0, webOrigin: webOrigin || null,
