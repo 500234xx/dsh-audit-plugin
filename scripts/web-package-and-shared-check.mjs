@@ -108,6 +108,8 @@ try {
     const manifest = JSON.parse(await readFile(join(extracted, 'package/package.json'), 'utf8'));
     assert.equal(manifest.dsh.requiresHostBoot, true);
     assert.equal(manifest.dsh.backend.serviceName, 'audit');
+    assert.equal(manifest.dsh.digitalEmployee?.presetId, 'audit-desktop');
+    assert.equal(manifest.dsh.digitalEmployee?.title, '项目审计专员');
     const webClientJs = await readFile(join(extracted, 'package/lib/client.js'), 'utf8');
     assert.ok(webClientJs.includes('dsh-web-audit'), 'Web client bundle must register owner ID dsh-web-audit');
     assert.ok(!webClientJs.includes('@dsh-audit/desktop-plugin'), 'Web client bundle must not retain desktop owner ID');

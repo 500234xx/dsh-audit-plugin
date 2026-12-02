@@ -16,7 +16,7 @@ import { References } from './core/references.js';
 import { SharedAssetsClient } from './core/shared-client.js';
 import { WordExporter } from './core/exporter.js';
 import { AuditError, array, int, object, safeName, text, hash, existingInside, inside, isMissing, KeyedWrites } from './core/util.js';
-import { RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core/runs.js';
+import { AUDIT_EMPLOYEE_DIR, RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core/runs.js';
 import { LaunchStore, recoverLaunch, declaredChecklistPaths, requestWasAccepted, type Launch } from './core/launches.js';
 import { captureChecklist, bindChecklistItems, itemsFromChecklists, selectedChecklistSources, freezeChecklistScope, validateChecklistScope, type ChecklistSnapshot } from './core/checklist.js';
 import { DocumentReader, type ReadOptions } from './io/reader.js';
@@ -82,6 +82,9 @@ export class AuditDesktop extends Service {
             return [];
         });
         const containerWs = await this.singleContainerWorkspace();
+        if (containerWs) {
+            await mkdir(join(containerWs, AUDIT_EMPLOYEE_DIR), { recursive: true }).catch(() => {});
+        }
         const allWorkspaces = containerWs && !workspaces.includes(containerWs) ? [...workspaces, containerWs] : workspaces;
         await this.runs.load(allWorkspaces);
         this.service = new AuditService(root, this.refs, this.runs);

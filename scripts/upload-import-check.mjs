@@ -58,7 +58,7 @@ try {
     assert.equal(result.files.length, 2, 'real Desktop @path references must become readable imports');
     for (const [name, source] of [['事项表.xlsx', xlsx], ['测试资料包.zip', zip]]) {
       const file = result.files.find(value => value.name === name); assert.ok(file, name);
-      assert.equal(file.kind, 'file'); assert.ok(file.path.startsWith('审计资料'));
+      assert.equal(file.kind, 'file'); assert.ok(file.path.startsWith('项目审计专员/审计资料'));
       assert.equal(Object.hasOwn(file,'sourcePaths'),false,'tool response exposes project snapshots only');
       assert.ok(file.digest); assert.equal(file.bytes, (await stat(source)).size);
       assert.equal(await sha(absoluteResult(file)), originals.get(source));

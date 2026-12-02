@@ -4,8 +4,8 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: audit-desktop
-        name: 审计
-        description: 审计专用能力：本轮原件、事项记录、问题分类及政策依据；模型配置沿用DSH。
+        name: 项目审计专员
+        description: 上传事项库 Excel 与项目资料包，按冻结范围逐页取证核查并生成可编辑《审计记录》《审计底稿》。
         order: 12
         plugins:
           - id: audit-desktop-scope

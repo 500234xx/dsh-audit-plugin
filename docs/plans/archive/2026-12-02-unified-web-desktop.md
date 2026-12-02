@@ -27,4 +27,4 @@
 ## 完成判据（Done Criteria）
 
 - `python tools/verify.py fast --strict` 全绿通过（`0` 违规、`0` 断链、`.md`/`.docx` 双手册同源一致）。
-- `dist/web/dsh-web-audit-0.5.0-rc.2.tgz` 成功通过真实平台 `/ops` 导入并完成多角色浏览器实机闭环走查。
+- `dist/web/dsh-web-audit-0.5.0-rc.3.tgz` 成功通过真实平台 `/ops` 导入并完成多角色浏览器实机闭环走查。

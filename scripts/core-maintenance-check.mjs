@@ -54,15 +54,18 @@ try{
     const store=new RunStore(app),ctx={workspace,sessionId:'recover-session'};const original=await store.ensure(ctx);
     for(const entry of await readdir(join(app,'runs')))await rm(join(app,'runs',entry));
     const restarted=new RunStore(app);await restarted.load();const recovered=await restarted.ensure(ctx);
-    assert.equal(recovered.directory,original.directory);assert.equal((await readdir(join(workspace,'审计成果'))).length,1);
+    assert.equal(recovered.directory,original.directory);
+    const employeeEntries=(await readdir(join(workspace,'项目审计专员'))).filter(name=>name!=='审计资料');
+    assert.equal(employeeEntries.length,1);
     const indexed=new RunStore(app);await indexed.load();assert.equal((await indexed.list()).length,1);
   });
   await check('registered workspace discovery restores orphan pointers and rejects foreign directories',async()=>{
     const workspace=join(root,'workspace'),app=join(root,'app');
     for(const entry of await readdir(join(app,'runs')))await rm(join(app,'runs',entry));
-    const directory=join(workspace,'审计成果','foreign');await mkdir(directory);
-    await writeFile(join(directory,'run.json'),JSON.stringify({schemaVersion:1,sessionId:'foreign-session',workspace:join(root,'foreign-workspace'),directory,inputDirectory:join(root,'foreign-workspace','审计资料','foreign'),inputs:[],reads:[],errors:[],status:'preparing'}));
+    const directory=join(workspace,'项目审计专员','foreign');await mkdir(directory,{recursive:true});
+    await writeFile(join(directory,'run.json'),JSON.stringify({schemaVersion:1,sessionId:'foreign-session',workspace:join(root,'foreign-workspace'),directory,inputDirectory:join(root,'foreign-workspace','项目审计专员','审计资料','foreign'),inputs:[],reads:[],errors:[],status:'preparing'}));
     const loaded=new RunStore(app);await loaded.load([workspace]);assert.equal((await loaded.list()).length,1);
+    assert.ok(!loaded.warnings.some(w=>w.includes('成果目录 审计资料')),'审计资料 subdirectory must never trigger a bogus recovery warning');
     assert.equal((await loaded.read('recover-session')).workspace,await realpath(workspace));
     await assert.rejects(loaded.read('foreign-session'),e=>e.code==='RUN_NOT_FOUND');
   });

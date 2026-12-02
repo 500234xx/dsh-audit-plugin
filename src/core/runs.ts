@@ -7,6 +7,9 @@ import type { ReferenceSnapshot } from './references.js';
 import { reconcileNativeVisualErrors } from './native-visual-errors.js';
 import type { ChecklistScope } from './types.js';
 
+export const AUDIT_EMPLOYEE_DIR = '项目审计专员';
+export const AUDIT_INPUTS_SUBDIR = '审计资料';
+
 export type RunStatus = 'preparing' | 'running' | 'paused' | 'failed' | 'completed' | 'cancelled';
 export interface RunInput { id: string; digest: string; name: string; path: string; bytes: number; role: string; importedAt: string; sourcePaths?: string[]; }
 export interface ReadReceipt { path: string; operation?: string; mode?: string; page?: number; pageCount?: number; sheet?: string; offset?: number; length?: number; totalChars?: number; [key: string]: unknown; }
@@ -61,11 +64,11 @@ export class RunStore {
     /** Only caller-supplied native workspace roots are searched; run payloads never supply scan roots. */
     async recoverWorkspace(workspace: string): Promise<void> {
         const root = await realpath(resolve(workspace));
-        const results = join(root, '审计成果');
+        const results = join(root, AUDIT_EMPLOYEE_DIR);
         const entries = await readdir(results, { withFileTypes: true }).catch(error => { if (isMissing(error)) return []; throw error; });
         const found = new Map<string, Run>();
         for (const entry of entries) {
-            if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+            if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name === AUDIT_INPUTS_SUBDIR) continue;
             try {
                 const directory = await realpath(join(results, entry.name)); inside(results, directory);
                 const candidate = await jsonFile<Run>(join(directory, 'run.json'));
@@ -114,8 +117,8 @@ export class RunStore {
         if (run.schemaVersion !== 1 || run.sessionId !== sessionId || resolve(run.directory) !== resolve(directory)
             || !Array.isArray(run.inputs) || !Array.isArray(run.reads) || !Array.isArray(run.errors) || !statuses.has(run.status))
             throw new AuditError('BAD_RUN', '审计运行信息不完整或会话不匹配');
-        inside(join(run.workspace, '审计成果'), run.directory);
-        inside(join(run.workspace, '审计资料'), run.inputDirectory);
+        inside(join(run.workspace, AUDIT_EMPLOYEE_DIR), run.directory);
+        inside(join(run.workspace, AUDIT_EMPLOYEE_DIR, AUDIT_INPUTS_SUBDIR), run.inputDirectory);
         return run;
     }
     async read(sessionId: string): Promise<Run> {
@@ -162,8 +165,8 @@ export class RunStore {
         const label = basename(run.directory);
         if (!/^\d{8}-\d{6}-\d{3}-[a-f0-9]{12}$/.test(label) || !label.endsWith(hash(run.sessionId).slice(0, 12))
             || basename(run.inputDirectory) !== label
-            || relative(join(run.workspace, '审计成果'), dirname(run.directory)) !== ''
-            || relative(join(run.workspace, '审计资料'), dirname(run.inputDirectory)) !== '')
+            || relative(join(run.workspace, AUDIT_EMPLOYEE_DIR), dirname(run.directory)) !== ''
+            || relative(join(run.workspace, AUDIT_EMPLOYEE_DIR, AUDIT_INPUTS_SUBDIR), dirname(run.inputDirectory)) !== '')
             throw new AuditError('RUN_DELETE_PATH', '任务目录身份不匹配，未执行删除', 409);
         const check = async (path: string): Promise<void> => {
             let entry;
@@ -216,7 +219,7 @@ export class RunStore {
             const date = new Date(), createdAt = date.toISOString();
             const pad = (n: number, length = 2) => String(n).padStart(length, '0');
             const label = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}-${pad(date.getMilliseconds(), 3)}-${hash(ctx.sessionId).slice(0, 12)}`;
-            const directory = join(workspace, '审计成果', label), inputDirectory = join(workspace, '审计资料', label);
+            const directory = join(workspace, AUDIT_EMPLOYEE_DIR, label), inputDirectory = join(workspace, AUDIT_EMPLOYEE_DIR, AUDIT_INPUTS_SUBDIR, label);
             const run: Run = { schemaVersion: 1, sessionId: ctx.sessionId, workspace, name: text(projectName, '项目名'), createdAt, updatedAt: createdAt,
                 status: 'preparing', directory, inputDirectory, inputs: [], reads: [], errors: [],
                 ...(referenceSnapshot !== undefined ? { referenceSnapshot: structuredClone(referenceSnapshot) } : {}) };
