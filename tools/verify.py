@@ -9,15 +9,16 @@ from __future__ import annotations
 
 import argparse
 import ast
-from dataclasses import dataclass
+import contextlib
 import importlib.util
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tarfile
 import time
+from dataclasses import dataclass
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,10 +35,8 @@ def _configure_stdio() -> None:
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if callable(reconfigure):
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
 
 
 def _build_env() -> dict[str, str]:
@@ -92,12 +91,27 @@ def _last_nonempty_line(text: str) -> str:
     return ""
 
 
+def _find_python_with_mod(mod_name: str) -> str | None:
+    if importlib.util.find_spec(mod_name) is not None:
+        return sys.executable
+    for venv_py in (
+        REPO_ROOT / ".venv" / "bin" / "python",
+        REPO_ROOT.parent / "dsh-web-intranet" / ".venv" / "bin" / "python",
+    ):
+        if venv_py.is_file():
+            chk = subprocess.run([str(venv_py), "-c", f"import {mod_name}"], capture_output=True, check=False)
+            if chk.returncode == 0:
+                return str(venv_py)
+    return None
+
+
 def _find_ruff_cmd() -> list[str] | None:
     ruff_bin = shutil.which("ruff")
     if ruff_bin:
         return [ruff_bin]
-    if importlib.util.find_spec("ruff") is not None:
-        return [sys.executable, "-m", "ruff"]
+    py_with_ruff = _find_python_with_mod("ruff")
+    if py_with_ruff:
+        return [py_with_ruff, "-m", "ruff"]
     return None
 
 
@@ -129,9 +143,13 @@ def _stdlib_python_hygiene(targets: tuple[str, ...]) -> list[str]:
                     used.add(node.id)
                 if isinstance(node, ast.ExceptHandler) and node.type is None:
                     issues.append(f"{rel}:{node.lineno}: 禁止裸 `except:` 吞异常（违反 Fail-Loud 规则）")
-                if isinstance(node, ast.ExceptHandler) and len(node.body) == 1 and isinstance(node.body[0], ast.Pass):
-                    if rel.startswith("service/"):
-                        issues.append(f"{rel}:{node.lineno}: service/ 内禁止 `except ...: pass` 静默吞错")
+                if (
+                    isinstance(node, ast.ExceptHandler)
+                    and len(node.body) == 1
+                    and isinstance(node.body[0], ast.Pass)
+                    and rel.startswith("service/")
+                ):
+                    issues.append(f"{rel}:{node.lineno}: service/ 内禁止 `except ...: pass` 静默吞错")
             for sym, lineno in imported.items():
                 if sym not in used:
                     issues.append(f"{rel}:{lineno}: 未使用的导入 `{sym}`")
@@ -199,9 +217,10 @@ def step_repo_check(strict: bool) -> StepResult:
 
 def step_service_pytest(strict: bool) -> StepResult:
     t0 = time.monotonic()
-    if importlib.util.find_spec("pytest") is None:
+    py_pytest = _find_python_with_mod("pytest")
+    if not py_pytest:
         return StepResult("service-pytest", "FAIL" if strict else "SKIP", time.monotonic() - t0, "pytest not installed")
-    proc = _run_cmd([sys.executable, "-m", "pytest", "tests/service", "-q"])
+    proc = _run_cmd([py_pytest, "-m", "pytest", "tests/service", "-q"])
     elapsed = time.monotonic() - t0
     if proc.returncode == 0:
         return StepResult("service-pytest", "PASS", elapsed, _last_nonempty_line(proc.stdout))

@@ -7,8 +7,8 @@
 
 用法示例：
   DSH_ADMIN_COOKIE="jupyterhub-session-id=..." python tools/publish_web_tgz.py \
-      --origin http://127.0.0.1:18080 \
-      --tgz dist/web/dsh-web-audit-0.5.0-rc.3.tgz \
+      --origin http://127.0.0.1:31081 \
+      --tgz dist/web/dsh-web-audit-0.5.0.tgz \
       --allow-org org_audit_dept
 """
 
@@ -17,11 +17,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
 import urllib.error
 import urllib.request
 import uuid
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,8 +41,8 @@ def _encode_multipart_file(field_name: str, file_path: Path) -> tuple[bytes, str
         f"--{boundary}\r\n"
         f'Content-Disposition: form-data; name="{field_name}"; filename="{file_path.name}"\r\n'
         "Content-Type: application/gzip\r\n\r\n"
-    ).encode("utf-8")
-    tail = f"\r\n--{boundary}--\r\n".encode("utf-8")
+    ).encode()
+    tail = f"\r\n--{boundary}--\r\n".encode()
     return head + file_bytes + tail, f"multipart/form-data; boundary={boundary}"
 
 

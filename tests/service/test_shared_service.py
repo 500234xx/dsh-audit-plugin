@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import io
-from pathlib import Path
 import sys
 import zipfile
+from pathlib import Path
 
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from service.app import create_app  # noqa: E402
+from service.app import create_app
 
 
 def _make_fake_xlsx(label: str = "审计事项") -> bytes:
@@ -207,7 +207,7 @@ def test_idp_directory_mapping_and_beijing_real_name_audit_log(
         def __init__(self, *args: object, **kwargs: object) -> None:
             pass
 
-        async def __aenter__(self) -> FakeAsyncClient:
+        async def __aenter__(self):
             return self
 
         async def __aexit__(self, *args: object) -> None:

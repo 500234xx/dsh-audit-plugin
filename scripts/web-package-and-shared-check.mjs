@@ -108,11 +108,14 @@ try {
     const manifest = JSON.parse(await readFile(join(extracted, 'package/package.json'), 'utf8'));
     assert.equal(manifest.dsh.requiresHostBoot, true);
     assert.equal(manifest.dsh.backend.serviceName, 'audit');
-    assert.equal(manifest.dsh.digitalEmployee?.presetId, 'audit-desktop');
-    assert.equal(manifest.dsh.digitalEmployee?.title, '项目审计专员');
+    assert.equal(manifest.dsh.digitalEmployee, undefined, 'Deprecated dsh.digitalEmployee must not be present in V3 native bundle');
+    const presetYml = await readFile(join(extracted, 'package/presets/audit-desktop/cordis.patch.yml'), 'utf8');
+    assert.ok(presetYml.includes('@deepseek-ai/dsh-agent-preset'), 'Native agent preset declaration required');
+    assert.ok(presetYml.includes('id: audit-desktop') && presetYml.includes('name: 项目审计专员') && presetYml.includes('avatar: 稽'));
     const webClientJs = await readFile(join(extracted, 'package/lib/client.js'), 'utf8');
     assert.ok(webClientJs.includes('dsh-web-audit'), 'Web client bundle must register owner ID dsh-web-audit');
     assert.ok(!webClientJs.includes('@dsh-audit/desktop-plugin'), 'Web client bundle must not retain desktop owner ID');
+    assert.ok(!webClientJs.includes('cdnjs.cloudflare.com'), 'Web client bundle must contain zero public CDN fallback URLs');
     assert.equal((webClientJs.match(/__ModuleLoader__\.load\(/g) || []).length, 1, 'Web client bundle must register exactly one top-level module');
     const tarEntries = execFileSync(tarBin, ['-tzf', summary.tarball], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
     assert.ok(tarEntries.every(name => !name.split('/').some(seg => seg.startsWith('._'))), 'Tarball must not contain macOS AppleDouble ._* metadata files');

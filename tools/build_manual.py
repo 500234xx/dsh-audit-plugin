@@ -5,14 +5,14 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tools.doc_builder_common import (  # noqa: E402
+from tools.doc_builder_common import (
     add_bullets,
     add_h1,
     add_h2,
@@ -72,7 +72,7 @@ SECTIONS: list[dict] = [
                 "h2": "1. 平台管理员上架与指派审计管理员",
                 "numbered": True,
                 "bullets": [
-                    "进入平台管理后台「应用与能力中心 → 导入标准包」，上传 dsh-web-audit 标准一体包并勾选可见组织部门。",
+                    "进入平台管理后台「运营管控 → 兼容性测试 / 导入标准包」，一键执行 7 项离线兼容性预检并上传 dsh-web-audit 标准一体包，勾选可见组织部门（随包「项目审计专员」将自动同步至统一数字员工目录）。",
                     "返回工作台点击左侧「审计 → 参考库 → 审计管理员」，从平台组织通讯录搜索或按用户名勾选专职维护人员，点击「保存管理员配置」。",
                 ],
             },

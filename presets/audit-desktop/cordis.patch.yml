@@ -5,8 +5,16 @@
       config:
         id: audit-desktop
         name: 项目审计专员
-        description: 上传事项库 Excel 与项目资料包，按冻结范围逐页取证核查并生成可编辑《审计记录》《审计底稿》。
-        order: 12
+        avatar: 稽
+        avatarChar: 稽
+        roleTitle: 取证审计 · 事项核查与底稿成稿
+        description: 上传事项库 Excel 与被审项目资料包（ZIP/RAR），按冻结范围逐页取证核查并生成可编辑《审计记录》《审计底稿》。
+        welcomePrompt: 您好，我是项目审计专员。请上传事项库 Excel 与项目资料包（ZIP/RAR），我将逐项取证核查并同步在「资料库 → 项目审计专员」生成可编辑的《审计记录》与《审计底稿》。
+        starterPrompts:
+          - 请按本次上传的事项库 Excel 全量核查项目资料包，逐项保存记录与证据，并生成《审计记录》与《审计底稿》
+          - 请仅核查本次上传事项库第 1 个工作表的第 2 至 10 行事项，技术读取异常单独记录不混同缺证
+          - 继续核查当前项目中尚未完结的事项，结合我补充上传的签章扫描件更新审计记录
+        order: 25
         plugins:
           - id: audit-desktop-scope
             name: cordis:group

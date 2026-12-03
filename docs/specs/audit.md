@@ -8,10 +8,10 @@
 
 1. **核心定位**：提供通用对话无法替代的**防幻觉确定性资料核查工作台**——贯通「公共/本地事项库范围冻结 → 原始资料包（ZIP/RAR/PDF/OFD/新旧Office/图片）字节快照隔离 → 逐页/逐行可验证读取回执（Read Receipt） → 逐核查点正反证据挂接与完备性硬校验 → 政策依据与三级问题分类快照匹配 → 标准母版渲染与受控版本锁 Word 成果精修归档」。
 2. **与 DSH 底座的边界切分**：
-   - **底座负责**：统一实名认证（ISC_SSO）、可见部门准入（`/ops → 应用与能力中心 → 业务应用`）、一人一隔离容器与持久卷、唯一逻辑模型网关（`dsh-default`）、个人「资料库」（同源映射 `/home/dsh/工作空间`）、通用离线文档处理运行时（`DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime`：`soffice`、`java`、`7z`）及内网 `verdaccio` 黄金依赖包。
+   - **底座负责**：统一实名认证（ISC_SSO）、可见部门准入（`/ops → 运营管控`）、7 项无副作用离线兼容性预检（`POST /api/admin/catalog/preflight`）、一人一隔离容器与 Golden Profile 极速启动、多节点逻辑模型路由池（`dsh-default`）、个人「资料库」（同源映射 `/home/dsh/工作空间`）、通用离线文档处理运行时（`DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` 与 `/opt/dsh-fonts` 国网公文四体字库）、离线内置 Scalar「服务中心」（含 `POST /api/open/v1/agent/chat` 原生对话网关）及内网 `verdaccio` 黄金依赖包。
    - **本场景负责**：
-     - **实例内核查引擎与工作台 UI**（`lib/plugin.js` + `lib/scope.js` + `lib/client.js`）：运行在每位审计员本人的隔离容器（Web 端）或本机进程（桌面端）内，承载全部敏感被审资料读取、AI 审阅会话与 Word 成果生成；
-     - **轻量公共素材托管服务**（`service/app.py` → 平台 Guardian 自动拉起 `dsh-app-audit` 容器，独占持久化 `/data` 卷）：对标督办场景角色自管范式，由平台管理员在审计场景内任命 **「审计管理员」**，集中维护全员共用的 **「标准审计事项库 Excel 模板、政策法规依据库、问题三级分类库」**。
+     - **实例内核查引擎、工作台 UI 与随包原生数字员工**（`lib/plugin.js` + `lib/scope.js` + `lib/client.js` + `presets/audit-desktop/cordis.patch.yml`）：运行在每位审计员本人的隔离容器（Web 端）或本机进程（桌面端）内，通过原生 `@deepseek-ai/dsh-agent-preset` 声明「项目审计专员」（`audit-desktop`，彻底移除过渡字段 `dsh.digitalEmployee`），承载全部敏感被审资料读取、AI 审阅会话与 Word 成果生成；
+     - **轻量公共素材托管服务**（`service/app.py` → 平台 Guardian 在 `32200~32299` 确定性高端口池自动拉起 `dsh-app-audit` 容器，独占持久化 `/data` 卷并挂载 `/opt/dsh-fonts`）：对标督办场景角色自管范式，由平台管理员在审计场景内任命 **「审计管理员」**，集中维护全员共用的 **「标准审计事项库 Excel 模板、政策法规依据库、问题三级分类库」**。
 
 ---
 
@@ -75,7 +75,7 @@
    - 全面采用 `var(--q-<青衡语义令牌>, var(--dsw-alias-<原生令牌>))` 双兼容 CSS 变量，适配浅色与深色双主题；
    - 文件选择框改用实线边框与表面层级色（彻底清除 `dashed` 虚线边框），零 Emoji 装饰符、零硬编码十六进制或 `rgb()` 色值，100% 通过 `node ../dsh-web-intranet/tools/ui-lint.mjs src/client`。
 4. **双产物标准构建**：
-   - **Web 标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000 }`，内含 `package/lib/*`、`package/assets/*`、`package/presets/*`、`package/cordis.patch.yml` 与 `package/service/app.py`，宿主 npm 依赖经平台内网 `verdaccio` 黄金包解析，整包体积约 `28.8 MB < 50 MB` 上限，包内最大单文件约 `17.0 MB < 20 MB` 上限）；
+   - **Web 原生标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000, "healthz": "/healthz" }`，不含已废止的 `dsh.digitalEmployee` 字段，随包「项目审计专员」元数据直接内聚于 `package/presets/audit-desktop/cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 声明中，构建期剥离第三方库内置 CDN 回退串，100% 通过平台 7 项离线兼容性预检，整包体积约 `28.8 MB < 50 MB` 上限，包内最大单文件约 `17.0 MB < 20 MB` 上限）；
    - **Windows 桌面离线包（`stage:offline` + `pack-plugin-tarball`）**：保持 `@dsh-audit/desktop-plugin` 离线全量捆绑能力不变。
 
 ---
@@ -116,3 +116,4 @@
 | --- | --- | --- |
 | 2026-12-02 | `0.5.0-rc.2` | 确立 Web 与桌面双端一套源码同源架构、场景内「审计管理员」自管公共素材服务（`service/app.py`）、客户端单入口模块 ID 重写与热挂载重启引导、运行时五维能力自适应及平台 `P-CHECK-1~6` / 十条红线合规矩阵 |
 | 2026-12-02 | `0.5.0-rc.3` | 统一数字员工与工作空间目录语义层：预设统一命名为「项目审计专员」，双端工作空间收敛为唯一一级目录 `项目审计专员/`（下含各轮成果目录与 `审计资料/` 原件子目录），并在一体包声明 `dsh.digitalEmployee` 供首页卡片同源联动 |
+| 2026-12-04 | `0.5.0` | 对齐平台底座 V3 生产定版规范：清退过渡字段 `dsh.digitalEmployee`，改为在 `presets/audit-desktop/cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 中内聚声明头像、职责副标题与开场引导词；构建期彻底剥离 PDF.js 内置公网 CDN 回退字面量，通过底座 7 项离线兼容性预检（`7/7 PASS`），同步更新 `31081+` 端口与极简四板块 `/ops` 操作手册 |

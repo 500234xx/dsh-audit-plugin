@@ -10,19 +10,19 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import time
-from urllib.parse import quote
 import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import quote
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
-import httpx
 
 CN_TZ = timezone(timedelta(hours=8))
 MAX_CHECKLIST_BYTES = 20 * 1024 * 1024
@@ -63,8 +63,7 @@ def csv_rows(raw: str) -> list[list[str]]:
     row: list[str] = []
     field: list[str] = []
     in_quote = False
-    if raw.startswith("\ufeff"):
-        raw = raw[1:]
+    raw = raw.removeprefix("\ufeff")
     i = 0
     n = len(raw)
     while i < n:
@@ -331,7 +330,7 @@ class SharedAuditStore:
         p_error = ""
         try:
             p_items = parse_policies(p_raw)
-        except Exception as exc:
+        except (ValueError, HTTPException) as exc:
             p_items = []
             p_error = str(exc)
         digest = sha256_text(p_raw + "\0" + c_raw)
@@ -475,7 +474,7 @@ class SharedAuditStore:
             raise HTTPException(status_code=400, detail="事项库文件为空或超过 20MB 上限")
         clean_file = sanitize_filename(file_name, "标准事项库.xlsx")
         lower = clean_file.lower()
-        if not (lower.endswith(".xlsx") or lower.endswith(".xls")):
+        if not lower.endswith((".xlsx", ".xls")):
             raise HTTPException(status_code=400, detail="公共事项库模板须为 .xlsx 或 .xls 文件")
         is_zip = content[:4] == ZIP_MAGIC
         is_ole = content[:8] == OLE2_MAGIC

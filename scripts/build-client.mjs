@@ -73,8 +73,11 @@ const output=await build({absWorkingDir:root,entryPoints:['src/client/client.js'
 const graphs=[output.metafile,nativeOutput.metafile,...workerGraphs];
 const external=graphs.flatMap(graph=>Object.values(graph.outputs).flatMap(out=>out.imports)).filter(item=>item.external&&!item.path.startsWith('data:'));
 if(external.length)throw new Error('Unexpected external dependency: '+JSON.stringify(external));
-const css=[...output.outputFiles,...nativeOutput.outputFiles].filter(file=>file.path.endsWith('.css')).map(file=>file.text).join('\n'),js=output.outputFiles.find(file=>file.path.endsWith('.js')).text;
-const nativeSource=nativeOutput.outputFiles.find(file=>file.path.endsWith('.mjs')).text;
+const css=[...output.outputFiles,...nativeOutput.outputFiles].filter(file=>file.path.endsWith('.css')).map(file=>file.text).join('\n');
+const scrubCdnFallback=src=>src.replaceAll('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/','./offline-pdfjs-disabled/');
+const js=scrubCdnFallback(output.outputFiles.find(file=>file.path.endsWith('.js')).text);
+const nativeSource=scrubCdnFallback(nativeOutput.outputFiles.find(file=>file.path.endsWith('.mjs')).text);
+if(js.includes('cdnjs.cloudflare.com')||nativeSource.includes('cdnjs.cloudflare.com'))throw new Error('Public CDN fallback URL remained in bundled client');
 const nativeGzBase64=gzipSync(Buffer.from(nativeSource,'utf8'),{level:9}).toString('base64');
 const nativeRegistration=`const __AUDIT_EVIDENCE_RENDERERS_FACTORY__=require=>{let pending;return {load(){if(!pending)pending=(async()=>{const name='@dsh-audit/evidence-runtime/'+crypto.randomUUID(),key=Symbol.for(name);globalThis[key]={React:require('react'),ReactDOM:require('react-dom'),primitives:require('@deepseek-ai/dsh-client-ui-primitives')};const bin=atob(${JSON.stringify(nativeGzBase64)}),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);const source=(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()).replaceAll('__AUDIT_NATIVE_RUNTIME__',name),url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));try{return await import(url);}finally{URL.revokeObjectURL(url);delete globalThis[key];}})().catch(error=>{pending=undefined;throw error;});return pending;}};};`;
 await mkdir(path.join(root,'lib'),{recursive:true});
