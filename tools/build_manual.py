@@ -1,18 +1,18 @@
 """同源生成《审计智能体操作手册》：
 - 输出路径：docs/manual.md 与 docs/审计智能体操作手册.docx
-- 同时覆盖 DSH 内网多用户平台（渝电光明 Web 工作台）与 DSH Desktop 桌面客户端全流程操作。
+- 同时覆盖 DSH 内网多用户平台（渝电小信 Web 工作台）与 DSH Desktop 桌面客户端全流程操作。
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tools.doc_builder_common import (  # noqa: E402
+from tools.doc_builder_common import (
     add_bullets,
     add_h1,
     add_h2,
@@ -26,8 +26,8 @@ from tools.doc_builder_common import (  # noqa: E402
 OUT_MD = REPO_ROOT / "docs" / "manual.md"
 OUT_DOCX = REPO_ROOT / "docs" / "审计智能体操作手册.docx"
 
-TITLE = "审计智能体操作手册"
-SUBTITLE = "适用环境：渝电光明内网多用户工作台（Web）及 DSH Desktop 客户端 · 版本 0.5.0"
+TITLE = "数字化项目审计智能体操作手册"
+SUBTITLE = "适用环境：渝电小信内网多用户工作台（Web）及 DSH Desktop 客户端 · 青衡 2.0 正式版"
 
 SECTIONS: list[dict] = [
     {
@@ -59,6 +59,11 @@ SECTIONS: list[dict] = [
                     "审计管理员集中维护公共标准事项库模板与政策/分类词库；普通审计员只读选用并支持上传本地事项库",
                     "本机独立维护政策依据库、问题三级分类库并选择本地事项库 Excel",
                 ],
+                [
+                    "扫描件 PDF 与 OFD 数电发票识别",
+                    "无原生文字层的扫描件工程结算单/签证单 PDF 与影印版 OFD 自动联动平台开放网关 doc/convert + vision/ocr 提取文字（外部 OCR 未配置时清晰提示改用页图核查）",
+                    "本地 pdfjs + ofdrw-renderer.jar 离线渲染版面并调用 read_image 视觉核查",
+                ],
             ],
         },
     },
@@ -72,7 +77,7 @@ SECTIONS: list[dict] = [
                 "h2": "1. 平台管理员上架与指派审计管理员",
                 "numbered": True,
                 "bullets": [
-                    "进入平台管理后台「应用与能力中心 → 导入标准包」，上传 dsh-web-audit 标准一体包并勾选可见组织部门。",
+                    "进入平台管理后台「运营管控 → 兼容性测试 / 导入标准包」，一键执行 7 项离线兼容性预检并上传 dsh-web-audit 标准一体包，勾选可见组织部门（随包「项目审计专员」将自动同步至统一数字员工目录）。",
                     "返回工作台点击左侧「审计 → 参考库 → 审计管理员」，从平台组织通讯录搜索或按用户名勾选专职维护人员，点击「保存管理员配置」。",
                 ],
             },
@@ -97,10 +102,10 @@ SECTIONS: list[dict] = [
                 "h2": "1. 通过审计工作台页面发起（推荐）",
                 "numbered": True,
                 "bullets": [
-                    "点击左侧「审计 → 发起审计」，填写项目名称（留空则默认采用首个资料包文件名）。",
-                    "选择事项库：在 Web 平台可直接从「公共标准事项库」下拉框选用管理员发布的标准模板，也可点击「事项库 Excel → 选择文件」上传本地表格。",
-                    "选择资料包：点击「资料包 → 选择文件」，选择一个或多个 ZIP / RAR 压缩资料包。",
-                    "事项库与资料包选齐后系统自动冻结本轮范围、上传附件并启动核查；若网络中断，重新进入发起页可按提示补选未完成附件并点击「继续上传并开始」，不会重复建单。",
+                    "点击左侧「审计 → 发起审计」，填写项目名称（留空则默认采用首个资料包文件名）。首次体验亦可直接进入「审计历史」点击「加载示范审计样例项目」一键浏览完整证据链与底稿样例。",
+                    "选择审计事项库：在 Web 平台可直接从「公共标准事项库」下拉框选用管理员发布的标准模板，也可点击「审计事项库」卡片中的「从本地选择」或「从个人资料库选择」载入 .xlsx / .xls 表格。",
+                    "选择送审资料包：点击「送审资料包」卡片中的「从本地选择」或「从个人资料库选择」，可分批多选多个压缩包（.zip / .rar / .7z / .tar.gz）或单据文件（.pdf / .ofd / .docx / .xlsx），并支持在启动前逐项移除调整。",
+                    "确认已选文件数量与大小摘要无误后，点击「开始智能取证核查」按钮冻结本轮范围、上传附件并启动核查；若网络中断，重新进入发起页可按提示补选未完成附件并点击「继续上传并开始」，不会重复建单。",
                 ],
             },
             {

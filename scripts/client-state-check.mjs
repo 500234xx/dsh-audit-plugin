@@ -5,10 +5,11 @@
 import assert from 'node:assert/strict';
 import {
   createInitialState, defaultStart, taskOpenPatch, clearTaskPatch,
-  navigatedPatch, canAutoStart, startPatch,
+  navigatedPatch, canStartAudit, startPatch,
 } from '../src/client/state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from '../src/client/errors.js';
-import { hostApiUrl, sharedApiUrl, isWebSubpathMode, userSubpathPrefix } from '../src/client/urls.js';
+import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, userSubpathPrefix } from '../src/client/urls.js';
+import { isAllowedLibraryFile, formatFileBytes, mergeStagedFiles, normalizeLibraryNodes } from '../src/client/library-picker.js';
 
 const state = createInitialState();
 for (const field of ['page', 'sessionId', 'run', 'result', 'preview', 'error', 'syncError', 'busy', 'busyId', 'deleteTask', 'deleteError', 'nativeSessionError', 'wordVersion', 'start']) {
@@ -27,16 +28,16 @@ const cleared = clearTaskPatch('references');
 assert.equal(cleared.page, 'references'); assert.equal(cleared.sessionId, null); assert.equal(cleared.wordDirty, false);
 
 const navigated = navigatedPatch({ page: 'references', referenceKind: 'policy' });
-assert.equal(navigated.page, 'references'); assert.equal(navigated.preview, null); assert.equal(navigated.error, ''); assert.equal(navigated.notice, '');
+assert.equal(navigated.page, 'references'); assert.equal(navigated.preview, null); assert.equal(navigated.libraryPicker, null); assert.equal(navigated.error, ''); assert.equal(navigated.notice, '');
 assert.equal(navigatedPatch({ page: 'results', view: 'word' }).preview, null, 'task-scoped overlays close on every page/view switch');
 
 const files = { name: '事项库.xlsx' }, pack = { name: '资料.zip' };
-assert.equal(canAutoStart({ ...state.start }), false);
-assert.equal(canAutoStart({ ...state.start, library: files }), false);
-assert.equal(canAutoStart({ ...state.start, library: files, packages: [pack] }), true);
-assert.equal(canAutoStart({ ...state.start, library: files, packages: [pack], started: true }), false);
-assert.equal(canAutoStart({ ...state.start, library: files, packages: [pack], attempt: { sessionId: 'x' } }), false);
-assert.equal(canAutoStart({ ...state.start, library: files, packages: [pack], started: true, attempt: null }), false, 'a started attempt never auto-restarts');
+assert.equal(canStartAudit({ ...state.start }), false);
+assert.equal(canStartAudit({ ...state.start, library: files }), false);
+assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack] }), true);
+assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack], started: true }), false);
+assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack], attempt: { sessionId: 'x' } }), false);
+assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack], started: true, attempt: null }), false, 'a started attempt cannot restart without explicit reset');
 
 const model = { provider: 'intranet', model: 'ark' };
 const defaults = defaultStart({ ...state, start: { ...state.start, model } });
@@ -45,11 +46,14 @@ const patched = startPatch(state, { name: '项目' });
 assert.equal(patched.start.name, '项目'); assert.equal(state.start.name, '', 'startPatch is pure');
 
 assert.equal(describeError(new Error('boom')), 'boom'); assert.equal(describeError('raw'), 'raw');
-assert.match(sessionFailure(new Error('sessions.retain: unknown session session-73ac')), /原会话记录已不存在/);
+assert.match(sessionFailure(new Error('sessions.retain: unknown session session-73ac')), /原对话记录已不存在/);
+assert.match(sessionFailure(new Error('sessions.retain: unknown session session-73ac')), /仍可查看审计成果/);
+assert.ok(!sessionFailure(new Error('sessions.retain: unknown session session-73ac')).includes('本机审计成果'));
 assert.ok(!sessionFailure(new Error('sessions.retain: unknown session session-73ac')).includes('session-73ac'));
-assert.match(sessionFailure(new Error('temporary failure')), /原会话暂时不可用.*temporary failure/);
+assert.match(sessionFailure(new Error('temporary failure')), /原对话记录暂时不可用.*temporary failure/);
 assert.match(displayError(Object.assign(new Error('x'), { code: 'NO_WORKSPACE' })), /未绑定项目工作区/);
-assert.match(displayError(Object.assign(new Error('x'), { code: 'SESSION_UNAVAILABLE' })), /原会话记录已不存在/);
+assert.match(displayError(Object.assign(new Error('x'), { code: 'SESSION_UNAVAILABLE' })), /原对话记录已不存在/);
+assert.match(deleteFailure(Object.assign(new Error('x'), { code: 'NATIVE_UNAVAILABLE' })), /对话记录服务暂不可用/);
 assert.equal(displayError(new Error('other')), 'other');
 assert.match(deleteFailure(Object.assign(new Error('x'), { code: 'RUN_WORKSPACE_CONFLICT' })), /工作区记录不一致/);
 assert.match(deleteFailure(new Error('EPERM: operation not permitted')), /文件正被其他程序占用/);
@@ -60,5 +64,25 @@ assert.equal(isWebSubpathMode({ pathname: '/' }), false);
 assert.equal(isWebSubpathMode({ pathname: '/user/zhangsan/workbench' }), true);
 assert.equal(hostApiUrl('data', { pathname: '/' }), '/api/audit-desktop/data');
 assert.equal(hostApiUrl('document', { pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/document');
+assert.equal(demoProjectApiUrl({ pathname: '/' }), '/api/audit-desktop/demo-project');
+assert.equal(demoProjectApiUrl({ pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/demo-project');
+assert.equal(libraryApiUrl('tree', { pathname: '/' }), '/api/dsh-web-library/tree');
+assert.equal(libraryApiUrl('download', { pathname: '/user/zhangsan/' }), '/user/zhangsan/api/dsh-web-library/download');
 assert.equal(sharedApiUrl('bootstrap'), '/services/platform/apps/audit/api/shared/bootstrap');
-console.log(JSON.stringify({ kind: 'client-state', fields: Object.keys(state).length, checks: 29 }));
+
+assert.equal(isAllowedLibraryFile('审计事项表.xlsx', 'checklist'), true);
+assert.equal(isAllowedLibraryFile('送审资料包.zip', 'checklist'), false);
+assert.equal(isAllowedLibraryFile('送审资料包.tar.gz', 'materials'), true);
+assert.equal(isAllowedLibraryFile('数电发票.OFD', 'materials'), true);
+assert.equal(formatFileBytes(512), '512 B');
+assert.equal(formatFileBytes(2048), '2.0 KB');
+assert.deepEqual(
+  mergeStagedFiles([{ name: 'a.zip', size: 10 }, { name: 'b.ofd', size: 20 }], [{ name: 'b.ofd', size: 25 }, { name: 'c.pdf', size: 30 }]),
+  [{ name: 'a.zip', size: 10 }, { name: 'b.ofd', size: 25 }, { name: 'c.pdf', size: 30 }],
+);
+const flatTree = normalizeLibraryNodes({ items: [{ path: '2026审计/事项库.xlsx', size: 120 }, { path: '.trash/废弃.xlsx', size: 50 }] });
+assert.equal(flatTree.length, 1);
+assert.equal(flatTree[0].isDir, true);
+assert.equal(flatTree[0].name, '2026审计');
+assert.equal(flatTree[0].children[0].name, '事项库.xlsx');
+console.log(JSON.stringify({ kind: 'client-state', fields: Object.keys(state).length, checks: 36 }));

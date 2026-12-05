@@ -4,7 +4,7 @@ import type { References } from './references.js';
 
 const HOST_TOKEN_SYMBOL = Symbol.for('dsh.hostHubToken');
 
-function readHostHubToken(): string {
+export function readHostHubToken(): string {
     const holder = globalThis as Record<symbol, unknown>;
     if (typeof holder[HOST_TOKEN_SYMBOL] === 'string' && holder[HOST_TOKEN_SYMBOL]) {
         return holder[HOST_TOKEN_SYMBOL] as string;

@@ -12,6 +12,7 @@ import {EVIDENCE_PREVIEW_INJECT} from '../src/client/evidence-preview.js';
 import * as stateModule from '../src/client/state.js';
 import * as errorModule from '../src/client/errors.js';
 import * as urlsModule from '../src/client/urls.js';
+import * as libraryPickerModule from '../src/client/library-picker.js';
 import {workspaceDisplayTitle} from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 
 // Portable VM handler/contract regression, not DOM, DOCX fidelity or native E2E.
@@ -23,7 +24,7 @@ const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
 for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
-for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';","import { hostApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';","import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';","import { createLibraryPickerModal, formatFileBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
   {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
@@ -43,7 +44,8 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   let activeHook,captured,confirm=true,legacy=false,missingResult=false,exportError=false,promptFailures=0,uploadFailures=0,beginFailures=0,saveError=false,wordLoadFailures=0,newWorkspaceError=false,holdGet,promptAckLoss=false,saveAckLoss=false,navigationProps,auditVisible=true;
   let result=structuredClone(base),live={running:false,pendingSubmissions:[],awaitingFirstTurn:false},nativeSubscriber;
   let nativeList={phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:{id:base.sessionId,running:false}},projectionsBySession:{}};
-  let auditRows,selectModelFailures=0,projectFailures=0;
+  let auditRows=options.auditRows,selectModelFailures=0,projectFailures=0;
+  let libraryFail=Boolean(options.libraryFail),libraryTree=options.libraryTree??{items:[{name:'2026竣工资料',path:'2026竣工资料',type:'directory',children:[{name:'计量事项库.xlsx',path:'2026竣工资料/计量事项库.xlsx',type:'file',size:128},{name:'尾款数电发票.ofd',path:'2026竣工资料/尾款数电发票.ofd',type:'file',size:256},{name:'竣工结算送审包.tar.gz',path:'2026竣工资料/竣工结算送审包.tar.gz',type:'file',size:512},{name:'现场录像.mp4',path:'2026竣工资料/现场录像.mp4',type:'file',size:64}]}]};
   let singleWorkspace=Boolean(options.singleWorkspace),sharedServiceEnabled=Boolean(options.sharedServiceEnabled),sharedBootstrap=options.sharedBootstrap??null;
   let deleteError='',holdDelete,listError='',nativeArchivePanelSwitch=false,activePanel='audit-desktop';
   let modelCatalog=options.modelCatalog??{default:{provider:'audit-intranet',model:'qwen36-27b'},groups:[{id:'audit-intranet',name:'内网',models:[{id:'qwen36-27b',name:'qwen36-27b'}]},{id:'volces',name:'火山引擎',models:[{id:'ark-code-latest',name:'ark-code-latest',reasoning:{defaultEffort:'high',efforts:[{id:'high',name:'高'}]}}]}],failures:[]};
@@ -119,6 +121,19 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
       if(body.fileIndex!==undefined)storage.launch.files[body.fileIndex].receiptId=body.receiptId;
       storage.launch={...storage.launch,...recover(),...(body.model?{model:body.model}:{}),workspacePath:'C:/synthetic',workspaceId:body.workspaceId,prepared:true,revision:storage.launch.revision+1};if(saveAckLoss&&body.fileIndex===0){saveAckLoss=false;throw new Error('合成阶段应答丢失');}return json({launch:storage.launch});
     }
+    if(u.pathname.endsWith('/api/dsh-web-library/tree'))return libraryFail?json({detail:'personal library unavailable'},404):json(libraryTree);
+    if(u.pathname.endsWith('/api/dsh-web-library/download'))return new Response(new Uint8Array([80,75,3,4,9,9]),{status:200,headers:{'content-type':'application/octet-stream'}});
+    if(u.pathname.endsWith('/demo-project')||action==='seedDemo'){
+      const demoSid='demo-yx20-settlement-2026',demoName='营销2.0计量资产数字化改造项目竣工结算审计（示范样例）';
+      const currentRows=auditRows??[{sessionId:result.sessionId,workspace:result.workspace,projectName:result.project.name,recordCount:1,workpaperCount:1,createdAt:'2026-01-01',updatedAt:'2026-05-01',status:'running'}];
+      const existed=currentRows.some(row=>row.sessionId===demoSid);
+      if(!existed){
+        auditRows=[...currentRows,{sessionId:demoSid,workspace:'C:\\synthetic',projectName:demoName,recordCount:5,workpaperCount:2,createdAt:'2026-11-28T09:00:00Z',updatedAt:'2026-11-28T09:05:00Z',status:'completed'}];
+      }
+      result={...structuredClone(base),sessionId:demoSid,project:{...base.project,name:demoName}};
+      run.name=demoName;run.status='completed';
+      return json({sessionId:demoSid,workspacePath:'C:\\synthetic',projectName:demoName,created:!existed,itemCount:5,recordCount:5,workpaperCount:2,files:['审计记录.docx','审计底稿.docx']});
+    }
     if(u.pathname.endsWith('/document')){
       if(options.method==='POST')return saveError?json({error:{message:'合成Word冲突'}},409):json({digest:'saved',edited:true,sourceRevision:result.revision,analysisChanged:false});
       if(wordLoadFailures>0){wordLoadFailures--;return json({error:{message:'合成Word读取失败'}},500);}
@@ -163,7 +178,9 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     }};
   }
   const resolvedUrls=typeof urlsModule!=='undefined'?urlsModule:await import('../src/client/urls.js');
-  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:()=>()=>React.createElement('p',{},'参考库模块独立测试'),__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
+  const resolvedLibraryPicker=typeof libraryPickerModule!=='undefined'?libraryPickerModule:await import('../src/client/library-picker.js');
+  const referencePanelCapture={deps:null,props:null};
+  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:(_R,deps)=>{referencePanelCapture.deps=deps;return props=>{referencePanelCapture.props=props;return React.createElement('p',{},'参考库模块独立测试');};},__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,...resolvedLibraryPicker,File:typeof File==='function'?File:undefined,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
   context.sessions.binding=id=>nativeBindings.get(id);
   const plugin=captured.factory(name=>{
     if(name==='react')return React;
@@ -175,7 +192,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     }
     throw new Error('Unexpected native platform dependency '+name);
   });plugin.apply(context);await settle();
-  return {plugin,requests,navigation,registrations,registrationSpecs,downloads,nativeFileSaves,fileSaveState,editors,previews,tree,settle,button,click,field,run,storage,location,nativeSources:{workspace:workspaceSource,session:sessionSource},
+  return {plugin,requests,navigation,registrations,registrationSpecs,downloads,nativeFileSaves,fileSaveState,editors,previews,referencePanelCapture,tree,settle,button,click,field,run,storage,location,nativeSources:{workspace:workspaceSource,session:sessionSource},
     async open(id=result.sessionId){location.hash='#audit-desktop?session='+encodeURIComponent(id);windowEvents.get('hashchange')();await settle();},
     async poll(){for(const fn of intervals)fn();await settle();},
     set(values){if('beginFailures'in values)beginFailures=values.beginFailures;if('wordLoadFailures'in values)wordLoadFailures=values.wordLoadFailures;if('confirm'in values)confirm=values.confirm;if('legacy'in values)legacy=values.legacy;if('missingResult'in values)missingResult=values.missingResult;if('exportError'in values)exportError=values.exportError;if('saveError'in values)saveError=values.saveError;if('newWorkspaceError'in values)newWorkspaceError=values.newWorkspaceError;if('promptFailures'in values)promptFailures=values.promptFailures;if('uploadFailures'in values)uploadFailures=values.uploadFailures;if('promptAckLoss'in values)promptAckLoss=values.promptAckLoss;if('saveAckLoss'in values)saveAckLoss=values.saveAckLoss;if('holdGet'in values)holdGet=values.holdGet;if(values.result)result=values.result;if(values.live){live=values.live;nativeSubscriber?.();}},
@@ -205,6 +222,7 @@ await check('page audit applies the chosen native model before upload and admiss
   model.props.onChange({target:{value:JSON.stringify(['volces','ark-code-latest'])}});await h.settle();
   const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   const selection=h.requests.find(r=>r.action==='nativeSelectModel'),prompt=h.requests.find(r=>r.action==='nativePrompt');
   assert.ok(selection&&prompt);assert.equal(selection.body.sessionId,prompt.body.sessionId);
   assert.deepEqual({...selection.body,sessionId:undefined},{provider:'volces',model:'ark-code-latest',reasoningEffort:'high',sessionId:undefined});
@@ -215,6 +233,7 @@ await check('page audit applies the chosen native model before upload and admiss
 await check('failed model selection preserves one prepared session and cannot submit silently',async h=>{
   h.failModelSelection();const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.ok(text(h.tree()).includes('合成模型选择失败'));
   assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,0);
   assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,0);
@@ -225,6 +244,7 @@ await check('failed model selection preserves one prepared session and cannot su
 await check('pending model missing from refreshed catalog stays visible and reselectable before admission',async h=>{
   h.set({promptFailures:1});const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   h.setModels({default:{provider:'other',model:'other'},groups:[{id:'other',name:'其他',models:[{id:'other',name:'other'}]}],failures:[]});
   await h.click('参考库');await h.click('发起审计');
   const select=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
@@ -240,6 +260,7 @@ await check('pending model missing from refreshed catalog stays visible and rese
 await check('prepared task can replace a vanished model and retry without duplicating receipts or identity',async h=>{
   h.set({promptFailures:1});const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   h.setModels({default:{provider:'other',model:'other'},groups:[{id:'other',name:'其他',models:[{id:'other',name:'other'}]}],failures:[]});
   await h.click('参考库');await h.click('发起审计');
   const select=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
@@ -273,6 +294,7 @@ await check('native panel navigation preserves the same unsaved audit Word edito
 await check('project name conflict allows correction without reselecting files or duplicating the task',async h=>{
   h.failProjectCreation();const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'已存在的项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.ok(text(h.tree()).includes('同名项目工作区已存在'));
   const first=plain(h.storage.launch),name=h.field('项目名称');
   assert.equal(Boolean(name.props.readOnly||name.props.disabled),false,'An uncreated task must allow name correction');
@@ -286,6 +308,7 @@ await check('project name conflict allows correction without reselecting files o
 await check('project conflict can be resumed in an existing workspace with a newly selected model',async h=>{
   h.failProjectCreation();const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'已有项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   const project=nodes(h.tree(),node=>node.type==='select'&&node.props['aria-label']==='审计项目')[0];assert.ok(project);assert.equal(Boolean(project.props.disabled),false);
   project.props.onChange({target:{value:'ws'}});
   const model=nodes(h.tree(),node=>node.type==='select'&&node.props['aria-label']==='审计模型')[0];assert.equal(Boolean(model.props.disabled),false);model.props.onChange({target:{value:JSON.stringify(['volces','ark-code-latest'])}});await h.settle();
@@ -300,12 +323,13 @@ await check('file selection requires its button and cancelled dialogs retain sel
   const choose=nodes(pickers[0],node=>node.type==='button')[0];assert.ok(choose);assert.equal(choose.props.type,'button');await choose.props.onClick();
   assert.equal(h.requests.filter(row=>row.action==='nativeFileDialog').length,1);
   input.props.onChange({target:{files:[{name:'选中的事项.xlsx',size:10}]}});await h.settle();
-  h.field('事项库 Excel').props.onChange({target:{files:[]}});await h.settle();
+  h.field('审计事项库').props.onChange({target:{files:[]}});await h.settle();
   assert.ok(text(h.tree()).includes('选中的事项.xlsx'),'Cancelling selection must not clear the prior file');assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,0);
 });
 await check('reopened project conflict permits rename and original file reselection before one submission',async h=>{
   h.failProjectCreation();const files=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   files[0].props.onChange({target:{files:[{name:'原事项.xlsx',size:10}]}});files[1].props.onChange({target:{files:[{name:'原资料.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   const first=plain(h.storage.launch),fresh=await harness(h.storage);
   try{
     const name=fresh.field('项目名称');assert.equal(name.props.readOnly,false);name.props.onChange({target:{value:'重开后更正名称'}});await fresh.settle();
@@ -320,6 +344,7 @@ await check('reopened project conflict permits rename and original file reselect
 await check('bound upload recovery keeps project fixed and offers only the missing attachment',async h=>{
   h.set({uploadFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'原资料.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.equal(h.field('项目名称').props.readOnly,true);
   const pickers=nodes(h.tree(),node=>node.props.className==='ad-file-picker');assert.equal(pickers.length,2);
   assert.equal(nodes(pickers[0],node=>node.type==='input')[0].props.disabled,true);
@@ -328,6 +353,7 @@ await check('bound upload recovery keeps project fixed and offers only the missi
 await check('host restart restores original pending identity and requires original file reselection',async h=>{
   h.set({promptFailures:1});let inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   const first=h.requests.find(request=>request.action==='nativePrompt').body;h.storage.receipts.clear();
   const fresh=await harness(h.storage);try{
     assert.ok(text(fresh.tree()).includes('请补选原文件'));assert.ok(fresh.field('补选 事项库.xlsx'));assert.equal(fresh.requests.filter(row=>row.action==='nativePrompt'||row.action==='nativeSession').length,0,'启动恢复只核对事实，不自动提交');
@@ -339,10 +365,11 @@ await check('host restart restores original pending identity and requires origin
 await check('missing native conversation is recreated for the same staged task and lost receipts are re-requested',async h=>{
   h.set({promptFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   const first=h.requests.find(request=>request.action==='nativePrompt').body,launch=plain(h.storage.launch);
   h.storage.receipts.clear();h.storage.sessionAvailable=false;
   const fresh=await harness(h.storage);try{
-    assert.ok(text(fresh.tree()).includes('原会话记录已不存在'),'恢复时必须说明原生会话缺失');
+    assert.ok(text(fresh.tree()).includes('原对话记录已不存在'),'恢复时必须说明对话记录缺失');
     assert.ok(fresh.field('补选 事项库.xlsx'));assert.ok(fresh.field('补选 真实项目.zip'));
     fresh.field('补选 事项库.xlsx').props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});
     fresh.field('补选 真实项目.zip').props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await fresh.settle();
@@ -360,24 +387,28 @@ await check('missing native conversation is recreated for the same staged task a
 await check('lost prompt acknowledgement recovers native admission without a second model submission',async h=>{
   h.set({promptAckLoss:true});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.ok(text(h.tree()).includes('合成提交应答丢失'));await h.click('继续上传并开始');
   assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);assert.equal(h.requests.filter(row=>row.action==='nativeUpload').length,2);assert.ok(text(h.tree()).includes('上传完成，审计任务已提交'));
 });
 await check('lost persisted stage acknowledgement refreshes revision and preserves already uploaded receipt',async h=>{
   h.set({saveAckLoss:true});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.ok(text(h.tree()).includes('合成阶段应答丢失'));await h.click('继续上传并开始');
   assert.equal(h.requests.filter(row=>row.action==='nativeUpload'&&row.body.name==='事项库.xlsx').length,1);assert.equal(h.requests.filter(row=>row.action==='nativeSession').length,1);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
 });
 await check('abandoning failed preparation permits a new project while retaining native originals',async h=>{
   h.set({uploadFailures:1});let inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   const oldId=h.storage.launch.sessionId;await h.click('放弃本次准备');assert.equal(h.storage.launch,null);assert.ok(h.storage.receipts.has('receipt-事项库.xlsx'));assert.equal(h.requests.filter(row=>row.action==='nativeArchive'||row.action==='nativePrompt').length,0);
   h.field('项目名称').props.onChange({target:{value:'另一个正确项目'}});inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.notEqual(h.storage.launch.sessionId,oldId);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
 });
 await check('accepted preparation permits a second independent task without changing the first request',async h=>{
-  const start=async()=>{const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();};
+  const start=async()=>{const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();await h.click('开始智能取证核查');};
   await start();const first=plain(h.requests.find(row=>row.action==='nativePrompt').body);await h.click('发起审计');h.field('项目名称').props.onChange({target:{value:'第二个独立项目'}});await start();
   const prompts=h.requests.filter(row=>row.action==='nativePrompt');assert.equal(prompts.length,2);assert.notEqual(prompts[1].body.sessionId,first.sessionId);assert.notEqual(prompts[1].body.requestId,first.requestId);assert.equal(h.storage.accepted.has(first.requestId),true);
 });
@@ -443,7 +474,7 @@ await check('single audit entry with native services and preserved tool renderin
   await h.click('参考库');assert.ok(text(h.tree()).includes('参考库模块独立测试'));
 });
 await check('old results remain readable/exportable when native session and run are absent',async h=>{
-  h.set({legacy:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('原会话记录已不存在'));assert.ok(text(h.tree()).includes('仍可查看本机审计成果'));assert.ok(h.button('导出Word'));assert.ok(h.editors.length);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);await h.click('审计过程');assert.ok(text(h.tree()).includes('等待读取上传的事项库 Excel。'));
+  h.set({legacy:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('原对话记录已不存在'));assert.ok(text(h.tree()).includes('仍可查看审计成果'));assert.ok(h.button('导出Word'));assert.ok(h.editors.length);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);await h.click('审计过程');assert.ok(text(h.tree()).includes('等待读取上传的事项库 Excel。'));
 });
 await check('new unregistered run shows preparation without false missing-result error',async h=>{
   h.set({missingResult:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('审计记录保存后'));assert.ok(!text(h.tree()).includes('尚无记录'));
@@ -530,8 +561,8 @@ await check('late polling response cannot replace a newly selected project',asyn
   const next={...structuredClone(base),sessionId:'session/乙',project:{...base.project,name:'新项目乙'}};h.set({result:next});await h.open(next.sessionId);release();await h.settle();
   const main=nodes(h.tree(),node=>node.type==='main')[0];assert.match(main.props['aria-label'],/新项目乙/);assert.equal(h.requests.filter(request=>request.action==='get').at(-1).url.includes('session=session%2F%E4%B9%99'),true);
 });
-await check('automatic native start and retry keep one session, receipts and requestId',async h=>{
-  h.set({promptFailures:1});let inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();assert.ok(h.button('继续上传并开始'));await h.click('继续上传并开始');
+await check('explicit native start and retry keep one session, receipts and requestId',async h=>{
+  h.set({promptFailures:1});let inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();await h.click('开始智能取证核查');assert.ok(h.button('继续上传并开始'));await h.click('继续上传并开始');
   assert.equal(h.requests.filter(r=>r.action==='nativeWorkspace').length,1);assert.equal(h.requests.filter(r=>r.action==='nativeSession').length,1);assert.equal(h.requests.find(r=>r.action==='nativeSession').body.agentPreset,'audit-desktop');assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,2);const prompts=h.requests.filter(r=>r.action==='nativePrompt');assert.equal(prompts.length,2);assert.equal(prompts[0].body.requestId,prompts[1].body.requestId);assert.equal(prompts[1].body.mode,'queue');assert.deepEqual(prompts[1].body.content.filter(p=>p.type==='file'),[{type:'file',receiptId:'receipt-事项库.xlsx'},{type:'file',receiptId:'receipt-真实项目.zip'}]);assert.ok(text(h.tree()).includes('上传完成，审计任务已提交'));
 });
 await check('audit navigation belongs to its own panel and preserves native workspace browsing',async h=>{
@@ -650,6 +681,7 @@ await check('same round retains Word type when its task opens native chat',async
 await check('failed startup survives leaving the form and reuses uploaded receipts session and requestId',async h=>{
   h.set({promptFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   const first=h.requests.find(request=>request.action==='nativePrompt');assert.ok(first);
   await h.click('参考库');await h.click('发起审计');assert.ok(h.button('继续上传并开始'));await h.click('继续上传并开始');
   assert.equal(h.requests.filter(request=>request.action==='nativeSession').length,1);assert.equal(h.requests.filter(request=>request.action==='nativeUpload').length,2);
@@ -659,6 +691,7 @@ await check('failed startup survives leaving the form and reuses uploaded receip
 await check('partial upload retries only missing files after form remount and does not hide the failed step',async h=>{
   h.set({uploadFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.ok(text(h.tree()).includes('合成上传失败'));assert.equal(nodes(h.tree(),node=>node.type==='button'&&text(node)==='重新读取').length,1,'错误只在主区显示一次');
   await h.click('参考库');await h.click('发起审计');assert.ok(text(h.tree()).includes('已上传 1/2 个文件'));
   await h.click('继续上传并开始');
@@ -760,6 +793,7 @@ await check('evidence preview closes when the user leaves the task view',async h
 await check('a failed preparation is not retried merely by remounting the start page',async h=>{
   h.set({beginFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.ok(text(h.tree()).includes('合成准备冲突'));assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,1);
   await h.click('参考库');await h.click('发起审计');
   assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,1,'remount must not auto-retry a user-triggered failure');
@@ -779,15 +813,36 @@ await check('a failed Word reload does not loop on the same revision and an expl
 await check('a failed preparation keeps an explicit start affordance instead of stranding the form',async h=>{
   h.set({beginFailures:1});const inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
+  await h.click('开始智能取证核查');
   assert.ok(text(h.tree()).includes('合成准备冲突'));assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,1);
-  const start=h.button('开始审计');assert.equal(start.props.disabled,false,'complete form must remain startable after a failed attempt');
-  await h.click('开始审计');
+  const start=h.button('开始智能取证核查');assert.equal(start.props.disabled,false,'complete form must remain startable after a failed attempt');
+  await h.click('开始智能取证核查');
   assert.equal(h.requests.filter(row=>row.action==='launchBegin').length,2);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
 });
 await check('opening a task asks for one workspace recovery scan and polling never repeats it',async h=>{
   const recoveries=()=>h.requests.filter(row=>row.action==='session'&&String(row.url).includes('recover=1')).length;
   await h.open();assert.equal(recoveries(),1,'the explicit open asks the host to restore the index once');
   await h.poll();await h.poll();assert.equal(recoveries(),1,'six-second polling must not rescan the workspace every tick');
+});
+await check('staged multi-archive selection appends and removes files without premature auto-start',async h=>{
+  const startBtn=()=>h.button('开始智能取证核查');
+  assert.equal(startBtn().props.disabled,true,'未选文件时开始按钮禁用');
+  const libBtns=nodes(h.tree(),n=>n.type==='button'&&text(n)==='从个人资料库选择');
+  assert.equal(libBtns.length,2);
+  assert.ok(libBtns.every(btn=>btn.props.disabled===true&&String(btn.props.title||'').includes('工作台')),'桌面端非子路径环境优雅禁用个人资料库按钮并给出提示');
+  const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
+  inputs[0].props.onChange({target:{files:[{name:'标准事项库.xlsx',size:1024}]}});await h.settle();
+  assert.equal(startBtn().props.disabled,true,'仅选事项库不能开始');
+  inputs[1].props.onChange({target:{files:[{name:'招投标档案.zip',size:2048}]}});await h.settle();
+  assert.equal(h.requests.filter(r=>r.action==='launchBegin'||r.action==='nativePrompt').length,0,'选齐首个资料包不得提前自动启动审计');
+  assert.equal(startBtn().props.disabled,false,'事项库与资料包均就绪后启用开始按钮');
+  inputs[1].props.onChange({target:{files:[{name:'竣工结算单.xlsx',size:512},{name:'尾款发票.ofd',size:512}]}});await h.settle();
+  assert.ok(text(h.tree()).includes('送审资料 3 份'),'二次选择资料包必须累加而非覆盖');
+  await h.click('移除 竣工结算单.xlsx');
+  assert.ok(text(h.tree()).includes('送审资料 2 份'),'单文件移除后保留其余待审资料');
+  await h.click('开始智能取证核查');
+  assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,3,'提交事项库 + 2份保留资料包');
+  assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
 });
 if(!selectedCheck||selectedCheck==='web subpath single-workspace mode prefixes host routes and supports shared checklists'){
   const webStorage={launch:null,accepted:new Set(),receipts:new Set()};
@@ -804,6 +859,7 @@ if(!selectedCheck||selectedCheck==='web subpath single-workspace mode prefixes h
   });
   try{
     assert.ok(h.requests.some(r=>r.url.includes('/user/zhangsan/api/audit-desktop/data')),'Host requests must carry JupyterHub user subpath');
+    assert.ok(h.requests.some(r=>r.url.includes('/user/zhangsan/api/dsh-web-library/tree')),'Personal library availability probe carries JupyterHub user subpath');
     assert.equal(nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计项目').length,0,'单容器工作区模式隐藏工作区下拉');
     assert.equal(nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型').length,0,'单模型内网环境展示只读模型标签');
     assert.ok(text(h.tree()).includes('内网网关 · dsh-default'));
@@ -812,8 +868,10 @@ if(!selectedCheck||selectedCheck==='web subpath single-workspace mode prefixes h
     await sharedSelect.props.onChange({target:{value:'chk_1'}});await h.settle();
     const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
     inputs[1].props.onChange({target:{files:[{name:'2026物资采购资料包.zip',size:20}]}});await h.settle();
+    assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,0,'选用公共事项库与资料包后等待用户点击开始智能取证核查');
+    await h.click('开始智能取证核查');
     const prompt=h.requests.find(r=>r.action==='nativePrompt');
-    assert.ok(prompt,'选用公共标准事项库并选齐资料包后自动启动审计');
+    assert.ok(prompt,'点击开始智能取证核查后启动审计');
     assert.deepEqual(h.requests.find(r=>r.action==='nativeSelectModel').body,{sessionId:prompt.body.sessionId,provider:'intranet',model:'dsh-default'});
     await h.click('审计历史');
     await h.open(base.sessionId);
@@ -825,10 +883,64 @@ if(!selectedCheck||selectedCheck==='web subpath single-workspace mode prefixes h
     checks++;console.log('PASS web subpath single-workspace mode prefixes host routes and supports shared checklists');
   }finally{h.cleanup();}
 }
+if(!selectedCheck||selectedCheck==='personal library picker navigates folders filters files and stages downloads via subpath'){
+  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',singleWorkspace:true});
+  try{
+    await h.click('审计事项库，从个人资料库选择');
+    const dialog=()=>nodes(h.tree(),n=>n.type==='dialog'&&String(n.props.title||'').includes('个人资料库'))[0];
+    assert.ok(dialog(),'打开个人资料库选择弹窗');
+    await h.click('2026竣工资料');
+    assert.ok(text(dialog()).includes('计量事项库.xlsx'),'事项库模式展示 Excel 文件');
+    assert.ok(!text(dialog()).includes('尾款数电发票.ofd'),'事项库模式过滤非 Excel 文件');
+    await h.click('计量事项库.xlsx');
+    await h.click('确认选用');
+    assert.equal(dialog(),undefined,'确认选用后关闭弹窗');
+    assert.ok(h.requests.some(r=>r.url.includes('/user/zhangsan/api/dsh-web-library/download?path=2026')&&r.credentials==='same-origin'),'同源子路径下载事项库字节');
+    await h.click('送审资料包，从个人资料库选择');
+    await h.click('2026竣工资料');
+    assert.ok(!text(dialog()).includes('现场录像.mp4'),'资料包模式过滤不支持的视频后缀');
+    await h.click('尾款数电发票.ofd');
+    await h.click('竣工结算送审包.tar.gz');
+    await h.click('确认选用（2）');
+    assert.ok(text(h.tree()).includes('送审资料 2 份'),'多选个人资料库文件暂存进入待上传列表');
+    await h.click('开始智能取证核查');
+    assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,3,'个人资料库选用的事项库与资料包正常完成上传');
+    assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,1);
+    checks++;console.log('PASS personal library picker navigates folders filters files and stages downloads via subpath');
+  }finally{h.cleanup();}
+  const unreachable=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',singleWorkspace:true,libraryFail:true});
+  try{
+    const libBtn=unreachable.button('审计事项库，从个人资料库选择');
+    assert.equal(libBtn.props.disabled,true,'个人资料库接口不可达时优雅禁用按钮');
+    assert.match(String(libBtn.props.title||''),/不可达/);
+  }finally{unreachable.cleanup();}
+}
+if(!selectedCheck||selectedCheck==='empty and populated audit history seed and open demo sample project idempotently'){
+  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',singleWorkspace:true,auditRows:[]});
+  try{
+    await h.click('审计历史');
+    assert.ok(text(h.tree()).includes('加载示范审计样例项目'),'空审计历史展示显眼的加载示范审计样例项目按钮');
+    assert.ok(text(h.tree()).includes('数电发票(.ofd)验真证据链'),'展示单行价值说明');
+    await h.click('加载示范审计样例项目');
+    const demoPost=h.requests.filter(r=>String(r.url||'').includes('/user/zhangsan/api/audit-desktop/demo-project')&&r.method==='POST');
+    assert.equal(demoPost.length,1,'点击按钮调用子路径 POST /demo-project');
+    assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,0,'示范样例秒级直出不触发大模型消耗');
+    assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,'demo-yx20-settlement-2026','加载完成后自动打开示范项目详情页');
+    assert.equal(text(nodes(h.tree('main'),n=>n.type==='h1')[0]),'审计过程');
+    await h.click('审计历史');
+    assert.ok(h.button('加载示范样例'),'非空审计历史顶栏保留次级加载示范样例入口');
+    await h.click('加载示范样例');
+    assert.equal(h.historyActions().hooks.audit.getSnapshot().list.filter(r=>r.sessionId==='demo-yx20-settlement-2026').length,1,'二次点击不产生重复示范任务');
+    assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,'demo-yx20-settlement-2026');
+    checks++;console.log('PASS empty and populated audit history seed and open demo sample project idempotently');
+  }finally{h.cleanup();}
+}
 if(!selectedCheck||selectedCheck==='pre-restart hot-mounted web client renders one-click workbench restart action'){
   const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',preRestart:true});
   try{
-    assert.ok(text(h.tree()).includes('审计智能体已启用'));
+    assert.ok(text(h.tree()).includes('项目审计专员已启用'));
+    assert.ok(!text(h.tree()).includes('宿主工具集'));
+    assert.ok(!text(h.tree()).includes('工作台实例'));
     await h.click('立即重启工作台启用');
     const restartReq=h.requests.find(r=>r.action==='/services/platform/api/instance/restart');
     assert.ok(restartReq,'Clicking restart posts to platform instance restart endpoint');
@@ -837,6 +949,31 @@ if(!selectedCheck||selectedCheck==='pre-restart hot-mounted web client renders o
     assert.equal(restartReq.headers?.['X-DSH-Source'],'browser');
     assert.equal(h.location.href,'/hub/spawn/zhangsan');
     checks++;console.log('PASS pre-restart hot-mounted web client renders one-click workbench restart action');
+  }finally{h.cleanup();}
+}
+if(!selectedCheck||selectedCheck==='shared mode bootstrap failure keeps reference library read-only without local fallback'){
+  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{
+    pathname:'/user/zhangsan/',
+    singleWorkspace:true,
+    sharedServiceEnabled:true,
+    sharedBootstrap:null,
+  });
+  try{
+    assert.ok(text(h.tree()).includes('公共审计素材同步失败'),'共享模式同步失败必须在顶部提示明确错误');
+    await h.click('参考库');
+    assert.equal(h.referencePanelCapture.props?.canManage,false,'共享模式同步失败必须强制只读，禁止退回本地可编辑');
+    assert.ok(h.referencePanelCapture.props?.exportUrl('policy').startsWith('/services/platform/apps/audit/api/shared/references/export'),'共享模式导出 URL 不得退回本地宿主');
+    const reqCountBefore=h.requests.length;
+    await assert.rejects(
+      ()=>h.referencePanelCapture.deps.api({action:'references',kind:'policy'}),
+      err=>err.message.includes('只读保护'),
+    );
+    await assert.rejects(
+      ()=>h.referencePanelCapture.deps.api('referenceUpsert',{kind:'policy',entry:{},digest:'d'}),
+      err=>err.message.includes('只读保护'),
+    );
+    assert.equal(h.requests.length,reqCountBefore,'共享模式同步失败时绝不回退请求本地宿主参考库接口');
+    checks++;console.log('PASS shared mode bootstrap failure keeps reference library read-only without local fallback');
   }finally{h.cleanup();}
 }
 assert.ok(checks>0,'At least one requested behavior check must execute.');

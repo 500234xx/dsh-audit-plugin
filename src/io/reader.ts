@@ -6,6 +6,7 @@ import { AuditError, existingInside, int, text } from '../core/util.js';
 import { csvRows } from '../core/references.js';
 import { officeConvert, run, scratch, type RuntimePaths } from './process.js';
 import { slides, wordText, workbook } from './ooxml.js';
+import { ocrPageViaOpenGateway } from './open-ocr.js';
 export const SUPPORTED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.gif', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.ofd', '.txt', '.md', '.markdown', '.csv', '.zip', '.rar'] as const;
 export interface ReadOptions {
     mode?: 'text' | 'image';
@@ -256,6 +257,28 @@ export class DocumentReader {
                 str?: string;
                 hasEOL?: boolean;
             }) => v.str === undefined ? '' : v.str + (v.hasEOL ? '\n' : ' ')).join('');
+            if (!raw.trim()) {
+                const ocrText = await ocrPageViaOpenGateway({
+                    filePath: path,
+                    pageNumber: number,
+                    renderPagePng: async () => {
+                        const initial = page.getViewport({ scale: 1 });
+                        const viewport = page.getViewport({ scale: Math.min(2.5, 3200 / Math.max(initial.width, initial.height)) });
+                        const target = canvas.createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+                        await page.render({ canvas: target, canvasContext: target.getContext('2d'), viewport }).promise;
+                        return target.toBuffer('image/png');
+                    },
+                }, signal);
+                if (ocrText && ocrText.trim()) {
+                    return {
+                        ...windowText(ocrText, o, `第${number}页`),
+                        page: number,
+                        pageCount: doc.numPages,
+                        ocrSource: 'open_gateway_vision_ocr',
+                        note: '此页无原生文字层，已通过平台开放网关 vision/ocr 提取扫描文字；印章、签字、勾选或图示请再结合 image 模式与 read_image 核查',
+                    };
+                }
+            }
             return { ...windowText(raw, o, `第${number}页`), page: number, pageCount: doc.numPages, note: raw.trim() ? '文字提取不能证明印章、签字、勾选或图示的内容；相关事项请再读页图' : '此页没有可提取文字，请使用image模式和原生read_image，不能判为缺少资料' };
         }
         finally {
@@ -321,6 +344,23 @@ export class DocumentReader {
             if (o.mode === 'image')
                 return { locator: `OFD第${number}页`, page: number, pageCount: total, imagePath: await this.saveImage(workspace, await readFile(join(output, 'images', basename(fields[3]!)))), note: '请调用原生read_image核查签章或扫描内容；不安装OCR' };
             const raw = await readFile(join(output, basename(fields[4]!)), 'utf8');
+            if (!raw.trim()) {
+                const renderedImageFile = join(output, 'images', basename(fields[3]!));
+                const ocrText = await ocrPageViaOpenGateway({
+                    filePath: path,
+                    pageNumber: number,
+                    renderPagePng: () => readFile(renderedImageFile),
+                }, signal);
+                if (ocrText && ocrText.trim()) {
+                    return {
+                        ...windowText(ocrText, o, `OFD第${number}页`),
+                        page: number,
+                        pageCount: total,
+                        ocrSource: 'open_gateway_vision_ocr',
+                        note: 'OFD此页无原生文字层，已通过平台开放网关 vision/ocr 提取扫描文字；电子签章、印章和版面仍须使用 image 模式与 read_image 核查',
+                    };
+                }
+            }
             return { ...windowText(raw, o, `OFD第${number}页`), page: number, pageCount: total, note: raw.trim() ? 'OFD原生文字；版面、签章和图像需使用image模式' : '无原生文字，请读取页图，不能判为资料缺失' };
         });
     }

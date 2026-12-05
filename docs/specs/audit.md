@@ -1,6 +1,6 @@
 # DSH 审计场景权威规格（Web 与桌面双端同源架构）
 
-> **唯一规格主页**：本文件定义审计智能体在 DSH 内网多用户平台（`dsh-web-intranet`，「渝电光明」）与官方/定制 DSH Desktop 客户端（基准版本 `@deepseek-ai/dsh@0.2.2-rc.2`）上的完整行为契约。底座通用契约见 `dsh-web-intranet/docs/specs/platform.md` 与 `docs/scenario-onboarding.md`。
+> **唯一规格主页**：本文件定义审计智能体在 DSH 内网多用户平台（`dsh-web-intranet`，「渝电小信」）与官方/定制 DSH Desktop 客户端（基准版本 `@deepseek-ai/dsh@0.2.2-rc.2`）上的完整行为契约。底座通用契约见 `dsh-web-intranet/docs/specs/platform.md` 与 `docs/scenario-onboarding.md`。
 
 ---
 
@@ -8,10 +8,10 @@
 
 1. **核心定位**：提供通用对话无法替代的**防幻觉确定性资料核查工作台**——贯通「公共/本地事项库范围冻结 → 原始资料包（ZIP/RAR/PDF/OFD/新旧Office/图片）字节快照隔离 → 逐页/逐行可验证读取回执（Read Receipt） → 逐核查点正反证据挂接与完备性硬校验 → 政策依据与三级问题分类快照匹配 → 标准母版渲染与受控版本锁 Word 成果精修归档」。
 2. **与 DSH 底座的边界切分**：
-   - **底座负责**：统一实名认证（ISC_SSO）、可见部门准入（`/ops → 应用与能力中心 → 业务应用`）、一人一隔离容器与持久卷、唯一逻辑模型网关（`dsh-default`）、个人「资料库」（同源映射 `/home/dsh/工作空间`）、通用离线文档处理运行时（`DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime`：`soffice`、`java`、`7z`）及内网 `verdaccio` 黄金依赖包。
+   - **底座负责**：统一实名认证（ISC_SSO）、可见部门准入（`/ops → 运营管控`）、7 项无副作用离线兼容性预检（`POST /api/admin/catalog/preflight`）、一人一隔离容器与 Golden Profile 极速启动、多节点逻辑模型路由池（`dsh-default`）、个人「资料库」（同源映射 `/home/dsh/工作空间`）、通用离线文档处理运行时（`DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` 与 `/opt/dsh-fonts` 国网公文四体字库）、离线内置 Scalar「服务中心」（含 `POST /api/open/v1/agent/chat` 原生对话网关）及内网 `verdaccio` 黄金依赖包。
    - **本场景负责**：
-     - **实例内核查引擎与工作台 UI**（`lib/plugin.js` + `lib/scope.js` + `lib/client.js`）：运行在每位审计员本人的隔离容器（Web 端）或本机进程（桌面端）内，承载全部敏感被审资料读取、AI 审阅会话与 Word 成果生成；
-     - **轻量公共素材托管服务**（`service/app.py` → 平台 Guardian 自动拉起 `dsh-app-audit` 容器，独占持久化 `/data` 卷）：对标督办场景角色自管范式，由平台管理员在审计场景内任命 **「审计管理员」**，集中维护全员共用的 **「标准审计事项库 Excel 模板、政策法规依据库、问题三级分类库」**。
+     - **实例内核查引擎、工作台 UI 与随包原生数字员工**（`lib/plugin.js` + `lib/scope.js` + `lib/client.js` + `presets/audit-desktop/cordis.patch.yml`）：运行在每位审计员本人的隔离容器（Web 端）或本机进程（桌面端）内，通过原生 `@deepseek-ai/dsh-agent-preset` 声明「项目审计专员」（`audit-desktop`，彻底移除过渡字段 `dsh.digitalEmployee`），承载全部敏感被审资料读取、AI 审阅会话与 Word 成果生成；
+     - **轻量公共素材托管服务**（`service/app.py` → 平台 Guardian 在 `32200~32299` 确定性高端口池自动拉起 `dsh-app-audit` 容器，独占持久化 `/data` 卷并挂载 `/opt/dsh-fonts`）：对标督办场景角色自管范式，由平台管理员在审计场景内任命 **「审计管理员」**，集中维护全员共用的 **「标准审计事项库 Excel 模板、政策法规依据库、问题三级分类库」**。
 
 ---
 
@@ -57,8 +57,9 @@
 | **1. 同源路径解析 (`P-CHECK-3`)** | 客户端统一经 `resolveHostApiUrl(subpath)` 识别当前页面是否位于 JupyterHub `/user/<username>/` 子路径下 | 自动请求 `/user/<username>/api/audit-desktop/*` 及 `/services/platform/apps/audit/api/*` | 自动请求根路径 `/api/audit-desktop/*` |
 | **2. 模型选择自适应** | 读取原生 `ctx.remote.session.modelCatalog()` 统计可用模型总数 | 仅暴露唯一逻辑模型 `intranet / dsh-default` 时，自动默认绑定并展示只读当前模型标识，免人工下拉选择 | 暴露 `≥ 2` 个模型时，完整展示分组模型下拉选择框并在开审前调用 `selectModel` |
 | **3. 专员目录对齐与资料库归档** | 统一以数字员工名 **`项目审计专员/`** 作为工作空间唯一一级落盘目录（实例启动幂等实建） | 自动复用唯一默认工作空间 `/home/dsh/工作空间`（隐藏新建多工作区选择器），成果与底层资料统一落盘于 `资料库 → 项目审计专员/`（严禁裸露 `/home/dsh` 底层路径） | 完整保留「新建审计项目工作区（`~/Documents/审计工作区`）/ 选择已有工作区」，工作区内同样统一归入 `项目审计专员/` |
-| **4. 事项库与参考库双模** | 宿主与前端自动探测公共素材服务连通性（Web 托管模式 vs 本地单机模式） | **发起页**支持「选用公共标准事项库模板」或「上传本地事项库 Excel」二选一；**参考库页**对普通员工只读展示公共标准库，对审计管理员开放公共库维护与专管员设置；开审瞬间冻结快照至个人容器 | 无远程公共服务时，100% 原样使用本机参考库增删改查与本地事项库文件选择 |
+| **4. 事项库与资料包分步暂存及个人资料库选件** | 宿主与前端自动探测公共素材服务与实例个人资料库（`GET ./api/dsh-web-library/tree` & `download`）连通性 | **发起页**支持「选用公共标准事项库模板 / 从本地选择 / 从个人资料库选择」，送审资料包支持多批次增删归档包与单据，选齐后由用户显式点击 **`开始智能取证核查`** 启动；**审计历史**空态及顶栏提供一键 **`加载示范审计样例项目`**（`POST ./api/audit-desktop/demo-project`），5 秒内体验含证据链、`.ofd` 签章核验与真实 Word 底稿导出的完整示范项目 | 无远程公共服务或工作台资料库服务时，自动优雅回退为本机参考库维护与本地文件分步选件，同样支持一键加载本机示范审计样例项目 |
 | **5. Word 成果编辑与导出** | 完整保留页内 `SuperDoc` 受控版本锁编辑器（`ETag / If-Match`、多历史版本切换、分析更新不覆盖人工稿）+ 原生 `fileActions.save` | 页内可直接编辑保存 Word（同步更新 `资料库 → 项目审计专员/<任务目录>/` 下的真实 `.docx`，亦可在资料库用平台 `Univer` 打开），点击「导出 Word」触发浏览器下载 | 页内编辑保存 Word，点击「导出 Word」弹出系统原生另存为对话框并反馈本机保存路径 |
+| **6. 扫描件 PDF 与 `.ofd` 开放网关 OCR 兜底** | 在内网 Web 模式下（存在 `DSH_OPEN_API_URL` 或容器内 `127.0.0.1:18935/api/open/v1`），当单页无原生文字层时自动联动 `doc/convert` 与 `vision/ocr` | 针对纯扫描图片型工程结算单/签证单 PDF 或含影印件的 `.ofd` 数电发票自动提取扫描文字并记录可验证回执；外部 OCR 未配置返回 `503` 时 Fail-Loud 返回清晰中文说明，严禁编造识别结果 | 保持 100% 本地 `pdfjs-dist` 与 `ofdrw-renderer.jar` 原生提取 + `read_image` 视觉核查行为不变，零外部网络请求 |
 
 ---
 
@@ -75,7 +76,7 @@
    - 全面采用 `var(--q-<青衡语义令牌>, var(--dsw-alias-<原生令牌>))` 双兼容 CSS 变量，适配浅色与深色双主题；
    - 文件选择框改用实线边框与表面层级色（彻底清除 `dashed` 虚线边框），零 Emoji 装饰符、零硬编码十六进制或 `rgb()` 色值，100% 通过 `node ../dsh-web-intranet/tools/ui-lint.mjs src/client`。
 4. **双产物标准构建**：
-   - **Web 标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000 }`，内含 `package/lib/*`、`package/assets/*`、`package/presets/*`、`package/cordis.patch.yml` 与 `package/service/app.py`，宿主 npm 依赖经平台内网 `verdaccio` 黄金包解析，整包体积约 `28.8 MB < 50 MB` 上限，包内最大单文件约 `17.0 MB < 20 MB` 上限）；
+   - **Web 原生标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000, "healthz": "/healthz" }`，不含已废止的 `dsh.digitalEmployee` 字段，随包「项目审计专员」元数据直接内聚于 `package/presets/audit-desktop/cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 声明中，构建期剥离第三方库内置 CDN 回退串，100% 通过平台 7 项离线兼容性预检，整包体积约 `28.8 MB < 50 MB` 上限，包内最大单文件约 `17.0 MB < 20 MB` 上限）；
    - **Windows 桌面离线包（`stage:offline` + `pack-plugin-tarball`）**：保持 `@dsh-audit/desktop-plugin` 离线全量捆绑能力不变。
 
 ---
@@ -116,3 +117,6 @@
 | --- | --- | --- |
 | 2026-12-02 | `0.5.0-rc.2` | 确立 Web 与桌面双端一套源码同源架构、场景内「审计管理员」自管公共素材服务（`service/app.py`）、客户端单入口模块 ID 重写与热挂载重启引导、运行时五维能力自适应及平台 `P-CHECK-1~6` / 十条红线合规矩阵 |
 | 2026-12-02 | `0.5.0-rc.3` | 统一数字员工与工作空间目录语义层：预设统一命名为「项目审计专员」，双端工作空间收敛为唯一一级目录 `项目审计专员/`（下含各轮成果目录与 `审计资料/` 原件子目录），并在一体包声明 `dsh.digitalEmployee` 供首页卡片同源联动 |
+| 2026-12-04 | `0.5.0` | 对齐平台底座 V3 生产定版规范：清退过渡字段 `dsh.digitalEmployee`，改为在 `presets/audit-desktop/cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 中内聚声明头像、职责副标题与开场引导词；构建期彻底剥离 PDF.js 内置公网 CDN 回退字面量，通过底座 7 项离线兼容性预检（`7/7 PASS`），同步更新 `31081+` 端口与极简四板块 `/ops` 操作手册 |
+| 2026-12-04 | `0.5.1` | 品牌对齐「渝电小信」与青衡 2.0 视觉微光升级；内网 Web 模式新增纯扫描件 PDF 与含影印件 `.ofd` 数电发票联动底座开放网关（`DSH_OPEN_API_URL` / `127.0.0.1:18935/api/open/v1`）`doc/convert` + `vision/ocr` 文字提取兜底（外部 OCR `503` 未配置时 Fail-Loud 返回清晰中文说明，Windows 桌面独立版保持离线 `ofdrw-renderer.jar` 契约 100% 不变） |
+| 2026-12-05 | `0.5.1` | 新增一键「加载示范审计样例项目」（`POST /api/audit-desktop/demo-project`，在个人隔离工作区内确定性生成《营销2.0计量资产数字化改造项目竣工结算审计（示范样例）》全套原件、读取回执、正反证据链与可导出 `审计记录.docx`/`审计底稿.docx`）；`发起审计` 改为显式分步选件 + **`开始智能取证核查`** 主按钮，并支持 **`从个人资料库选择`**（同源联动 `./api/dsh-web-library/tree` 与 `download`） |

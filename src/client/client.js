@@ -7,9 +7,10 @@ import { createAuditProcess } from './audit-process.js';
 import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';
 import { createAuditTaskDelete } from './audit-task-delete.js';
 import { createAuditTaskActions } from './audit-task-actions.js';
-import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canAutoStart, startPatch } from './state.js';
+import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';
-import { hostApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
+import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
+import { createLibraryPickerModal, formatFileBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 import './audit-ui.css';
 /** One audit page. DSH owns native workspaces, sessions, uploads, execution and original previews. */
@@ -33,6 +34,8 @@ window.__ModuleLoader__.load({
     const viewContexts=new Map();
     const AuditTaskDelete=createAuditTaskDelete(React,{Modal});
     const AuditTaskActions=createAuditTaskActions(React,ui);
+    const LibraryPickerModal=createLibraryPickerModal(React,{Modal,ui,libraryApiUrl,fetchFn:fetch,getLocation:()=>location});
+    const stripArchiveExtension=value=>String(value||'').replace(/\.(?:tar\.gz|tgz|zip|rar|7z|pdf|ofd|docx?|xlsx?)$/i,'').trim();
     function requestTaskDeletion(run){
       if(state.busy||state.referenceBusy)return;
       if(!run.createdAt){commit({error:'缺少任务开始时间，暂不能删除；请重新读取任务。'});return;}
@@ -56,8 +59,8 @@ window.__ModuleLoader__.load({
         viewContexts.delete(task.sessionId);
         commit({deleteTask:null,deleteError:'',list:state.list.filter(run=>run.sessionId!==task.sessionId),...(state.start.attempt?.sessionId===task.sessionId?{start:startDefaults()}:{}),
           notice:deleted.archived===false
-            ? deleted.sessionPresent===true?'审计任务已删除；原生会话仍存在，但未能归档。':'审计任务已删除；原会话记录已不存在。'
-            :'审计任务已删除；关联会话已归档。'});
+            ? deleted.sessionPresent===true?'审计任务已删除；关联对话记录仍存在，但未能归档。':'审计任务已删除；原对话记录已不存在。'
+            :'审计任务已删除；关联对话记录已归档。'});
         await refresh();
         // Native archiving can reset the main panel when its active conversation is removed.
         ctx.layout.selectPanel(PANEL);
@@ -79,22 +82,7 @@ window.__ModuleLoader__.load({
     }
     const startDefaults=()=>defaultStart(state);
     // Editing a field is a new attempt; a previous action error must not survive it.
-    // `auto` is only passed from an explicit user selection, never from a mount effect.
-    function updateStart(patch,auto=false){commit({...startPatch(state,patch),error:''});if(auto)queueMicrotask(requestAutoStart);}
-    function requestAutoStart(){
-      const s=state.start;
-      if(state.busy||!canAutoStart(s))return;
-      if(s.model&&catalogModel(s.model)){if(s.autoPending)updateStart({autoPending:false});void startAudit();return;}
-      // Files are complete but the catalog is still arriving; remember one pending start.
-      if(modelLoading&&!s.autoPending)updateStart({autoPending:true});
-    }
-    function resumeAutoStart(){
-      const s=state.start;
-      if(!s.autoPending)return;
-      if(state.busy||!canAutoStart(s)){updateStart({autoPending:false});return;}
-      if(s.model&&catalogModel(s.model)){updateStart({autoPending:false});void startAudit();return;}
-      if(!modelLoading)updateStart({autoPending:false});
-    }
+    function updateStart(patch){commit({...startPatch(state,patch),error:''});}
     const canReviseStart=attempt=>!attempt||!(attempt.workspacePath||attempt.workspaceId||attempt.prepared||attempt.sent||attempt.files.some(file=>file.receiptId||file.attachmentId));
     const modelKey=selection=>selection?JSON.stringify([selection.provider,selection.model]):'';
     const catalogModel=selection=>modelCatalog?.groups.find(group=>group.id===selection?.provider)?.models.find(model=>model.id===selection?.model);
@@ -119,16 +107,13 @@ window.__ModuleLoader__.load({
       }catch(error){modelError='模型列表读取失败：'+describe(error);}
       finally{
         modelLoading=false;commit({});
-        // Files may have been chosen before the catalog arrived. Only an explicit
-        // pending selection starts here; a plain remount must not retry a failure.
-        queueMicrotask(resumeAutoStart);
       }
     }
     async function recoverStart(force=false){
       const {launch}=await api({action:'launchRecover'});
       if(!launch||launch.sent||(state.start.attempt&&!force))return;
       const progress=launch.sessionAvailable===false
-        ? '原会话记录已不存在；继续后将创建新的原生会话，请重新选择原附件。'
+        ? '原对话记录已不存在；继续后将创建新的对话记录，请重新选择原附件。'
         : launch.missingFiles.length?'请补选未提交的原附件，继续使用原任务。':'原任务准备状态已恢复；可继续上传并开始。';
       // A manual retry must not discard files the user has already reselected.
       const browserFiles=force?state.start.attempt?.browserFiles||[]:[];
@@ -217,10 +202,35 @@ window.__ModuleLoader__.load({
     async function refreshSharedBootstrap(required = state.sharedServiceEnabled) {
       try {
         const bootstrap = await sharedRequest('bootstrap');
-        commit({ sharedBootstrap: bootstrap });
+        commit({
+          sharedBootstrap: bootstrap,
+          ...(state.syncError.startsWith('公共审计素材同步失败') ? { syncError: '' } : {}),
+        });
       } catch (error) {
         if (!required && error?.status === 404) return;
-        commit({ syncError: '公共审计素材同步失败：' + describe(error) });
+        commit({
+          sharedBootstrap: null,
+          syncError: '公共审计素材同步失败，参考库已保持只读：' + describe(error),
+        });
+      }
+    }
+    async function probePersonalLibrary() {
+      if (!isWebSubpathMode(location)) {
+        commit({ libraryAvailable: false });
+        return false;
+      }
+      try {
+        const response = await fetch(libraryApiUrl('tree', location), {
+          method: 'GET',
+          credentials: 'same-origin',
+          signal: lifetime.signal,
+        });
+        const ok = Boolean(response.ok);
+        commit({ libraryAvailable: ok });
+        return ok;
+      } catch {
+        commit({ libraryAvailable: false });
+        return false;
       }
     }
     async function loadWebEnvironment() {
@@ -233,9 +243,15 @@ window.__ModuleLoader__.load({
       } catch (error) {
         if (error?.code !== 'UNKNOWN_ACTION') commit({ syncError: '工作台环境信息读取失败：' + describe(error) });
       }
-      await refreshSharedBootstrap(sharedEnabled);
+      await Promise.all([
+        refreshSharedBootstrap(sharedEnabled),
+        probePersonalLibrary(),
+      ]);
     }
     async function referenceApi(action, payload, signal) {
+      if (state.sharedServiceEnabled && !state.sharedBootstrap) {
+        throw new Error('公共参考库同步失败，当前已保持只读保护；请点击顶部「重新同步」或联系管理员检查服务状态。');
+      }
       if (!state.sharedBootstrap) return api(action, payload, signal);
       if (typeof action === 'object' && action !== null) {
         if (action.action === 'references') {
@@ -258,7 +274,7 @@ window.__ModuleLoader__.load({
           list: value.items,
           listWarnings: value.warnings || [],
           loaded: true,
-          ...(state.syncError ? { syncError: '' } : {}),
+          ...(state.syncError && !state.syncError.startsWith('公共审计素材同步失败') ? { syncError: '' } : {}),
         });
         if (isWebSubpathMode(location)) {
           if (!environmentLoaded) void loadWebEnvironment();
@@ -299,7 +315,7 @@ window.__ModuleLoader__.load({
         const value = await api({ action: 'get', session: sessionId }).catch(error=>{if(error.code==='NOT_FOUND')return {result:null,warnings:[]};throw error;});
         if (ticket !== requestNumber) return;
         if(!run.run&&!value.result){
-          clearHistorySelection('results','该审计任务在本机已不存在，可能已被删除或清理。');
+          clearHistorySelection('results', isWebSubpathMode(location) ? '该审计任务在当前工作台已不存在，可能已被删除或清理。' : '该审计任务在本机已不存在，可能已被删除或清理。');
           await refresh();
           return;
         }
@@ -324,12 +340,55 @@ window.__ModuleLoader__.load({
     }
     function archived(sessionId){return workspaceSnapshot().archivedSessionIds?.includes(sessionId);}
     function openAuditTask(sessionId){return leaveWith(async()=>{await open(sessionId,true);});}
+    async function loadDemoProject(){
+      if(state.busy||!canLeave())return;
+      let targetSessionId='',createdNew=false,projectName='';
+      const busy=beginBusy('正在加载示范审计样例项目…');
+      commit({error:'',notice:''});
+      try{
+        const response=await fetch(demoProjectApiUrl(location),{
+          method:'POST',
+          credentials:'same-origin',
+          headers:{'Content-Type':'application/json'},
+          body:'{}',
+          signal:lifetime.signal,
+        });
+        const seeded=await response.json();
+        if(!response.ok||seeded?.error){
+          const err=new Error(seeded?.error?.message||`加载示范审计样例失败（${response.status}）`);
+          err.code=seeded?.error?.code;
+          throw err;
+        }
+        targetSessionId=seeded.sessionId;
+        createdNew=Boolean(seeded.created);
+        projectName=seeded.projectName||'示范审计样例项目';
+        if(seeded.workspacePath&&ctx?.remote?.workspace?.create&&ctx?.remote?.session?.create){
+          try{
+            const wsRes=await ctx.remote.workspace.create({path:seeded.workspacePath});
+            const wsId=wsRes?.ok?wsRes.value?.workspace?.workspaceId:undefined;
+            if(wsId&&!sessionSnapshot()?.byId?.[targetSessionId]){
+              await ctx.remote.session.create({sessionId:targetSessionId,workspaceId:wsId,agentPreset:'audit-desktop'});
+            }
+          }catch{}
+        }
+        await refresh();
+      }catch(error){
+        commit({error:displayError(error)});
+        return;
+      }finally{
+        endBusy(busy);
+      }
+      if(targetSessionId){
+        await open(targetSessionId,true);
+        commit({notice:createdNew?`已生成并打开示范样例：${projectName}`:`已打开示范样例：${projectName}`});
+      }
+    }
     function openAuditChat(sessionId){return leaveWith(async()=>{
       try { if(archived(sessionId))await ctx.workspaces.unarchiveSession(sessionId);await ctx.uiWorkspace.openSession(sessionId); }
       catch(error){
         ctx.layout.selectPanel(PANEL);
         const text=describe(error);
-        commit({error:/unknown session|not found|不存在/i.test(text)?'原会话记录已不存在，无法打开；仍可查看本机审计成果。':'审计会话暂时无法打开：'+text});
+        commit({error:/unknown session|not found|不存在/i.test(text)?'原对话记录已不存在，无法打开；仍可查看审计成果。':'审计对话暂时无法打开：'+text});
       }
     });}
     function remoteValue(value){if(!value.ok){const error=new Error(value.error?.message||'DSH操作失败');error.code=value.error?.code;throw error;}return value.value;}
@@ -403,17 +462,31 @@ window.__ModuleLoader__.load({
       return h('button', {type:'button', className:primary ? 'ad-btn ad-primary' : 'ad-btn',
         onClick, disabled:disabled || Boolean(state.busy), title}, Icon ? h(Icon,{size:16}) : null, children);
     }
-    function FilePicker({ label, inputLabel=label, artwork, accept, multiple = false, files, hint, status, disabled, onFiles }) {
+    function FilePicker({ label, inputLabel=label, chooseLabel='从本地选择', artwork, accept, multiple = false, files, hint, status, disabled, onFiles, onOpenLibrary, libraryDisabled=false, libraryTooltip='', onRemoveFile }) {
       const input=React.useRef(null);
       const names = files.map(file => file.name);
+      const summaryText = names.length
+        ? (onRemoveFile ? `已选 ${names.length} 份（${formatFileBytes(files.reduce((sum, f) => sum + (f.size || 0), 0))}）` : names.join('、'))
+        : hint;
       return h('div', {className:'ad-file-picker',role:'group','aria-label':label,'data-selected':Boolean(files.length) || undefined,
         'aria-disabled':disabled, title:names.length ? names.join('\n') : undefined},
         h('input', {ref:input,type:'file',accept,multiple,disabled,hidden:true,tabIndex:-1,'aria-label':inputLabel,
           onChange:event=>{const selected=Array.from(event.target.files||[]);event.target.value='';if(selected.length)onFiles(selected);}}),
         h('span', {className:'ad-picker-art'}, artwork),
         h('span', {className:'ad-picker-copy'}, h('strong',null,label),
-          h('small',null,names.length ? names.join('、') : hint),status?h('small',null,status):null),
-        h('button',{type:'button',className:'ad-btn',disabled,'aria-label':inputLabel+'，选择文件',onClick:()=>input.current?.click()},'选择文件'));
+          h('small',null,summaryText),status?h('small',null,status):null),
+        onOpenLibrary
+          ? h('div',{className:'ad-picker-buttons'},
+            h('button',{type:'button',className:'ad-btn',disabled,'aria-label':inputLabel+'，'+chooseLabel,onClick:()=>input.current?.click()},chooseLabel),
+            h('button',{type:'button',className:'ad-btn',disabled:disabled||libraryDisabled,title:libraryTooltip||'从个人资料库浏览并选择文件','aria-label':inputLabel+'，从个人资料库选择',onClick:onOpenLibrary},'从个人资料库选择'))
+          : h('button',{type:'button',className:'ad-btn',disabled,'aria-label':inputLabel+'，选择文件',onClick:()=>input.current?.click()},'选择文件'),
+        onRemoveFile&&files.length
+          ? h('div',{className:'ad-staged-files'},
+            ...files.map((file,idx)=>h('div',{key:file.name+':'+idx,className:'ad-staged-item'},
+              h('span',{className:'ad-staged-name',title:file.name},file.name),
+              file.size?h('span',{className:'ad-staged-size'},formatFileBytes(file.size)):null,
+              h('button',{type:'button',className:'ad-btn ad-btn-sm',disabled,'aria-label':'移除 '+file.name,onClick:()=>onRemoveFile(idx)},'移除'))))
+          : null);
     }
     const ReferencePanel=createReferencePanel(React,{
       api:referenceApi,
@@ -422,8 +495,7 @@ window.__ModuleLoader__.load({
       onNotice:notice=>commit({notice}),
       onSharedRefresh:()=>void refreshSharedBootstrap(),
       onSelectChecklist:(file,checklistId)=>void leaveWith(()=>{
-        commit({page:'start',...startPatch(state,{library:file,sharedChecklistId:checklistId||''}),error:'',notice:`已选用公共事项库：${file.name}`});
-        queueMicrotask(requestAutoStart);
+        commit({page:'start',...startPatch(state,{library:file,sharedChecklistId:checklistId||''}),error:'',notice:`已选用公共事项库：${file.name}，请继续添加送审资料包后开始核查。`});
       }),
       onEditState:({dirty,busy})=>{if(state.referenceDirty!==dirty||state.referenceBusy!==busy)commit({referenceDirty:dirty,referenceBusy:busy});},
       registerLeaveGuard:guard=>{referenceGuard=guard;return()=>{if(referenceGuard===guard){referenceGuard=undefined;if(state.referenceDirty||state.referenceBusy)commit({referenceDirty:false,referenceBusy:false});}};},
@@ -440,7 +512,7 @@ window.__ModuleLoader__.load({
         const file=typeof File==='function'
           ? new File([bytes],meta.fileName,{type:mediaType||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
           : {name:meta.fileName,size:bytes.byteLength};
-        updateStart({library:file,sharedChecklistId:checklistId},true);
+        updateStart({library:file,sharedChecklistId:checklistId});
       });
     }
     async function startAudit(){return action('准备审计',async()=>{
@@ -464,7 +536,7 @@ window.__ModuleLoader__.load({
       if(!current){
         if(!catalogModel(draft.model))throw new Error(draft.model?'原审计模型已不在当前模型列表中，请重新选择后继续':'请选择审计模型');
         const existing=workspaceSnapshot().items.find(item=>item.workspaceId===draft.target);
-        const title=draft.target==='new' ? draft.name.trim() || draft.packages[0]?.name.replace(/\.(zip|rar)$/i,'').trim() : existing?.title;
+        const title=draft.target==='new' ? draft.name.trim() || stripArchiveExtension(draft.packages[0]?.name) : existing?.title;
         if(!title)throw new Error('请选择审计项目');
         const browserFiles=[draft.library,...draft.packages];
         const {launch}=await api('launchBegin',{title,target:draft.target,model:draft.model,requestId:crypto.randomUUID(),workspacePath:existing?.path,files:browserFiles.map((file,index)=>({name:file.name,bytes:file.size,role:index?'materials':'items'}))});
@@ -496,9 +568,9 @@ window.__ModuleLoader__.load({
       // `prepared` records that the Session was created once, not that it still
       // exists. Recreate the same staged identity when the store definitively lost it.
       if(!current.prepared||current.sessionAvailable===false){
-        if(current.sessionAvailable===false)updateStart({progress:'原会话记录已不存在，正在创建新的原生会话…'});
+        if(current.sessionAvailable===false)updateStart({progress:'原对话记录已不存在，正在创建新的对话记录…'});
         const native=remoteValue(await ctx.remote.session.create({sessionId:current.sessionId,workspaceId:current.workspaceId,agentPreset:'audit-desktop'}));
-        if(native.sessionId!==current.sessionId&&current.sessionAvailable!==false)throw new Error('原生会话身份与待继续任务不一致，请从审计历史核对原任务。');
+        if(native.sessionId!==current.sessionId&&current.sessionAvailable!==false)throw new Error('对话记录身份与待继续任务不一致，请从审计历史核对原任务。');
         if(native.sessionId===current.sessionId)keep({sessionAvailable:true});
       }
       const modelChanged=!current.sent&&selection&&JSON.stringify(selection)!==JSON.stringify(current.model);
@@ -520,6 +592,11 @@ window.__ModuleLoader__.load({
       }
       commit({page:'results',view:'review',start:startDefaults(),notice:'上传完成，审计任务已提交。'});await refresh();await pollSelected();
     });}
+    function stageMaterialFiles(incoming){
+      const merged=mergeStagedFiles(state.start.packages,incoming);
+      const autoName=!state.start.name.trim()&&merged[0]?stripArchiveExtension(merged[0].name):undefined;
+      updateStart({packages:merged,...(autoName?{name:autoName}:{})});
+    }
     function StartAudit(){
       const ws = React.useSyncExternalStore(subscribeWorkspaces,workspaceSnapshot,workspaceSnapshot);
       const { name, target, library, sharedChecklistId, packages, attempt, progress, model } = state.start;
@@ -533,12 +610,26 @@ window.__ModuleLoader__.load({
       const choices = catalogChoices();
       const singleModelReadonly = Boolean(state.singleWorkspace && choices.length === 1 && !modelStale && selection);
       const sharedChecklists = state.sharedBootstrap?.checklists || [];
+      const inWebWorkbench = isWebSubpathMode(location);
+      const libraryDisabled = !inWebWorkbench || state.libraryAvailable === false;
+      const libraryTooltip = !inWebWorkbench
+        ? '当前不在云端工作台环境，请使用“从本地选择”'
+        : state.libraryAvailable === false
+          ? '个人资料库服务暂不可达，请使用“从本地选择”'
+          : '从个人资料库浏览并选用文件';
+      const totalStagedBytes = (library?.size || 0) + packages.reduce((sum, f) => sum + (f.size || 0), 0);
+      const stagedSummary = progress
+        || (library && packages.length
+          ? `已就绪：事项库 1 份（${library.name}）· 送审资料 ${packages.length} 份（合计 ${formatFileBytes(totalStagedBytes)}），确认无误后点击下方按钮开始核查。`
+          : library
+            ? `已选事项库：${library.name}（${formatFileBytes(library.size || 0)}）；请继续添加至少 1 份送审资料包。`
+            : packages.length
+              ? `已选送审资料 ${packages.length} 份（合计 ${formatFileBytes(totalStagedBytes)}）；请继续选择 1 份审计事项库 Excel。`
+              : '请先选择 1 份审计事项库 Excel 与 1 份及以上送审资料包（支持分批添加多个压缩包或单据），确认后点击“开始智能取证核查”。');
       React.useEffect(()=>{void loadModels();},[]);
-      // Auto-start is an event of an explicit user selection (files/model), never a
-      // remount side effect. A resumed attempt always waits for its own button.
       return h('section',{className:'ad-stage ad-start'},
         attempt ? h('div',{className:'ad-resume',role:'status'}, h('strong',null,'待继续：'+attempt.title),
-          h('p',null,attempt.sessionAvailable===false?'原会话记录已不存在；继续后将创建新的原生会话，并需重新选择原附件。'
+          h('p',null,attempt.sessionAvailable===false?'原对话记录已不存在；继续后将创建新的对话记录，并需重新选择原附件。'
             :editable?'项目尚未创建，可修改名称或选择已有项目后继续。':'已上传 '+attempt.files.filter(file=>file.receiptId).length+'/'+attempt.files.length+' 个文件，继续使用原任务。')) : null,
         h('div',{className:'ad-start-fields'},
           state.singleWorkspace
@@ -558,7 +649,7 @@ window.__ModuleLoader__.load({
                 const choice=catalogModel({provider,model:id});if(!choice)return;
                 const selected={provider,model:id};
                 if(choice.reasoning?.defaultEffort)selected.reasoningEffort=choice.reasoning.defaultEffort;
-                updateStart({model:selected},true);
+                updateStart({model:selected});
               }},h('option',{value:'',disabled:true},modelLoading?'正在读取模型…':modelStale?'原模型已不可用，请重新选择':'请选择模型'),
                 modelStale?h('option',{value:modelKey(selection),disabled:true},selection.provider+' / '+selection.model+'（原模型已不可用）'):null,
                 ...(modelCatalog?.groups || []).map(group=>h('optgroup',{key:group.id,label:group.name},...group.models.map(choice=>
@@ -568,14 +659,14 @@ window.__ModuleLoader__.load({
             onChange:event=>{if(editable)updateStart({name:event.target.value});}})) : null,
         !attempt && sharedChecklists.length ? h('label',{className:'ad-field'},h('span',null,'公共标准事项库'),
           h('select',{'aria-label':'公共标准事项库',value:sharedChecklistId||'',disabled:locked,onChange:event=>void selectSharedChecklist(event.target.value)},
-            h('option',{value:''},'本地上传事项库 Excel…'),
+            h('option',{value:''},'从本地或个人资料库选择事项库 Excel…'),
             ...sharedChecklists.map(item=>h('option',{key:item.id,value:item.id},`${item.name}（${item.fileName}）`)))) : null,
         modelError?h('p',{className:'ad-error',role:'alert'},modelError):null,
         modelStale&&!modelLoading?h('p',{className:'ad-warning',role:'status'},'原审计模型已不在当前模型列表中，请重新选择后继续。'):null,
         !modelLoading&&(!modelCatalog?.groups.some(group=>group.models.length)||modelCatalog.failures?.length||modelError)?h(Button,{onClick:loadModels},'刷新模型列表'):null,
         h('div',{className:'ad-file-pickers'},...(attempt?attempt.files.map((file,index)=>h(FilePicker,{
-          key:index,label:file.role==='items'?'事项库 Excel':'资料包',inputLabel:'补选 '+file.name,artwork:file.role==='items'?h(ui.FileTypeIcon,{kind:'excel',size:26}):h(ui.IconArchiveOutlineRegular,{size:23}),
-          accept:file.role==='items'?'.xlsx,.xls':'.zip,.rar',disabled:Boolean(state.busy||file.receiptId),
+          key:index,label:file.role==='items'?'审计事项库':'送审资料包',inputLabel:'补选 '+file.name,artwork:file.role==='items'?h(ui.FileTypeIcon,{kind:'excel',size:26}):h(ui.IconArchiveOutlineRegular,{size:23}),
+          accept:file.role==='items'?'.xlsx,.xls':MATERIALS_EXTENSIONS.join(','),disabled:Boolean(state.busy||file.receiptId),
           files:[attempt.browserFiles[index]||file],status:file.receiptId?'已上传':attempt.browserFiles[index]?'已选择':'请补选原文件',
           onFiles:files=>{const selected=files[0];if(!selected)return;
             if(selected.name!==file.name||selected.size!==file.bytes){commit({error:'请选择原文件：'+file.name});return;}
@@ -583,16 +674,23 @@ window.__ModuleLoader__.load({
             updateStart({attempt:{...attempt,browserFiles}});
           },
         })):[
-          h(FilePicker,{label:'事项库 Excel',artwork:h(ui.FileTypeIcon,{kind:'excel',size:26}),accept:'.xlsx,.xls',disabled:locked,
-            files:library?[library]:[],hint:sharedChecklistId?'已选用公共标准事项库模板，也可改选本地文件':'选择 XLSX 或 XLS 文件',
+          h(FilePicker,{label:'审计事项库',artwork:h(ui.FileTypeIcon,{kind:'excel',size:26}),accept:'.xlsx,.xls',disabled:locked,
+            files:library?[library]:[],hint:sharedChecklistId?'已选用公共标准事项库模板，也可改选本地或资料库文件':'支持 .xlsx / .xls 审计事项表',
             status:sharedChecklistId?'来自公共标准事项库':undefined,
-            onFiles:files=>updateStart({library:files[0]||null,sharedChecklistId:''},true)}),
-          h(FilePicker,{label:'资料包',artwork:h(ui.IconArchiveOutlineRegular,{size:23}),accept:'.zip,.rar',multiple:true,disabled:locked,
-            files:packages,hint:'选择 ZIP 或 RAR，可多选',onFiles:files=>{
-              updateStart({packages:files,...(!name.trim()&&files[0]?{name:files[0].name.replace(/\.(zip|rar)$/i,'')}:{})},true);
-            }})])),
-        progress || !attempt ? h('p',{className:'ad-start-status',role:'status','aria-live':'polite'},progress||'事项库和资料包选齐后自动开始审计。') : null,
-        !attempt&&library&&packages.length?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:Boolean(state.busy)||!catalogModel(model)},'开始审计'),h(Button,{onClick:()=>updateStart({library:null,sharedChecklistId:'',packages:[]})},'清空选择')):null,
+            onFiles:files=>updateStart({library:files[0]||null,sharedChecklistId:''}),
+            onOpenLibrary:()=>commit({libraryPicker:{mode:'checklist'}}),
+            libraryDisabled,libraryTooltip,
+            onRemoveFile:()=>updateStart({library:null,sharedChecklistId:''})}),
+          h(FilePicker,{label:'送审资料包',artwork:h(ui.IconArchiveOutlineRegular,{size:23}),accept:MATERIALS_EXTENSIONS.join(','),multiple:true,disabled:locked,
+            files:packages,hint:'支持 .zip / .rar / .7z / .pdf / .ofd / .docx / .xlsx，可多选累加',
+            onFiles:stageMaterialFiles,
+            onOpenLibrary:()=>commit({libraryPicker:{mode:'materials'}}),
+            libraryDisabled,libraryTooltip,
+            onRemoveFile:idx=>updateStart({packages:packages.filter((_,i)=>i!==idx)})})])),
+        progress || !attempt ? h('p',{className:'ad-start-status',role:'status','aria-live':'polite'},stagedSummary) : null,
+        !attempt?h('div',{className:'ad-actions'},
+          h(Button,{onClick:startAudit,primary:true,disabled:Boolean(state.busy)||!canStartAudit(state.start)||!catalogModel(model)},'开始智能取证核查'),
+          library||packages.length?h(Button,{onClick:()=>updateStart({library:null,sharedChecklistId:'',packages:[]}),disabled:Boolean(state.busy)},'清空选择'):null):null,
         attempt&&!attempt.sent?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:attempt.files.some((file,index)=>!file.receiptId&&!attempt.browserFiles[index])},'继续上传并开始'),h(Button,{onClick:abandonStart},'放弃本次准备')):null);
     }
     function WordEditor({sessionId,kind}){
@@ -696,18 +794,31 @@ window.__ModuleLoader__.load({
       const viewTitle=s.page==='start'?'发起审计':s.page==='references'?(referenceTitles[s.referenceKind]||'参考库'):!s.sessionId?'审计历史':s.view==='word'?'审计成果':'审计过程';
       const taskPage=s.page==='results' && Boolean(s.sessionId);
       const accessibleTitle=taskPage ? [viewTitle,title,startedAt ? new Date(startedAt).toLocaleString() : ''].filter(Boolean).join(' · ') : viewTitle;
-      const canManageReferences = s.sharedBootstrap ? Boolean(s.sharedBootstrap.user?.canManage) : true;
-      const referenceExportUrl = kind => s.sharedBootstrap
+      const canManageReferences = s.sharedServiceEnabled
+        ? Boolean(s.sharedBootstrap?.user?.canManage)
+        : (s.sharedBootstrap ? Boolean(s.sharedBootstrap.user?.canManage) : true);
+      const referenceExportUrl = kind => (s.sharedServiceEnabled || s.sharedBootstrap)
         ? sharedApiUrl('references/export?' + new URLSearchParams({ kind }))
         : hostApiUrl('data', location) + '?' + new URLSearchParams({ action: 'referenceExport', kind });
+      const referencePanelKey = s.sharedServiceEnabled
+        ? (s.sharedBootstrap ? 'shared-ready' : 'shared-unavailable')
+        : 'local';
+      const hasHistoryRuns = navigation.some(project => project.runs.length);
+      const historyOverview = s.page === 'results' && !s.sessionId;
       return h('div',{className:'ad-workbench'},
         h(AuditSidebar,{useAudit:select=>select(s),useWorkspaces:select=>select(ws),useSessions:select=>select(catalog),...navigationActions()}),
         h('main',{className:'audit-desktop','aria-label':accessibleTitle},
-        taskPage ? h('h1',{className:'ad-sr-only'},viewTitle) : h('header',{className:'ad-top'},h('h1',null,viewTitle)),
+        taskPage
+          ? h('h1',{className:'ad-sr-only'},viewTitle)
+          : h('header',{className:'ad-top'},
+            h('h1',null,viewTitle),
+            historyOverview&&hasHistoryRuns
+              ? h(Button,{onClick:loadDemoProject,disabled:Boolean(s.busy),title:'加载或打开完整示范审计样例项目'},'加载示范样例')
+              : null),
 
         s.busy||s.notice?h('div',{role:'status',className:'ad-message'},s.busy||s.notice):null,
         s.syncError?h('div',{role:'status',className:'ad-message ad-warning ad-sync'},h('span',null,s.syncError),h(Button,{onClick:()=>action('重新同步',async()=>{await refresh();await pollSelected();})},'重新同步')):null,
-        s.page==='start'?h(StartAudit):s.page==='references'?h('section',{className:'ad-stage'},h(ReferencePanel,{kind:s.referenceKind,canManage:canManageReferences,checklists:s.sharedBootstrap?.checklists||[],exportUrl:referenceExportUrl})):
+        s.page==='start'?h(StartAudit):s.page==='references'?h('section',{className:'ad-stage'},h(ReferencePanel,{key:referencePanelKey,kind:s.referenceKind,canManage:canManageReferences,checklists:s.sharedBootstrap?.checklists||[],exportUrl:referenceExportUrl})):
         h('div',{className:'ad-body'},s.sessionId?h('section',{key:s.sessionId+':'+s.view,className:'ad-stage'+(s.view==='word'?' ad-word-view':'')},h(Progress,{catalog}),
             s.view==='word'?r?h(React.Fragment,null,
               h('div',{className:'ad-word-toolbar'},h('label',{className:'ad-word-choice'},h('span',null,'文稿'),h('select',{'aria-label':'文稿',value:s.wordKind,disabled:Boolean(s.busy),onChange:e=>navigate({wordKind:e.target.value,wordVersion:''})},h('option',{value:'record'},'审计记录'),h('option',{value:'workpaper'},'审计底稿'))),
@@ -716,12 +827,25 @@ window.__ModuleLoader__.load({
               h('p',{className:'ad-muted'},'审计记录保存后，Word初稿会在这里出现。'):
             s.checklists.length?h(React.Fragment,null,...s.checklists.map(checklist=>h(AuditProcess,{key:checklist.path,checklist,result:r,busy:Boolean(s.busy),onEvidence:value=>commit({preview:{...value,sessionId:s.sessionId}})}))):h(AuditProcess,{result:r}),
             s.warnings.length?h('details',{className:'ad-warnings'},h('summary',null,'待核对 '+s.warnings.length),...s.warnings.map((warning,i)=>h('p',{key:i},warning))):null,s.view==='review'?h(ErrorFooter):null):
-          h('section',{className:'ad-stage ad-empty'},h(ui.IconClockOutlineRegular,{size:26}),h('p',null,navigation.some(project=>project.runs.length)?'选择左侧任务查看审计详情。':'还没有审计任务，可从“发起审计”开始。'))),
+          h('section',{className:'ad-stage ad-empty'},
+            h(ui.IconClockOutlineRegular,{size:26}),
+            h('p',null,hasHistoryRuns?'选择左侧任务查看审计详情。':'还没有审计任务，可从“发起审计”开始。'),
+            !hasHistoryRuns?h('div',{className:'ad-empty-demo'},
+              h(Button,{primary:true,onClick:loadDemoProject,disabled:Boolean(s.busy)},'加载示范审计样例项目'),
+              h('p',{className:'ad-empty-caption'},'一键生成含完整取证记录、数电发票(.ofd)验真证据链与可导出底稿的示范项目并自动打开详情。')):null)),
         s.error?h('footer',{role:'alert',className:'ad-error ad-message'},h('span',null,s.error),h('div',{className:'ad-actions'},h(Button,{onClick:()=>action('重新读取',async()=>{
           if(state.page==='start'){await recoverStart(true);await refresh();return;}
           await refresh();await pollSelected();if(state.page==='results'&&state.view==='word'&&!word)commit({wordGeneration:state.wordGeneration+1});
         })},'重新读取'),h(Button,{onClick:()=>commit({error:''})},'关闭'))):null,
         s.preview?h(evidencePreview.EvidencePreviewModal,{...s.preview,SessionProvider,renderSlot,onClose:()=>commit({preview:null})}):null,
+        s.libraryPicker?h(LibraryPickerModal,{
+          mode:s.libraryPicker.mode,
+          onClose:()=>commit({libraryPicker:null}),
+          onSelect:files=>{
+            if(s.libraryPicker.mode==='checklist')updateStart({library:files[0]||null,sharedChecklistId:''});
+            else stageMaterialFiles(files);
+          },
+        }):null,
         s.deleteTask?h(AuditTaskDelete,{task:s.deleteTask,busy:Boolean(s.busy),error:s.deleteError,onClose:()=>commit({deleteTask:null,deleteError:''}),onConfirm:deleteTask}):null));
     }
     function styles(){
@@ -761,8 +885,8 @@ window.__ModuleLoader__.load({
       }
       return h('main', { className: 'audit-desktop' },
         h('section', { className: 'ad-stage ad-empty', 'data-testid': 'pending-restart-audit-desktop' },
-          h('h1', null, '审计智能体已启用'),
-          h('p', null, '当前工作台尚未装载审计宿主工具集，点击下方按钮重启一次工作台实例即可完整启用。'),
+          h('h1', null, '项目审计专员已启用'),
+          h('p', null, '当前工作台尚未装载项目审计专员能力，点击下方按钮重启一次工作台即可完整启用。'),
           restartError ? h('p', { className: 'ad-error', role: 'alert' }, restartError) : null,
           h('div', { className: 'ad-actions' },
             h('button', { type: 'button', className: 'ad-btn ad-primary', disabled: restarting, onClick: restartInstance },
@@ -800,7 +924,7 @@ window.__ModuleLoader__.load({
       const protect=event=>{if(state.wordDirty||referenceState().dirty){event.preventDefault();event.returnValue='';}};
       const follow=()=>{if(!/^#audit-desktop(?:\?|$)/.test(location.hash))return;ctx.layout.selectPanel(PANEL);const id=new URLSearchParams(location.hash.split('?')[1]||'').get('session');if(id&&state.result?.sessionId!==id)void open(id);};
       window.addEventListener('beforeunload',protect);window.addEventListener('hashchange',follow);window.addEventListener('popstate',follow);
-      ctx.effect(()=>{void ctx.sessions.refresh().catch(error=>commit({notice:'原生会话状态暂不可读：'+describe(error)}));void refresh();void recoverStart().catch(error=>commit({syncError:'准备状态暂不可读，请先核对审计历史：'+describe(error)}));
+      ctx.effect(()=>{void ctx.sessions.refresh().catch(error=>commit({notice:'对话记录状态暂不可读：'+describe(error)}));void refresh();void recoverStart().catch(error=>commit({syncError:'准备状态暂不可读，请先核对审计历史：'+describe(error)}));
         const timer=setInterval(()=>{void (async()=>{
           await refresh();
           try{await pollSelected();}

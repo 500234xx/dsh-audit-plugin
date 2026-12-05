@@ -13,10 +13,10 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 from urllib.parse import unquote
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -313,6 +313,17 @@ def check_r5_onboarding_compliance(root: Path) -> list[str]:
         for token in ("dsh-web-audit", "business-app", "serviceName: 'audit'", "port: 8000", "bcprov.jar"):
             if token not in text:
                 errors.append(f"scripts/pack-web.mjs 缺少标准一体包关键契约标识: {token}")
+        if "digitalEmployee" in text:
+            errors.append("scripts/pack-web.mjs 禁止包含已退役过渡字段 dsh.digitalEmployee（须改由原生 cordis.patch.yml 声明）")
+
+    preset_yml = root / "presets" / "audit-desktop" / "cordis.patch.yml"
+    if not preset_yml.is_file():
+        errors.append("presets/audit-desktop/cordis.patch.yml 缺失")
+    else:
+        preset_text = preset_yml.read_text(encoding="utf-8")
+        for token in ("@deepseek-ai/dsh-agent-preset", "id: audit-desktop", "name: 项目审计专员"):
+            if token not in preset_text:
+                errors.append(f"presets/audit-desktop/cordis.patch.yml 缺少原生数字员工关键声明: {token}")
 
     svc_app = root / "service" / "app.py"
     if not svc_app.is_file():
@@ -345,7 +356,7 @@ def _git_last_commit_ts(root: Path, rel_path: str) -> int | None:
         )
         raw = proc.stdout.strip()
         return int(raw) if proc.returncode == 0 and raw.isdigit() else None
-    except Exception:
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
 
 
