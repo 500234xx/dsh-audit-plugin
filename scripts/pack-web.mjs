@@ -143,7 +143,7 @@ try {
     name: 'dsh-web-audit',
     version,
     type: 'module',
-    description: '审计智能体：原件取证核查、共用标准事项库与政策分类库、可编辑审计记录与底稿。',
+    description: '项目审计专员：原件取证核查、共用标准事项库与政策分类库、可编辑审计记录与底稿。',
     exports: pkgRaw.exports,
     dependencies: pkgRaw.dependencies,
     peerDependencies: Object.fromEntries(Object.keys(pkgRaw.peerDependencies || {}).map(k => [k, '*'])),
@@ -160,7 +160,7 @@ try {
         healthz: '/healthz',
       },
       market: {
-        title: '审计智能体',
+        title: '项目审计专员',
         summary: '导入事项库与资料包，逐项取证核查文件内容与签章，在线审阅并导出审计记录与底稿 Word。',
       },
       bundle: pkgRaw.dsh.bundle,

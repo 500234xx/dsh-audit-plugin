@@ -5,8 +5,8 @@
       config:
         id: audit-desktop
         name: 项目审计专员
-        avatar: 稽
-        avatarChar: 稽
+        avatar: 审
+        avatarChar: 审
         roleTitle: 取证审计 · 事项核查与底稿成稿
         description: 上传事项库 Excel 与被审项目资料包（ZIP/RAR），按冻结范围逐页取证核查并生成可编辑《审计记录》《审计底稿》。
         welcomePrompt: 您好，我是项目审计专员。请上传事项库 Excel 与项目资料包（ZIP/RAR），我将逐项取证核查并同步在「资料库 → 项目审计专员」生成可编辑的《审计记录》与《审计底稿》。

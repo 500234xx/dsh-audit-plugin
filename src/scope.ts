@@ -14,7 +14,7 @@ export default class AuditScope extends Service {
         const ctxOf = (exec: ToolExecution): SessionContext => {
             const s = exec.agent?.session;
             if (!s?.header.cwd)
-                throw new AuditError('NO_WORKSPACE', '请在原生DSH中为当前会话选择工作目录');
+                throw new AuditError('NO_WORKSPACE', '请先在工作台为当前对话选择工作目录');
             return { sessionId: s.id, workspace: s.header.cwd };
         };
         const register = (name: string, description: string, parameters: ParameterSchemaSpec, work: (args: Record<string, any>, exec: ToolExecution, currentTurn: () => boolean) => Promise<unknown>, readOnly = true) => {

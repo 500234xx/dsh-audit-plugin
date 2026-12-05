@@ -8,8 +8,9 @@
 /**
  * @typedef {{ provider:string, model:string, reasoningEffort?:string }} ModelSelection
  * @typedef {'policy'|'classification'|'checklists'|'admins'} ReferenceViewKind
+ * @typedef {'checklist'|'materials'} LibraryPickerMode
  * @typedef {{ target:string, name:string, library:File|null, sharedChecklistId:string, packages:File[], model:ModelSelection|null,
- *   attempt:any|null, started:boolean, progress:string, autoPending:boolean }} StartState
+ *   attempt:any|null, started:boolean, progress:string }} StartState
  * @typedef {{ page:'start'|'results'|'references', view:'review'|'word', wordKind:'record'|'workpaper',
  *   wordVersion:string, wordGeneration:number, sessionId:string|null, run:any|null, live:any|null,
  *   stoppingSession:string|null, checklists:any[], checklistWarnings:string[], wordDirty:boolean,
@@ -18,7 +19,8 @@
  *   warnings:string[], exported:any|null, preview:any|null, nativeSessionError:string,
  *   deleteTask:any|null, deleteError:string, referenceKind:ReferenceViewKind,
  *   expandedProjects:Record<string,boolean>, referenceDirty:boolean, referenceBusy:boolean,
- *   singleWorkspace:boolean, sharedServiceEnabled:boolean, sharedBootstrap:any|null, start:StartState }} AuditState
+ *   singleWorkspace:boolean, sharedServiceEnabled:boolean, sharedBootstrap:any|null,
+ *   libraryAvailable:boolean|null, libraryPicker:{ mode:LibraryPickerMode }|null, start:StartState }} AuditState
  */
 
 /** @returns {AuditState} */
@@ -34,13 +36,14 @@ export function createInitialState() {
     referenceKind: 'policy',
     expandedProjects: {}, referenceDirty: false, referenceBusy: false,
     singleWorkspace: false, sharedServiceEnabled: false, sharedBootstrap: null,
-    start: { target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: null, attempt: null, started: false, progress: '', autoPending: false },
+    libraryAvailable: null, libraryPicker: null,
+    start: { target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: null, attempt: null, started: false, progress: '' },
   };
 }
 
 /** @param {AuditState} state @returns {StartState} */
 export function defaultStart(state) {
-  return { target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: state.start.model || null, attempt: null, started: false, progress: '', autoPending: false };
+  return { target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: state.start.model || null, attempt: null, started: false, progress: '' };
 }
 
 /**
@@ -54,7 +57,7 @@ export function taskOpenPatch(sessionId, context) {
   return {
     page: 'results', view: context.view, wordKind: context.wordKind, wordVersion: context.wordVersion || '',
     sessionId, run: null, live: null, result: null, checklists: [], checklistWarnings: [],
-    wordDirty: false, documentMeta: null, nativeSessionError: '', preview: null, error: '', notice: '',
+    wordDirty: false, documentMeta: null, nativeSessionError: '', preview: null, libraryPicker: null, error: '', notice: '',
   };
 }
 
@@ -65,7 +68,7 @@ export function taskOpenPatch(sessionId, context) {
 export function clearTaskPatch(page) {
   return {
     page, sessionId: null, run: null, live: null, result: null, checklists: [], checklistWarnings: [],
-    preview: null, wordVersion: '', exported: null, warnings: [], nativeSessionError: '', wordDirty: false,
+    preview: null, libraryPicker: null, wordVersion: '', exported: null, warnings: [], nativeSessionError: '', wordDirty: false,
   };
 }
 
@@ -74,12 +77,12 @@ export function clearTaskPatch(page) {
  * @param {Record<string, any>} patch
  */
 export function navigatedPatch(patch) {
-  return { ...patch, error: '', notice: '', preview: null };
+  return { ...patch, error: '', notice: '', preview: null, libraryPicker: null };
 }
 
 /** @param {StartState} start */
-export function canAutoStart(start) {
-  return Boolean(!start.started && !start.attempt && start.library && start.packages.length);
+export function canStartAudit(start) {
+  return Boolean(!start.started && !start.attempt && start.library && start.packages.length > 0);
 }
 
 /** @param {AuditState} state @param {Partial<StartState>} patch */

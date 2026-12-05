@@ -50,6 +50,24 @@ export function hostApiUrl(subpath = 'data', loc = globalThis.location) {
 }
 
 /**
+ * @param {{ pathname?: string } | null | undefined} [loc]
+ * @returns {string}
+ */
+export function demoProjectApiUrl(loc = globalThis.location) {
+  return hostApiUrl('demo-project', loc);
+}
+
+/**
+ * @param {string} [subpath]
+ * @param {{ pathname?: string } | null | undefined} [loc]
+ * @returns {string}
+ */
+export function libraryApiUrl(subpath = 'tree', loc = globalThis.location) {
+  const clean = String(subpath || 'tree').replace(/^\/+/, '');
+  return `${userSubpathPrefix(loc)}/api/dsh-web-library/${clean}`;
+}
+
+/**
  * @param {string} [subpath]
  * @returns {string}
  */

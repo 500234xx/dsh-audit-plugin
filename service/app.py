@@ -25,11 +25,67 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
 CN_TZ = timezone(timedelta(hours=8))
-MAX_CHECKLIST_BYTES = 20 * 1024 * 1024
+DEFAULT_MAX_CHECKLIST_BYTES = 20 * 1024 * 1024
 MAX_CSV_CHARS = 10_000_000
 OLE2_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 ZIP_MAGIC = b"PK\x03\x04"
 SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,120}$")
+
+
+def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return max(minimum, value)
+
+
+def _env_float(name: str, default: float, *, minimum: float = 0.5) -> float:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return max(minimum, value)
+
+
+def _max_checklist_bytes() -> int:
+    return _env_int("DSH_AUDIT_MAX_CHECKLIST_BYTES", DEFAULT_MAX_CHECKLIST_BYTES, minimum=1024)
+
+
+def _platform_url() -> str:
+    explicit = (os.environ.get("DSH_PLATFORM_URL") or os.environ.get("DSH_PLATFORM_INTERNAL_URL") or "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    host = (os.environ.get("DSH_PLATFORM_HOST") or "platform").strip() or "platform"
+    port = (os.environ.get("DSH_PLATFORM_PORT") or "8000").strip() or "8000"
+    return f"http://{host}:{port}"
+
+
+def _instance_restart_url() -> str:
+    return (os.environ.get("DSH_INSTANCE_RESTART_URL") or "/services/platform/api/instance/restart").strip()
+
+
+def _hub_home_url() -> str:
+    return (os.environ.get("DSH_HUB_HOME_URL") or "/hub/home").strip()
+
+
+def _idp_timeout_seconds() -> float:
+    return _env_float("DSH_IDP_TIMEOUT_SECONDS", 5.0, minimum=0.5)
+
+
+def _idp_cache_ttl_seconds() -> float:
+    return _env_float("DSH_IDP_CACHE_TTL_SECONDS", 15.0, minimum=1.0)
+
+
+def _format_limit_mb(max_bytes: int) -> str:
+    mb = max_bytes / (1024 * 1024)
+    return f"{int(mb)}MB" if mb >= 1 and mb.is_integer() else (f"{mb:.1f}MB" if mb >= 1 else f"{max_bytes}B")
 
 
 def now_cn_iso() -> str:
@@ -470,8 +526,11 @@ class SharedAuditStore:
         return [i for i in (items or []) if isinstance(i, dict) and (self.checklists_dir / f"{i.get('id')}.bin").is_file()]
 
     def save_checklist(self, *, file_name: str, title: str, description: str, content: bytes, actor: str) -> dict:
-        if not content or len(content) > MAX_CHECKLIST_BYTES:
-            raise HTTPException(status_code=400, detail="事项库文件为空或超过 20MB 上限")
+        max_bytes = _max_checklist_bytes()
+        if not content:
+            raise HTTPException(status_code=400, detail="事项库文件为空")
+        if len(content) > max_bytes:
+            raise HTTPException(status_code=413, detail=f"事项库文件超过 {_format_limit_mb(max_bytes)} 上限")
         clean_file = sanitize_filename(file_name, "标准事项库.xlsx")
         lower = clean_file.lower()
         if not lower.endswith((".xlsx", ".xls")):
@@ -567,24 +626,38 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
 
     dir_cache: dict[str, object] = {"expires": 0.0, "items": []}
 
-    async def fetch_idp_directory() -> list[dict]:
+    async def fetch_idp_directory(*, strict: bool = True) -> list[dict]:
         now_mono = time.monotonic()
         if float(dir_cache["expires"]) > now_mono:
             return list(dir_cache["items"])  # type: ignore[arg-type]
-        platform_url = (os.environ.get("DSH_PLATFORM_URL") or "http://platform:8000").rstrip("/")
+        platform_url = _platform_url()
         svc_token = (os.environ.get("DSH_SERVICE_TOKEN") or "").strip()
         if not svc_token:
+            msg = "未配置平台服务访问令牌（DSH_SERVICE_TOKEN），无法读取组织人员名录，请联系平台管理员检查服务配置"
+            print(f"[审计公共素材] 警告: {msg}", flush=True)
+            if strict:
+                raise HTTPException(status_code=503, detail=msg)
             return []
         try:
-            async with httpx.AsyncClient(timeout=5.0) as cli:
+            async with httpx.AsyncClient(timeout=_idp_timeout_seconds()) as cli:
                 resp = await cli.get(
                     f"{platform_url}/api/idp/directory",
                     headers={"Authorization": f"token {svc_token}"},
                 )
                 if resp.status_code != 200:
-                    dir_cache["expires"] = now_mono + 3.0
+                    msg = f"平台人员名录服务暂不可用（HTTP {resp.status_code}），请稍后重试"
+                    print(f"[审计公共素材] 警告: {msg}", flush=True)
+                    if strict:
+                        raise HTTPException(status_code=503, detail=msg)
                     return []
-                users = resp.json().get("users") or []
+                payload = resp.json()
+                users = payload.get("users") if isinstance(payload, dict) else None
+                if not isinstance(users, list):
+                    msg = "平台人员名录返回格式异常，请联系平台管理员核查"
+                    print(f"[审计公共素材] 警告: {msg}", flush=True)
+                    if strict:
+                        raise HTTPException(status_code=503, detail=msg)
+                    return []
                 items = [
                     {
                         "username": str(u.get("username") or "").strip(),
@@ -592,17 +665,22 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
                         "deptPath": str(u.get("dept_path") or "").strip(),
                     }
                     for u in users
-                    if u.get("username") and u.get("enabled", True) is not False
+                    if isinstance(u, dict) and u.get("username") and u.get("enabled", True) is not False
                 ]
                 dir_cache["items"] = items
-                dir_cache["expires"] = now_mono + 15.0
+                dir_cache["expires"] = now_mono + _idp_cache_ttl_seconds()
                 return items
-        except httpx.HTTPError:
-            dir_cache["expires"] = now_mono + 3.0
+        except HTTPException:
+            raise
+        except (httpx.HTTPError, ValueError) as exc:
+            msg = f"无法连接平台人员名录服务：{exc}"
+            print(f"[审计公共素材] 警告: {msg}", flush=True)
+            if strict:
+                raise HTTPException(status_code=503, detail=msg) from exc
             return []
 
     async def resolve_real_name(username: str) -> str:
-        for u in await fetch_idp_directory():
+        for u in await fetch_idp_directory(strict=False):
             if u.get("username") == username:
                 return str(u.get("realName") or username)
         return username
@@ -616,76 +694,76 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
 
     @app.get("/", response_class=HTMLResponse)
     async def gateway_root_notice() -> HTMLResponse:
-        html_doc = """<!doctype html>
+        restart_url_js = json.dumps(_instance_restart_url())
+        hub_home_url_js = json.dumps(_hub_home_url())
+        tokens_css_url = (os.environ.get("DSH_QINGHENG_CSS_URL") or "").strip()
+        tokens_link = f'<link rel="stylesheet" href="{quote(tokens_css_url, safe="/:?=&")}" />\n' if tokens_css_url else ""
+        html_doc = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>审计智能体已开通授权</title>
-<style>
-  :root {
-    --bg: #FAFBFB; --card: #FFFFFF; --line: rgba(20,26,25,0.12);
-    --text1: #141A19; --text2: #566160; --brand: #006B5B; --brand-hover: #005A4C; --danger: #C8372D;
+<title>项目审计专员已开通授权</title>
+{tokens_link}<style>
+  :root {{
     color-scheme: light dark;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #111515; --card: #161B1B; --line: rgba(255,255,255,0.14);
-      --text1: #E7EBEA; --text2: #A6AFAD; --brand: #3FB29E; --brand-hover: #5CC2B0; --danger: #F0796F;
-    }
-  }
-  body {
+  }}
+  body {{
     margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-    background: var(--bg); color: var(--text1);
-    font: 14px/1.6 "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  }
-  .card {
-    max-width: 480px; width: calc(100% - 40px); background: var(--card);
-    border: 1px solid var(--line); border-radius: 12px; padding: 28px 32px; text-align: center;
-  }
-  h1 { margin: 0 0 10px; font-size: 18px; font-weight: 600; }
-  p { margin: 0 0 20px; color: var(--text2); font-size: 13.5px; }
-  .err { color: var(--danger); margin: 0 0 14px; font-size: 13px; }
-  button {
-    border: 0; border-radius: 8px; padding: 9px 20px; cursor: pointer;
-    background: var(--brand); color: #FFFFFF; font: inherit; font-weight: 500;
-  }
-  button:hover:not(:disabled) { background: var(--brand-hover); }
-  button:disabled { opacity: 0.65; cursor: default; }
+    background: var(--q-bg, Canvas); color: var(--q-text-1, CanvasText);
+    font: 14px/1.6 var(--q-font, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif);
+  }}
+  .card {{
+    max-width: 480px; width: calc(100% - 40px); background: var(--q-surface-1, Canvas);
+    border: 1px solid var(--q-line-strong, ButtonBorder); border-radius: var(--q-r-lg, 12px);
+    padding: 28px 32px; text-align: center;
+  }}
+  h1 {{ margin: 0 0 10px; font-size: 18px; font-weight: 600; color: var(--q-text-1, CanvasText); }}
+  p {{ margin: 0 0 20px; color: var(--q-text-2, GrayText); font-size: 13.5px; }}
+  .err {{ color: var(--q-danger, Mark); margin: 0 0 14px; font-size: 13px; }}
+  button {{
+    border: 0; border-radius: var(--q-r-md, 8px); padding: 9px 20px; cursor: pointer;
+    background: var(--q-brand, AccentColor); color: var(--q-text-on-brand, AccentColorText);
+    font: inherit; font-weight: 500;
+  }}
+  button:hover:not(:disabled) {{ background: var(--q-brand-hover, AccentColor); }}
+  button:disabled {{ opacity: 0.65; cursor: default; }}
 </style>
 </head>
 <body>
   <main class="card">
-    <h1>审计智能体已开通授权</h1>
-    <p>当前个人工作台尚未装载审计宿主核查工具集，点击下方按钮重启一次工作台实例即可完整启用（历史会话与资料库文件完整保留）。</p>
+    <h1>项目审计专员已开通授权</h1>
+    <p>当前个人工作台尚未装载项目审计专员能力，点击下方按钮重启一次工作台即可完整启用（历史对话与资料库文件完整保留）。</p>
     <p id="err" class="err" role="alert" hidden></p>
     <button id="btn" type="button">立即重启工作台启用</button>
   </main>
   <script>
+    const RESTART_URL = {restart_url_js};
+    const HUB_HOME_URL = {hub_home_url_js};
     const btn = document.getElementById('btn');
     const errEl = document.getElementById('err');
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', async () => {{
       btn.disabled = true;
       btn.textContent = '正在重启工作台…';
       errEl.hidden = true;
-      try {
-        const resp = await fetch('/services/platform/api/instance/restart', {
+      try {{
+        const resp = await fetch(RESTART_URL, {{
           method: 'POST',
           credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'X-DSH-Source': 'browser' },
-          body: '{}'
-        });
-        const data = await resp.json().catch(() => ({}));
+          headers: {{ 'Content-Type': 'application/json', 'X-DSH-Source': 'browser' }},
+          body: '{{}}'
+        }});
+        const data = await resp.json().catch(() => ({{}}));
         if (!resp.ok) throw new Error(data.detail || (data.error && data.error.message) || ('HTTP ' + resp.status));
         const topWin = window.top || window;
-        topWin.location.href = data.spawn_url || '/hub/home';
-      } catch (e) {
+        topWin.location.href = data.spawn_url || HUB_HOME_URL;
+      }} catch (e) {{
         btn.disabled = false;
         btn.textContent = '立即重启工作台启用';
         errEl.textContent = String(e && e.message ? e.message : e);
         errEl.hidden = false;
-      }
-    });
+      }}
+    }});
   </script>
 </body>
 </html>"""
@@ -820,7 +898,26 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
     ) -> dict:
         store = get_store()
         caller = resolve_caller(request, write=True)
-        content = await request.body()
+        max_bytes = _max_checklist_bytes()
+        limit_label = _format_limit_mb(max_bytes)
+        raw_len = (request.headers.get("content-length") or "").strip()
+        if raw_len:
+            try:
+                declared_len = int(raw_len)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="无效的 Content-Length 请求头") from exc
+            if declared_len < 0:
+                raise HTTPException(status_code=400, detail="无效的 Content-Length 请求头")
+            if declared_len > max_bytes:
+                raise HTTPException(status_code=413, detail=f"事项库文件超过 {limit_label} 上限")
+        buf = bytearray()
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            if len(buf) + len(chunk) > max_bytes:
+                raise HTTPException(status_code=413, detail=f"事项库文件超过 {limit_label} 上限")
+            buf.extend(chunk)
+        content = bytes(buf)
         async with store.lock:
             record = store.save_checklist(
                 file_name=fileName,

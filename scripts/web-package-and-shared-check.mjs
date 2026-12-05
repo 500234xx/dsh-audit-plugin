@@ -17,6 +17,9 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const { References } = await import('../lib/core/references.js');
 const { SharedAssetsClient } = await import('../lib/core/shared-client.js');
 const { runtimePaths } = await import('../lib/io/process.js');
+const { DocumentReader } = await import('../lib/io/reader.js');
+const { ocrPageViaOpenGateway } = await import('../lib/io/open-ocr.js');
+const { default: JSZip } = await import('jszip');
 
 const scratch = await mkdtemp(join(tmpdir(), 'audit-web-check-'));
 
@@ -111,7 +114,7 @@ try {
     assert.equal(manifest.dsh.digitalEmployee, undefined, 'Deprecated dsh.digitalEmployee must not be present in V3 native bundle');
     const presetYml = await readFile(join(extracted, 'package/presets/audit-desktop/cordis.patch.yml'), 'utf8');
     assert.ok(presetYml.includes('@deepseek-ai/dsh-agent-preset'), 'Native agent preset declaration required');
-    assert.ok(presetYml.includes('id: audit-desktop') && presetYml.includes('name: 项目审计专员') && presetYml.includes('avatar: 稽'));
+    assert.ok(presetYml.includes('id: audit-desktop') && presetYml.includes('name: 项目审计专员') && presetYml.includes('avatar: 审'));
     const webClientJs = await readFile(join(extracted, 'package/lib/client.js'), 'utf8');
     assert.ok(webClientJs.includes('dsh-web-audit'), 'Web client bundle must register owner ID dsh-web-audit');
     assert.ok(!webClientJs.includes('@dsh-audit/desktop-plugin'), 'Web client bundle must not retain desktop owner ID');
@@ -150,6 +153,159 @@ try {
         stderrText = String(err.stderr || err.message || '');
       }
       assert.ok(!stderrText.includes('ClassNotFoundException') && !stderrText.includes('NoClassDefFoundError'), `Unexpected classpath error: ${stderrText}`);
+
+      // 4. Verify Web-mode Open Gateway `doc/convert` + `vision/ocr` fallback on scanned PDF & image-only `.ofd`,
+      //    503 Fail-Loud Chinese explanation, and 100% untouched Desktop standalone behavior.
+      const wsOcr = join(scratch, 'ocr-workspace');
+      await mkdir(wsOcr, { recursive: true });
+      const blankPdfBytes = Buffer.from([
+        '%PDF-1.4',
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+        '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+        '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >> endobj',
+        '4 0 obj << /Length 0 >> stream',
+        'endstream endobj',
+        'xref',
+        '0 5',
+        '0000000000 65535 f ',
+        '0000000009 00000 n ',
+        '0000000058 00000 n ',
+        '0000000115 00000 n ',
+        '0000000203 00000 n ',
+        'trailer << /Size 5 /Root 1 0 R >>',
+        'startxref',
+        '252',
+        '%%EOF',
+      ].join('\n'), 'ascii');
+      await writeFile(join(wsOcr, 'scanned-settlement.pdf'), blankPdfBytes);
+
+      const ofdNs = 'http://www.ofdspec.org/2016';
+      const ofdZip = new JSZip();
+      ofdZip.file('OFD.xml', `<ofd:OFD xmlns:ofd="${ofdNs}" Version="1.0" DocType="OFD"><ofd:DocBody><ofd:DocInfo><ofd:DocID>scan-invoice-ofd</ofd:DocID></ofd:DocInfo><ofd:DocRoot>Doc_0/Document.xml</ofd:DocRoot></ofd:DocBody></ofd:OFD>`);
+      ofdZip.file('Doc_0/Document.xml', `<ofd:Document xmlns:ofd="${ofdNs}"><ofd:CommonData><ofd:MaxUnitID>30</ofd:MaxUnitID><ofd:PageArea><ofd:PhysicalBox>0 0 210 297</ofd:PhysicalBox></ofd:PageArea></ofd:CommonData><ofd:Pages><ofd:Page ID="1" BaseLoc="Pages/Page_1/Content.xml"/></ofd:Pages></ofd:Document>`);
+      ofdZip.file('Doc_0/Pages/Page_1/Content.xml', `<ofd:Page xmlns:ofd="${ofdNs}"><ofd:Content><ofd:Layer ID="21"></ofd:Layer></ofd:Content></ofd:Page>`);
+      await writeFile(join(wsOcr, 'scanned-invoice.ofd'), await ofdZip.generateAsync({ type: 'nodebuffer' }));
+
+      const ocrReader = new DocumentReader({
+        office: 'soffice',
+        java: javaBin,
+        sevenZip: '7z',
+        ofdJar: join(extracted, 'package/lib/ofd/ofdrw-renderer.jar'),
+      });
+
+      let gatewayHits = [];
+      let convertPayloads = [];
+      let ocrStatusMode = 200;
+      const openGatewayServer = createServer(async (req, res) => {
+        gatewayHits.push(req.url);
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const rawBody = Buffer.concat(chunks).toString('utf8');
+        if (req.url === '/api/open/v1/doc/convert') {
+          try { convertPayloads.push(JSON.parse(rawBody)); } catch {}
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ok: true,
+            source_filename: 'scanned.pdf',
+            target_format: 'png_pages',
+            page_count: 1,
+            pages: [{ page: 2, mime: 'image/png', content_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }],
+          }));
+          return;
+        }
+        if (req.url === '/api/open/v1/vision/ocr') {
+          if (ocrStatusMode === 503) {
+            res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: '外部视觉 OCR 算力节点暂未配置' }));
+            return;
+          }
+          if (ocrStatusMode === '503_text') {
+            res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
+            res.end('vision-ocr-pool-not-ready');
+            return;
+          }
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ok: true,
+            text: '工程结算审定单：核定结算总价人民币 1286500.00 元，数电发票代码无误。',
+          }));
+          return;
+        }
+        res.writeHead(404).end();
+      });
+      await new Promise(resolve => openGatewayServer.listen(0, '127.0.0.1', resolve));
+      const ocrAddr = openGatewayServer.address();
+      const ocrPort = typeof ocrAddr === 'object' && ocrAddr ? ocrAddr.port : 0;
+
+      const prevOpenUrl = process.env.DSH_OPEN_API_URL;
+      const prevJhUser = process.env.JUPYTERHUB_USER;
+      const prevJhToken = process.env.JUPYTERHUB_API_TOKEN;
+      try {
+        // 4a. Desktop standalone mode (zero Web env vars): 0 gateway calls, original local behavior preserved!
+        delete process.env.DSH_OPEN_API_URL;
+        delete process.env.JUPYTERHUB_USER;
+        delete process.env.JUPYTERHUB_API_TOKEN;
+        gatewayHits = [];
+        const desktopPdf = await ocrReader.read(wsOcr, 'scanned-settlement.pdf', { mode: 'text', page: 1 });
+        assert.equal(desktopPdf.text, '');
+        assert.ok(desktopPdf.note.includes('此页没有可提取文字'));
+        const desktopOfd = await ocrReader.read(wsOcr, 'scanned-invoice.ofd', { mode: 'text', page: 1 });
+        assert.equal(desktopOfd.text, '');
+        assert.ok(desktopOfd.note.includes('无原生文字'));
+        assert.equal(gatewayHits.length, 0, 'Desktop standalone mode must make zero open-gateway calls');
+
+        // 4b. Intranet Web mode (DSH_OPEN_API_URL): local single-page PNG goes directly to vision/ocr without full-file doc/convert upload!
+        process.env.DSH_OPEN_API_URL = `http://127.0.0.1:${ocrPort}/api/open/v1`;
+        ocrStatusMode = 200;
+        gatewayHits = [];
+        const webPdf = await ocrReader.read(wsOcr, 'scanned-settlement.pdf', { mode: 'text', page: 1 });
+        assert.ok(webPdf.text.includes('1286500.00'), 'Web mode scanned PDF must extract OCR text');
+        assert.equal(webPdf.ocrSource, 'open_gateway_vision_ocr');
+        assert.deepEqual(gatewayHits, ['/api/open/v1/vision/ocr'], 'PDF with local canvas render must send single-page PNG directly to vision/ocr');
+
+        gatewayHits = [];
+        const webOfd = await ocrReader.read(wsOcr, 'scanned-invoice.ofd', { mode: 'text', page: 1 });
+        assert.ok(webOfd.text.includes('数电发票代码无误'), 'Web mode image-only OFD must extract OCR text');
+        assert.equal(webOfd.ocrSource, 'open_gateway_vision_ocr');
+        assert.deepEqual(gatewayHits, ['/api/open/v1/vision/ocr'], 'OFD with local rendered PNG must send single-page PNG directly to vision/ocr');
+
+        // 4c. External OCR unconfigured (503 JSON & 503 plain text): Fail-Loud without double-reading response body!
+        ocrStatusMode = 503;
+        await assert.rejects(
+          () => ocrReader.read(wsOcr, 'scanned-settlement.pdf', { mode: 'text', page: 1 }),
+          err => err.code === 'VISION_OCR_UNAVAILABLE' && err.status === 503 && err.message.includes('vision/ocr') && err.message.includes('503'),
+        );
+        await assert.rejects(
+          () => ocrReader.read(wsOcr, 'scanned-invoice.ofd', { mode: 'text', page: 1 }),
+          err => err.code === 'VISION_OCR_UNAVAILABLE' && err.status === 503 && err.message.includes('vision/ocr'),
+        );
+        ocrStatusMode = '503_text';
+        await assert.rejects(
+          () => ocrReader.read(wsOcr, 'scanned-settlement.pdf', { mode: 'text', page: 1 }),
+          err => err.code === 'VISION_OCR_UNAVAILABLE' && err.status === 503 && err.message.includes('vision-ocr-pool-not-ready'),
+        );
+
+        // 4d. When local page PNG rendering is unavailable, fall back to canonical /doc/convert contract (`pages`, `response_mode: "json"`) -> /vision/ocr.
+        ocrStatusMode = 200;
+        gatewayHits = [];
+        convertPayloads = [];
+        const fallbackOcr = await ocrPageViaOpenGateway({
+          filePath: join(wsOcr, 'scanned-settlement.pdf'),
+          pageNumber: 2,
+          renderPagePng: async () => null,
+        });
+        assert.ok(fallbackOcr && fallbackOcr.includes('1286500.00'));
+        assert.deepEqual(gatewayHits, ['/api/open/v1/doc/convert', '/api/open/v1/vision/ocr']);
+        assert.equal(convertPayloads[0]?.pages, '2');
+        assert.equal(convertPayloads[0]?.response_mode, 'json');
+        assert.equal(convertPayloads[0]?.target_format, 'png_pages');
+      } finally {
+        await ocrReader.dispose();
+        openGatewayServer.close();
+        if (prevOpenUrl === undefined) delete process.env.DSH_OPEN_API_URL; else process.env.DSH_OPEN_API_URL = prevOpenUrl;
+        if (prevJhUser === undefined) delete process.env.JUPYTERHUB_USER; else process.env.JUPYTERHUB_USER = prevJhUser;
+        if (prevJhToken === undefined) delete process.env.JUPYTERHUB_API_TOKEN; else process.env.JUPYTERHUB_API_TOKEN = prevJhToken;
+      }
     }
   }
 

@@ -1,6 +1,6 @@
 # dsh-audit-plugin（DSH 审计场景 · Web 与桌面双端同源仓）
 
-面向 DSH 内网多用户平台（`dsh-web-intranet`，「渝电光明」）与官方/定制 DSH Desktop 客户端（统一对齐 `@deepseek-ai/dsh@0.2.2-rc.2`）的独立审计业务场景与插件仓库。一套源码同时支撑 **Web 端全栈标准包（`dsh-web-audit`：含公共素材微后端 + 实例内确定性核查宿主 + 全屏审计工作台）** 与 **桌面端离线插件包（`@dsh-audit/desktop-plugin`）**。
+面向 DSH 内网多用户平台（`dsh-web-intranet`，「渝电小信」）与官方/定制 DSH Desktop 客户端（统一对齐 `@deepseek-ai/dsh@0.2.2-rc.2`）的独立审计业务场景与插件仓库。一套源码同时支撑 **Web 端全栈标准包（`dsh-web-audit`：含公共素材微后端 + 实例内确定性核查宿主 + 扫描件 PDF/OFD 开放网关 OCR 兜底 + 全屏审计工作台）** 与 **桌面端离线插件包（`@dsh-audit/desktop-plugin`）**。
 
 ## 6 条核心工程不变式
 

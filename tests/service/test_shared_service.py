@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import io
+import re
 import sys
 import zipfile
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -33,7 +35,15 @@ def test_healthz_and_unauthenticated_guard(client: TestClient) -> None:
     r_root = client.get("/")
     assert r_root.status_code == 200
     assert "text/html" in r_root.headers["content-type"]
+    assert "项目审计专员已开通授权" in r_root.text
     assert "立即重启工作台启用" in r_root.text
+    assert "审计智能体" not in r_root.text
+    assert "宿主核查工具集" not in r_root.text
+    assert "工作台实例" not in r_root.text
+    assert "var(--q-bg" in r_root.text
+    assert "var(--q-brand" in r_root.text
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", r_root.text)
+    assert "rgba(" not in r_root.text and "rgb(" not in r_root.text
 
     r = client.get("/healthz")
     assert r.status_code == 200
@@ -239,3 +249,93 @@ def test_idp_directory_mapping_and_beijing_real_name_audit_log(
     assert "操作人=plat_adm" in captured
     assert "姓名=王管理" in captured
     assert "动作=更新审计管理员名单" in captured
+
+
+def test_idp_directory_fail_loud_503_on_missing_token_or_upstream_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adm_headers = {"X-DSH-User": "plat_adm", "X-DSH-Source": "browser", "X-DSH-Is-Admin": "1"}
+
+    # 1. Missing DSH_SERVICE_TOKEN -> 503 with explicit Chinese detail (never silent empty list)
+    monkeypatch.delenv("DSH_SERVICE_TOKEN", raising=False)
+    c1 = TestClient(create_app(data_dir=tmp_path / "d1", seed_dir=ROOT / "assets" / "reference"))
+    r_missing = c1.get("/api/shared/admins", headers=adm_headers)
+    assert r_missing.status_code == 503
+    assert "DSH_SERVICE_TOKEN" in r_missing.json()["error"]["message"]
+
+    # 2. Upstream returns HTTP 500 -> 503 Fail-Loud
+    class ErrStatusClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def get(self, url: str, headers: dict | None = None):
+            return type("Resp", (), {"status_code": 500})()
+
+    monkeypatch.setenv("DSH_SERVICE_TOKEN", "tok-err")
+    monkeypatch.setattr("service.app.httpx.AsyncClient", ErrStatusClient)
+    c2 = TestClient(create_app(data_dir=tmp_path / "d2", seed_dir=ROOT / "assets" / "reference"))
+    r_500 = c2.get("/api/shared/admins", headers=adm_headers)
+    assert r_500.status_code == 503
+    assert "HTTP 500" in r_500.json()["error"]["message"]
+
+    # 3. Upstream raises httpx.ConnectError -> 503 Fail-Loud
+    class ConnFailClient(ErrStatusClient):
+        async def get(self, url: str, headers: dict | None = None):
+            raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr("service.app.httpx.AsyncClient", ConnFailClient)
+    c3 = TestClient(create_app(data_dir=tmp_path / "d3", seed_dir=ROOT / "assets" / "reference"))
+    r_conn = c3.get("/api/shared/admins", headers=adm_headers)
+    assert r_conn.status_code == 503
+    assert "无法连接平台人员名录服务" in r_conn.json()["error"]["message"]
+
+
+def test_checklist_upload_streaming_limit_and_env_urls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DSH_AUDIT_MAX_CHECKLIST_BYTES", "2048")
+    monkeypatch.setenv("DSH_INSTANCE_RESTART_URL", "/custom/restart")
+    monkeypatch.setenv("DSH_HUB_HOME_URL", "/custom/home")
+    app = create_app(data_dir=tmp_path / "d_lim", seed_dir=ROOT / "assets" / "reference")
+    local_client = TestClient(app)
+
+    r_root = local_client.get("/")
+    assert r_root.status_code == 200
+    assert '"/custom/restart"' in r_root.text
+    assert '"/custom/home"' in r_root.text
+
+    adm_headers = {"X-DSH-User": "plat_adm", "X-DSH-Source": "browser", "X-DSH-Is-Admin": "1"}
+
+    # Oversized upload rejected with 413 via Content-Length upfront guard
+    r_big_cl = local_client.post(
+        "/api/shared/checklists",
+        params={"fileName": "oversized.xlsx"},
+        headers=adm_headers,
+        content=b"PK\x03\x04" + b"0" * 3000,
+    )
+    assert r_big_cl.status_code == 413
+    assert "上限" in r_big_cl.json()["error"]["message"]
+
+    # Chunked streaming upload without Content-Length rejected with 413 mid-stream
+    chunks_sent = 0
+
+    def gen_chunks():
+        nonlocal chunks_sent
+        for _ in range(10):
+            chunks_sent += 1
+            yield b"PK\x03\x04" + b"x" * 1020
+
+    r_big_stream = local_client.post(
+        "/api/shared/checklists",
+        params={"fileName": "streamed.xlsx"},
+        headers=adm_headers,
+        content=gen_chunks(),
+    )
+    assert r_big_stream.status_code == 413
+    assert "上限" in r_big_stream.json()["error"]["message"]

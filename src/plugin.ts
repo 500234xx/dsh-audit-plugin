@@ -19,6 +19,7 @@ import { AuditError, array, int, object, safeName, text, hash, existingInside, i
 import { AUDIT_EMPLOYEE_DIR, RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core/runs.js';
 import { LaunchStore, recoverLaunch, declaredChecklistPaths, requestWasAccepted, type Launch } from './core/launches.js';
 import { captureChecklist, bindChecklistItems, itemsFromChecklists, selectedChecklistSources, freezeChecklistScope, validateChecklistScope, type ChecklistSnapshot } from './core/checklist.js';
+import { DEMO_PROJECT_NAME, DEMO_SESSION_ID, seedDemoAuditProject, type DemoProjectSummary } from './core/demo-project.js';
 import { DocumentReader, type ReadOptions } from './io/reader.js';
 import { runtimePaths } from './io/process.js';
 import { extractArchive } from './io/archives.js';
@@ -94,7 +95,7 @@ export class AuditDesktop extends Service {
         const connection = this.ctx.get('connection') as HostConnectionHandle | undefined;
         if (!connection?.fetch?.register)
             throw new Error('审计桌面插件需要兼容的DSH原生连接服务，请检查客户端与插件版本');
-        for (const [path, methods] of [['/api/audit-desktop/data', ['GET', 'POST']], ['/api/audit-desktop/download', ['GET']], ['/api/audit-desktop/document', ['GET', 'POST']]] as const) {
+        for (const [path, methods] of [['/api/audit-desktop/data', ['GET', 'POST']], ['/api/audit-desktop/download', ['GET']], ['/api/audit-desktop/document', ['GET', 'POST']], ['/api/audit-desktop/demo-project', ['POST']]] as const) {
             this.ctx.effect(() => connection.fetch.register({ path, methods: [...methods], requestBody: 'buffered', fetch: request => this.route(request) }), 'audit-desktop: ' + path);
         }
         this.ctx.effect(() => () => this.reader.dispose(), 'audit-desktop: remove temporary page images');
@@ -275,6 +276,25 @@ export class AuditDesktop extends Service {
         }
         return this.runs.ensure(ctx, name, this.refs.snapshot());
     }
+    async seedDemoProject(): Promise<DemoProjectSummary> {
+        return this.sessionRequests.run(DEMO_SESSION_ID, async () => {
+            const containerWs = await this.singleContainerWorkspace();
+            let workspacePath = containerWs;
+            if (!workspacePath) {
+                const base = this.config.workspaceRoot ?? (this.config.dataRoot ? join(this.config.dataRoot, '审计工作区') : join(homedir(), 'Documents', '审计工作区'));
+                workspacePath = join(base, safeName(DEMO_PROJECT_NAME));
+                await mkdir(workspacePath, { recursive: true });
+            }
+            return seedDemoAuditProject(workspacePath, {
+                runs: this.runs,
+                service: this.service,
+                exporter: this.exporter,
+                refs: this.refs,
+                ensureRun: (ctx, name) => this.ensureRun(ctx, name),
+                read: (ctx, path, options) => this.read(ctx, path, options),
+            });
+        });
+    }
     /**
      * Delete one audit task even when its native Session is gone. The run directory
      * is the durable owner of the task; a Session is only a companion whose workspace
@@ -287,7 +307,7 @@ export class AuditDesktop extends Service {
             const native = await realpath(header.cwd).catch(() => undefined);
             const owned = await realpath(run.workspace).catch(() => resolve(run.workspace));
             if (native && native !== owned)
-                throw new AuditError('RUN_WORKSPACE_CONFLICT', '原生会话与审计任务不属于同一工作区，未执行删除', 409);
+                throw new AuditError('RUN_WORKSPACE_CONFLICT', '关联对话记录与审计任务不属于同一工作区，未执行删除', 409);
         }
         const id = sessionId as SessionId;
         const state = await this.sessionState(sessionId);
@@ -327,14 +347,14 @@ export class AuditDesktop extends Service {
     }
     async nativeContext(sessionId: string, signal?: AbortSignal): Promise<SessionContext> {
         const header = await this.nativeHeader(sessionId, signal);
-        if (!header?.cwd) throw new AuditError('NO_WORKSPACE', '请先选择原生会话的项目工作区');
+        if (!header?.cwd) throw new AuditError('NO_WORKSPACE', '请先选择当前对话的项目工作区');
         return { sessionId, workspace: header.cwd };
     }
     private async launchEvents(sessionId:string):Promise<readonly unknown[]> {
         const loaded=this.ctx.sessions.get(sessionId as SessionId);
         if(loaded)return loaded.snapshotEvents();
         const persistence=this.ctx.get('sessionPersistence');
-        if(!persistence)throw new AuditError('NATIVE_UNAVAILABLE','原生会话存储暂不可用，请稍后恢复');
+        if(!persistence)throw new AuditError('NATIVE_UNAVAILABLE','对话记录存储暂不可用，请稍后恢复');
         if(!await persistence.stat(sessionId as SessionId))return [];
         const handle=await persistence.open(sessionId as SessionId,'read');
         try{return (await handle.read()).events;}finally{await handle.close();}
@@ -552,6 +572,10 @@ export class AuditDesktop extends Service {
                 const value = await this.exporter.openDocument(sid, kind,version);
                 return new Response(new Uint8Array(value.bytes), { headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(value.fileName||name)}`, 'cache-control': 'no-store', etag: '"' + value.digest + '"', 'x-document-edited': String(value.edited), 'x-document-read-only':String(Boolean(value.readOnly)), 'x-source-revision': value.sourceRevision === null ? '' : String(value.sourceRevision), 'x-analysis-changed': String(value.analysisChanged) } });
             }
+            if (url.pathname.endsWith('/demo-project')) {
+                if (request.method !== 'POST') throw new AuditError('INVALID_METHOD', '示范项目生成仅支持POST', 405);
+                return json(await this.seedDemoProject());
+            }
             if (request.method === 'GET') {
                 if (url.searchParams.get('action') === 'environment') {
                     const containerWs = await this.singleContainerWorkspace();
@@ -615,6 +639,7 @@ export class AuditDesktop extends Service {
             }
             const v = object(await request.json());
             const action = text(v.action, 'action', true);
+            if (action === 'seedDemo') return json(await this.seedDemoProject());
             if (action === 'deleteRun') return json(await this.deleteRun(text(v.sessionId, 'sessionId', true), text(v.createdAt, 'createdAt', true)));
             if(action==='launchBegin') {
                 const recovery=await this.launchRecovery();
@@ -645,13 +670,13 @@ export class AuditDesktop extends Service {
             }
             if(action==='launchRevise'){
                 const admission=await this.launchAdmission();
-                if(admission.sent)throw new AuditError('LAUNCH_ACCEPTED','任务已进入原生会话，请从审计历史继续',409);
+                if(admission.sent)throw new AuditError('LAUNCH_ACCEPTED','任务已进入对话执行，请从审计历史继续',409);
                 return json({launch:await this.launches.revise(text(v.requestId,'requestId',true,200),int(v.revision,0,Number.MAX_SAFE_INTEGER),v)});
             }
             if(action==='launchAbandon'){
                 const admission=await this.launchAdmission();
                 if(admission.launch.requestId!==text(v.requestId,'requestId',true,200))throw new AuditError('LAUNCH_NOT_FOUND','待继续任务已变更',404);
-                if(admission.sent)throw new AuditError('LAUNCH_ACCEPTED','任务已进入原生会话，请从审计历史继续；不能放弃已提交任务',409);
+                if(admission.sent)throw new AuditError('LAUNCH_ACCEPTED','任务已进入对话执行，请从审计历史继续；不能放弃已提交任务',409);
                 await this.launches.abandon(admission.launch.requestId,int(v.revision,0,Number.MAX_SAFE_INTEGER));
                 return json({abandoned:true});
             }
@@ -691,6 +716,15 @@ export class AuditDesktop extends Service {
                 const ctx = await this.nativeContext(text(v.session ?? v.sessionId, 'session', true), request.signal);
                 return json({ run: await this.ensureRun(ctx, text(v.projectName, '项目名称')) });
             }
+            if (action === 'referenceImport' || action === 'referenceUpsert' || action === 'referenceRemove' || action === 'updateReferences') {
+                if (this.shared?.enabled) {
+                    throw new AuditError(
+                        'SHARED_REFERENCES_READONLY',
+                        '当前已启用公共参考库模式，本地参考副本保持只读；请通过公共审计素材服务维护参考库',
+                        403,
+                    );
+                }
+            }
             if (action === 'referenceImport') return json({ status: await this.refs.importCsv(referenceKind(v.kind), text(v.csv, 'CSV内容', true, 10000000), text(v.digest, '参考版本', true)) });
             if (action === 'referenceUpsert') return json(await this.refs.upsert(referenceKind(v.kind), v.entry, text(v.digest, '参考版本', true)));
             if (action === 'referenceRemove') return json({ status: await this.refs.remove(referenceKind(v.kind), text(v.id, '参考ID', true), text(v.digest, '参考版本', true)) });
@@ -705,13 +739,13 @@ export class AuditDesktop extends Service {
                 request.signal.throwIfAborted();
                 const header = await nativeHeaderOf(this.ctx, sid, request.signal);
                 if (!header?.cwd)
-                    throw new AuditError('NO_WORKSPACE', '请在原生DSH中为原会话选择工作目录');
+                    throw new AuditError('NO_WORKSPACE', '请先在工作台为原对话选择工作目录');
                 const workspace = await realpath(header.cwd);
                 const path = text(v.path, '原件路径', true);
                 if (action === 'previewOffice') {
                     return json(await this.runs.withRun(sid, async run => {
                         if (await realpath(run.workspace) !== workspace)
-                            throw new AuditError('RUN_WORKSPACE_CONFLICT', '原生会话与审计任务不属于同一工作区');
+                            throw new AuditError('RUN_WORKSPACE_CONFLICT', '关联对话记录与审计任务不属于同一工作区');
                         const owner = await existingInside(workspace, run.inputDirectory);
                         const result = await this.reader.previewOffice(workspace, path, request.signal, owner);
                         const pdf = await existingInside(workspace, result.path);
@@ -748,7 +782,7 @@ export class AuditDesktop extends Service {
             // Native session-manager wording is an implementation detail; surface the
             // durable-run truth instead of a raw UUID-bearing exception.
             if (/unknown session|no such session|sessions\.retain/i.test(message))
-                return json({ error: { code: 'SESSION_UNAVAILABLE', message: '原会话记录已不存在（可能已被清理）；仍可查看本机审计成果。' } }, 404);
+                return json({ error: { code: 'SESSION_UNAVAILABLE', message: '原对话记录已不存在（可能已被清理）；仍可查看审计成果。' } }, 404);
             return json({ error: { code: 'IO_ERROR', message } }, 500);
         }
     }
