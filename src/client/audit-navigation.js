@@ -38,6 +38,13 @@ export function auditExecutionState(run, live, stopping = false) {
   return {label: label + (queued ? ` · ${queued} 条待执行消息` : ''),waiting,canStop:live?.running === true,stopping:stopping && live?.running === true};
 }
 
+/** Current manuscript stays editable while the session is running or waiting. */
+export function currentManuscriptReadOnly(run, live) {
+  if (run?.status !== 'completed') return false;
+  const execution = auditExecutionState(run, live);
+  return !execution.waiting && live?.running !== true;
+}
+
 /** View selection is an address of an existing session, never a create request. */
 export function sessionViewTarget(sessionId, view) {
   if (!text(sessionId)) throw new TypeError('An existing sessionId is required.');

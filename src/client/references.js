@@ -33,6 +33,7 @@ export function createReferencePanel(React, {
     const [busy, setBusy] = React.useState('');
     const [error, setError] = React.useState('');
     const [searched, setSearched] = React.useState('');
+    const [phase, setPhase] = React.useState('loading');
     const ticket = React.useRef(0), active = React.useRef(true), writing = React.useRef(false);
     const original = React.useRef(null), editState = React.useRef({ dirty: false, busy: false });
     const editorRef = React.useRef(null), importRef = React.useRef(null);
@@ -75,13 +76,18 @@ export function createReferencePanel(React, {
     React.useEffect(() => { onEditState({ dirty, busy: Boolean(busy) }); }, [dirty, busy]);
     async function load(selectedKind = kind, q = searched, offset = 0) {
       const id = ++ticket.current;
+      setPhase('loading');
       try {
         const value = await api({ action: 'references', kind: selectedKind, q, offset, limit: 12 });
         if (!active.current || id !== ticket.current) return;
         setPage({ results: value.results || [], total: value.total || 0, offset: value.offset || 0, nextOffset: value.nextOffset ?? null });
         setStatus(value.status || { digest: value.digest });
+        setPhase('ready');
       } catch (cause) {
-        if (active.current && id === ticket.current) setError(describeError(cause));
+        if (active.current && id === ticket.current) {
+          setError(describeError(cause));
+          setPhase('error');
+        }
       }
     }
     React.useEffect(() => {
@@ -153,6 +159,10 @@ export function createReferencePanel(React, {
     function search(event) { event?.preventDefault(); leave(() => { setError(''); setSearched(query.trim()); select(null); void load(kind, query.trim(), 0); }); }
     const library = status?.[kind];
     const footerError = error || (library?.valid === false ? library.error : '');
+    const emptyLabel = phase === 'loading' ? '正在读取参考库…' : phase === 'ready' ? (searched ? '暂无匹配条目' : '当前还没有条目。') : '';
+    const countLabel = phase === 'loading' ? '读取中' : phase !== 'ready' ? '' : page.total
+      ? `${page.offset + 1}–${page.offset + page.results.length} / ${page.total} 条${searched ? '匹配' : ''}`
+      : searched ? '0 条匹配' : '暂无条目';
     return h('section', { className: 'ad-reference-panel' },
       h('div', { className: 'ad-reference-tools' }, h('form', { className: 'ad-reference-search', onSubmit: search },
         h('input', { value: query, disabled: Boolean(busy), 'aria-label': '搜索参考库', placeholder: kind === 'policy' ? '搜索文号、名称、条号或原文' : '搜索三级分类或示例', onChange: event => setQuery(event.target.value) }),
@@ -168,10 +178,10 @@ export function createReferencePanel(React, {
           key: value.id, type: 'button', className: 'ad-project' + (value.id === entry?.id ? ' selected' : ''), 'aria-pressed': value.id === entry?.id, disabled: Boolean(busy),
           onClick: () => { if (value.id !== entry?.id) leave(() => select(value)); },
         }, kind === 'policy' ? `${value.name} · ${value.article}` : value.levels.join(' — '))),
-        !page.results.length ? h('p', { className: 'ad-muted' }, '暂无匹配条目') : null,
+        !page.results.length && emptyLabel ? h('p', { className: 'ad-muted', role: 'status' }, emptyLabel) : null,
         h('div', { className: 'ad-reference-pager' },
           h('button', { type: 'button', disabled: Boolean(busy) || page.offset === 0, onClick: () => leave(() => { select(null); void load(kind, searched, Math.max(0, page.offset - 12)); }) }, '上一页'),
-          h('span', null, page.total ? `${page.offset + 1}–${page.offset + page.results.length} / ${page.total} 条${searched ? '匹配' : ''}` : '0 条'),
+          h('span', null, countLabel),
           h('button', { type: 'button', disabled: Boolean(busy) || page.nextOffset === null, onClick: () => leave(() => { select(null); void load(kind, searched, page.nextOffset); }) }, '下一页'))),
         entry ? h('div', { className: 'ad-card ad-reference-editor', ref: editorRef, tabIndex: -1, 'aria-label': canManage ? '编辑参考条目' : '查看参考条目' },
           kind === 'policy' ? h('div', null, field('文号', 'documentNumber'), field('政策名称', 'name'), field('条号', 'article'), field('政策原文', 'text', true))

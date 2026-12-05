@@ -52,12 +52,15 @@ export function createAuditProcess(React, { FileTypeIcon, IconChevronRightOutlin
       status === 'pending' ? note('尚未完成此项要求的核查。', 'ad-muted') : null,
       ['supported', 'contradicted'].includes(status) && !links.length ? note('对应引用待核对，当前不能展示已验证的原文。', 'ad-warning') : null);
   }
-  return function AuditProcess({ checklist, result, onEvidence, busy }) {
+  return function AuditProcess({ checklist, result, onEvidence, busy, pending = 'empty' }) {
     const records = new Map((result?.records || []).map(record => [record.itemId, record]));
     const items = new Map((result?.items || []).map(item => [item.id, item]));
     const total = (checklist?.sheets || []).reduce((count, sheet) => count + sheet.rows.length, 0);
     const unidentified = checklist?.sheets?.some(sheet => sheet.headerRow === null);
-    if (!checklist) return h('section', { className: 'ad-process' }, h('p', { role: 'status', className: 'ad-muted' }, '等待读取上传的事项库 Excel。'));
+    if (!checklist) {
+      const message = pending === 'loading' ? '正在读取审计过程…' : pending === 'error' ? '' : '等待读取上传的事项库 Excel。';
+      return h('section', { className: 'ad-process' }, message ? h('p', { role: 'status', className: 'ad-muted' }, message) : null);
+    }
     return h('section', { className: 'ad-process', 'aria-label': '上传事项库明细' },
       h('div', { className: 'ad-process-source' }, h(FileTypeIcon,{kind:'excel',size:24}), h('strong', null, checklist.name), h('span', { className: 'ad-muted' }, `${total} ${unidentified ? '行原表明细 · 事项范围待核对' : '个事项'}`)),
       ...checklist.sheets.map(sheet => h('section', { key: sheet.name, className: 'ad-process-sheet' },

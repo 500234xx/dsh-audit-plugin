@@ -68,6 +68,8 @@ flowchart LR
     CORE -->|"原生 Session 模型调用"| GW
 ```
 
+宿主切出审计面板时，主槽会卸载，但未保存的 Word 编辑器仍由 `shell.overlay` 保持挂载，并移入 `document.body` 上的停靠节点。该节点始终计算为 `display: none`，同时 `hidden`、`inert` 与 `aria-hidden`，离开面板后不参与可见内容、焦点和 `innerText`。
+
 ## 三、数据与隔离架构
 
 ```mermaid

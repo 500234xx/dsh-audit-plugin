@@ -30,6 +30,7 @@ async function api(action,payload){
   if(typeof action==='object'){
     if(action.action==='referenceExport')return {csv:'id,name\np1,制度一\n'};
     if(action.kind==='policy'&&deferredPolicy){const pending=deferredPolicy;deferredPolicy=null;return pending;}
+    if(action.q==='没有')return {status,digest:status.digest,results:[],total:0,offset:0,nextOffset:null};
     return {status,digest:status.digest,results:action.kind==='policy'?[policy,{...policy,id:'p2',name:'制度二'}]:[classification],total:24,offset:action.offset||0,nextOffset:action.offset?null:12};
   }
   if(action==='referenceUpsert'){
@@ -76,6 +77,25 @@ async function parentLeave(work){const state=leaveGuard?.getState()||{dirty:fals
 async function check(name,work){try{await work();checks++;console.log('PASS '+name);}catch(error){failures++;process.exitCode=1;console.error('FAIL '+name+': '+error.message);}}
 try{
   await check('page-size',async()=>{await render('policy');assert.equal(requests[0][0].limit,12);assert.ok(container.textContent.includes('制度一 · 第一条'));});
+  await check('reference list distinguishes waiting, an empty library, and a search miss',async()=>{
+    await act(async()=>root.render(null));
+    let release;deferredPolicy=new Promise(resolve=>{release=resolve;});
+    await render('policy');
+    assert.ok(container.textContent.includes('正在读取参考库'));
+    assert.ok(container.textContent.includes('读取中'));
+    assert.ok(!container.textContent.includes('暂无匹配条目'));
+    assert.ok(!container.textContent.includes('0 条'));
+    await act(async()=>release({status,digest:status.digest,results:[],total:0,offset:0,nextOffset:null}));
+    assert.ok(container.textContent.includes('当前还没有条目'));
+    assert.ok(container.textContent.includes('暂无条目'));
+    assert.ok(!container.textContent.includes('暂无匹配条目'));
+    await render('classification');await render('policy');
+    const search=container.querySelector('input[aria-label=搜索参考库]');
+    await inputText(search,'没有');await click('搜索');
+    assert.ok(container.textContent.includes('暂无匹配条目'));
+    assert.ok(container.textContent.includes('0 条匹配'));
+    await render('classification');await render('policy');
+  });
   await check('reference search and maintenance actions have separate compact controls',async()=>{
     const form=container.querySelector('form');assert.ok(form);
     assert.deepEqual([...form.querySelectorAll('button')].map(node=>node.textContent),['搜索'],'Search form contains only the search action');
