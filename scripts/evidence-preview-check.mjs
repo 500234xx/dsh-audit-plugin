@@ -298,6 +298,13 @@ try {
     assert.equal(docxMount.readOnly, false);
     await close();
     assert.equal(docxMount.destroyed, true);
+
+    scrolledPages.length = 0;
+    await show({ path: '汇报材料.pptx', position: { page: 2 }, locator: '第2页' });
+    assert.ok(document.querySelector('[data-page-evidence="true"]'));
+    assert.equal(pageRenders.at(-1).name, '汇报材料.pptx');
+    assert.ok(scrolledPages.includes(2));
+    await close();
   });
 
   await check('text reads use the original session and requested line', async () => {

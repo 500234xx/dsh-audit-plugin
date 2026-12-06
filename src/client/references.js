@@ -1,3 +1,4 @@
+import { formatBytes } from '@dsh-web/ui/office-buffer';
 import { describeError } from './errors.js';
 import { hostApiUrl } from './urls.js';
 
@@ -19,11 +20,6 @@ export function createReferencePanel(React, {
   const snapshot = (kind, entry) => !entry ? '' : JSON.stringify(kind === 'policy'
     ? [entry.documentNumber || '', entry.name || '', entry.article || '', entry.text || '']
     : [entry.levels, entry.examples]);
-  const formatBytes = bytes => {
-    const size = Number(bytes || 0);
-    if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-    return `${Math.max(1, Math.round(size / 1024))} KB`;
-  };
 
   function ReferenceLibrary({ kind, canManage = true, exportUrl }) {
     const [query, setQuery] = React.useState('');

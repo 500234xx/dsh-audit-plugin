@@ -5,12 +5,12 @@ import {
 
 /**
  * 证据原文预览文档视图（同源复用平台 @dsh-web/ui 与 dsh-univer-office@0.6.2）：
- * - .xlsx / .csv / .tsv / .docx / .pptx：挂载只读 Univer 缓冲画布，自动定位工作表（sheet）与单元格选区（range）；
- * - .pdf / .ofd / .doc / .xls / .ppt：调用公共文档服务渲染免 PDFium 高清可缩放逐页版式图，自动滚动定位引用页码；
+ * - .xlsx / .csv / .tsv / .docx：挂载在线可编辑 Univer 缓冲画布，自动定位工作表（sheet）与单元格选区（range）；
+ * - .pdf / .ofd / .pptx / .doc / .xls / .ppt：调用公共文档服务渲染免 PDFium 高清可缩放逐页版式图，自动滚动定位引用页码；
  * - 图片与纯文本：复用宿主原生工作空间字节/文本读取接口只读呈现。
  */
-const UNIVER_OFFICE = /\.(?:xlsx|csv|tsv|docx|pptx)$/i;
-const PAGE_PREVIEW = /\.(?:pdf|ofd|doc|xls|ppt)$/i;
+const UNIVER_OFFICE = /\.(?:xlsx|csv|tsv|docx)$/i;
+const PAGE_PREVIEW = /\.(?:pdf|ofd|pptx|doc|xls|ppt)$/i;
 const IMAGE = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg)$/i;
 const ZOOM_STEPS = [75, 100, 125, 150, 200];
 
