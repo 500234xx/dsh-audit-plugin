@@ -89,8 +89,15 @@ export function createEvidenceDocument(React, { ctx, api, renderers }) {
     }, [source,evidence]);
     React.useEffect(() => {
       if (!loaded || !host.current || typeof ResizeObserver === 'undefined') return;
-      const observer = new ResizeObserver(() => window.dispatchEvent(new Event('resize')));observer.observe(host.current);
-      return () => observer.disconnect();
+      const triggerResize = () => window.dispatchEvent(new Event('resize'));
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(triggerResize) : 0;
+      const timer = setTimeout(triggerResize, 60);
+      const observer = new ResizeObserver(triggerResize);observer.observe(host.current);
+      return () => {
+        if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+        clearTimeout(timer);
+        observer.disconnect();
+      };
     }, [loaded]);
     if (error) return h('p',{ role: 'alert',className: 'ad-evidence-status ad-evidence-error' },'表格预览失败：'+error);
     if (!loaded) return h('p',{ role: 'status',className: 'ad-evidence-status' },'正在解析原始工作簿…');
