@@ -49,7 +49,7 @@ POST /api/audit-desktop/document?session=...&kind=record|workpaper
     If-Match: <opened digest>; body: actual DOCX bytes
 ```
 
-错误返回结构化code/message及状态码。事项人工save检查revision及冻结事项、核查点、证据回执，允许补建原事项记录和人工问题；参考维护检查digest，DOCX保存检查If-Match，409保留编辑并要求核对。document GET返回ETag及人工修订/来源分析信息；download读取同一DOCX字节。历史version由本任务元数据定位并校验摘要，只读；生成新版同时核对revision与当前DOCX摘要，保留旧稿原始字节后生成新稿。
+错误返回结构化code/message及状态码。事项人工save检查revision及冻结事项、核查点、证据回执，允许补建原事项记录和人工问题；参考维护检查digest，DOCX保存检查If-Match，409保留编辑并要求核对。document GET返回ETag及人工修订/来源分析信息；download读取同一DOCX字节。历史version由本任务元数据定位并校验摘要，只读；生成新版同时核对revision与当前DOCX摘要，保留旧稿原始字节后生成新稿。任务状态为已完成且原生会话未在执行或等待时，页内当前文稿同样以查看模式打开且不提供保存；会话重新执行或仍有待执行消息时，当前文稿恢复可编辑。
 
 ## 事项登记与证据契约
 

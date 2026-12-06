@@ -1,7 +1,7 @@
 import { mount as mountWord } from './audit-word-editor.js';
 import { createReferencePanel } from './references.js';
 import { registerAuditEntry } from './audit-entry.js';
-import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';
+import { auditExecutionState, buildAuditNavigation, currentManuscriptReadOnly } from './audit-navigation.js';
 import { createAuditSidebar } from './audit-sidebar.js';
 import { createAuditProcess } from './audit-process.js';
 import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';
@@ -693,11 +693,12 @@ window.__ModuleLoader__.load({
           library||packages.length?h(Button,{onClick:()=>updateStart({library:null,sharedChecklistId:'',packages:[]}),disabled:Boolean(state.busy)},'清空选择'):null):null,
         attempt&&!attempt.sent?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:attempt.files.some((file,index)=>!file.receiptId&&!attempt.browserFiles[index])},'继续上传并开始'),h(Button,{onClick:abandonStart},'放弃本次准备')):null);
     }
-    function WordEditor({sessionId,kind}){
+    function WordEditor({sessionId,kind,readOnly=false}){
       const container=React.useRef(null),loadedRevision=React.useRef(state.result?.revision),failedRevision=React.useRef(undefined);
       const [reload,setReload]=React.useState(0);
       const [versions,setVersions]=React.useState([]);
       const version=state.wordVersion||'';
+      const viewing=Boolean(version)||Boolean(readOnly);
       React.useEffect(()=>{
         const revision=state.result?.revision;
         // A failed load must not auto-retry the same revision in a loop; an explicit
@@ -717,8 +718,8 @@ window.__ModuleLoader__.load({
           const response=await fetch(url,{credentials:'same-origin',signal:controller.signal});if(!response.ok)throw new Error((await response.json()).error?.message||'Word尚未就绪');
           etag=response.headers.get('etag');if(!etag)throw new Error('Word缺少版本标识，不能保存');
           const bytes=new Uint8Array(await response.arrayBuffer());if(!active)return;
-          commit({documentMeta:{digest:etag.replace(/^"|"$/g,''),edited:response.headers.get('x-document-edited')==='true',readOnly:Boolean(version),sourceRevision:Number(response.headers.get('x-source-revision')),analysisChanged:response.headers.get('x-analysis-changed')==='true'}});
-          handle=await mountWord(container.current,{bytes,name:kind==='record'?'审计记录.docx':'审计底稿.docx',readOnly:Boolean(version),onDirty:dirty=>{if(active)commit({wordDirty:dirty});},onError:error=>{if(active)commit({error:describe(error)});},onSave:async bytes=>{
+          commit({documentMeta:{digest:etag.replace(/^"|"$/g,''),edited:response.headers.get('x-document-edited')==='true',readOnly:viewing,sourceRevision:Number(response.headers.get('x-source-revision')),analysisChanged:response.headers.get('x-analysis-changed')==='true'}});
+          handle=await mountWord(container.current,{bytes,name:kind==='record'?'审计记录.docx':'审计底稿.docx',readOnly:viewing,onDirty:dirty=>{if(active)commit({wordDirty:dirty});},onError:error=>{if(active)commit({error:describe(error)});},onSave:async bytes=>{
             const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','If-Match':etag},body:bytes,signal:controller.signal}),value=await response.json();
             if(!response.ok||value.error)throw new Error(value.error?.message||'Word保存失败');etag=response.headers.get('etag')||value.digest;if(active)commit({documentMeta:value,notice:'Word已保存，导出使用此文件。'});
           }});
@@ -730,9 +731,9 @@ window.__ModuleLoader__.load({
           commit(state.error?{syncError:'Word加载失败：'+message,wordLoading:false}:{error:message,wordLoading:false});
         }});
         return()=>{active=false;controller.abort();handle?.destroy();if(word===handle)word=undefined;};
-      },[sessionId,kind,version,reload,state.wordGeneration]);
+      },[sessionId,kind,version,reload,state.wordGeneration,viewing]);
       return h('section',{className:'ad-word'},versions.length?h('label',{className:'ad-word-versions'},h('span',null,'文稿版本'),h('select',{'aria-label':'文稿版本',value:version,disabled:Boolean(state.busy)||state.wordLoading,onChange:event=>navigate({wordVersion:event.target.value})},h('option',{value:''},'当前文稿'),...versions.map(entry=>h('option',{key:entry.id,value:entry.id},entry.fileName)))):null,
-        version?h('p',{className:'ad-muted'},'历史文稿保留原件，可查看和导出；编辑请切换当前文稿。'):state.documentMeta?.analysisChanged?h('div',{className:'ad-word-update'},h('p',{className:'ad-warning'},'事项记录已更新。当前人工文稿保留，可核对修改或生成新版。'),h(Button,{onClick:createWordVersion,disabled:state.wordLoading},'生成新版Word')):null,
+        version?h('p',{className:'ad-muted'},'历史文稿保留原件，可查看和导出；编辑请切换当前文稿。'):viewing?h('p',{className:'ad-muted'},'本轮已完成，当前文稿只读，仍可导出。'):state.documentMeta?.analysisChanged?h('div',{className:'ad-word-update'},h('p',{className:'ad-warning'},'事项记录已更新。当前人工文稿保留，可核对修改或生成新版。'),h(Button,{onClick:createWordVersion,disabled:state.wordLoading},'生成新版Word')):null,
         state.wordLoading?h('p',{role:'status'},'正在打开Word…'):null,h('div',{ref:container,className:'ad-word-surface'}));
     }
     const AuditProcess=createAuditProcess(React,ui,fileName);
@@ -805,6 +806,9 @@ window.__ModuleLoader__.load({
         : 'local';
       const hasHistoryRuns = navigation.some(project => project.runs.length);
       const historyOverview = s.page === 'results' && !s.sessionId;
+      const taskLive = taskPage ? nativeExecution(s.sessionId, catalog) : undefined;
+      const wordReadOnly = Boolean(s.wordVersion) || (currentManuscriptReadOnly(s.run, taskLive) && !s.wordDirty);
+      const processPending = s.sessionId && s.result == null && s.run == null ? (s.error ? 'error' : 'loading') : 'empty';
       return h('div',{className:'ad-workbench'},
         h(AuditSidebar,{useAudit:select=>select(s),useWorkspaces:select=>select(ws),useSessions:select=>select(catalog),...navigationActions()}),
         h('main',{className:'audit-desktop','aria-label':accessibleTitle},
@@ -822,10 +826,10 @@ window.__ModuleLoader__.load({
         h('div',{className:'ad-body'},s.sessionId?h('section',{key:s.sessionId+':'+s.view,className:'ad-stage'+(s.view==='word'?' ad-word-view':'')},h(Progress,{catalog}),
             s.view==='word'?r?h(React.Fragment,null,
               h('div',{className:'ad-word-toolbar'},h('label',{className:'ad-word-choice'},h('span',null,'文稿'),h('select',{'aria-label':'文稿',value:s.wordKind,disabled:Boolean(s.busy),onChange:e=>navigate({wordKind:e.target.value,wordVersion:''})},h('option',{value:'record'},'审计记录'),h('option',{value:'workpaper'},'审计底稿'))),
-                h('div',{className:'ad-actions'},h(Button,{icon:ui.IconSaveOutlineRegular,onClick:()=>action('保存Word',async()=>{if(word)await word.save();}),disabled:!s.wordDirty||s.wordLoading,title:s.wordVersion?'历史文稿只读':s.wordLoading?'正在打开Word':!s.wordDirty?'当前文稿没有未保存修改':'保存当前Word修改'},'保存Word'),h(Button,{icon:ui.IconDownloadOutlineRegular,primary:true,onClick:exportDocuments,disabled:!r.records.length||s.wordLoading,title:'导出当前选择的Word文件'},'导出Word'))),
-              r.records.length?h(WordEditor,{sessionId:s.sessionId,kind:s.wordKind}):h('p',{className:'ad-muted',role:'status'},'正在等待首份审计记录，生成后即可编辑和导出Word。')):
+                h('div',{className:'ad-actions'},wordReadOnly?null:h(Button,{icon:ui.IconSaveOutlineRegular,onClick:()=>action('保存Word',async()=>{if(word)await word.save();}),disabled:!s.wordDirty||s.wordLoading,title:s.wordLoading?'正在打开Word':!s.wordDirty?'当前文稿没有未保存修改':'保存当前Word修改'},'保存Word'),h(Button,{icon:ui.IconDownloadOutlineRegular,primary:true,onClick:exportDocuments,disabled:!r.records.length||s.wordLoading,title:'导出当前选择的Word文件'},'导出Word'))),
+              r.records.length?h(WordEditor,{sessionId:s.sessionId,kind:s.wordKind,readOnly:wordReadOnly}):h('p',{className:'ad-muted',role:'status'},'正在等待首份审计记录，生成后即可编辑和导出Word。')):
               h('p',{className:'ad-muted'},'审计记录保存后，Word初稿会在这里出现。'):
-            s.checklists.length?h(React.Fragment,null,...s.checklists.map(checklist=>h(AuditProcess,{key:checklist.path,checklist,result:r,busy:Boolean(s.busy),onEvidence:value=>commit({preview:{...value,sessionId:s.sessionId}})}))):h(AuditProcess,{result:r}),
+            s.checklists.length?h(React.Fragment,null,...s.checklists.map(checklist=>h(AuditProcess,{key:checklist.path,checklist,result:r,busy:Boolean(s.busy),onEvidence:value=>commit({preview:{...value,sessionId:s.sessionId}})}))):h(AuditProcess,{result:r,pending:processPending}),
             s.warnings.length?h('details',{className:'ad-warnings'},h('summary',null,'待核对 '+s.warnings.length),...s.warnings.map((warning,i)=>h('p',{key:i},warning))):null,s.view==='review'?h(ErrorFooter):null):
           h('section',{className:'ad-stage ad-empty'},
             h(ui.IconClockOutlineRegular,{size:26}),
@@ -912,7 +916,7 @@ window.__ModuleLoader__.load({
       }
       lifetime = new AbortController();
       panelContainer=document.createElement('div');panelContainer.className='ad-panel-root';
-      panelParking=document.createElement('div');panelParking.className='ad-panel-parking';panelParking.hidden=true;panelParking.inert=true;
+      panelParking=document.createElement('div');panelParking.className='ad-panel-parking';panelParking.hidden=true;panelParking.inert=true;panelParking.setAttribute('aria-hidden','true');
       document.body.append(panelParking);panelParking.appendChild(panelContainer);
       const resolveNativeModule=modId=>modId==='@dsh-audit/evidence-renderers'&&typeof __AUDIT_EVIDENCE_RENDERERS_FACTORY__==='function'?__AUDIT_EVIDENCE_RENDERERS_FACTORY__(require):require(modId);
       evidencePreview=createEvidencePreview(React,{ctx,api,Modal,nativeRequire:resolveNativeModule,fileName});

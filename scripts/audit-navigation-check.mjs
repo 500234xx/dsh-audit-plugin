@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { auditExecutionState, buildAuditNavigation, getWorkspaceIdentity, sessionViewTarget } from '../src/client/audit-navigation.js';
+import { auditExecutionState, buildAuditNavigation, currentManuscriptReadOnly, getWorkspaceIdentity, sessionViewTarget } from '../src/client/audit-navigation.js';
 import { createAuditSidebar } from '../src/client/audit-sidebar.js';
 import { createAuditTaskActions } from '../src/client/audit-task-actions.js';
 
@@ -45,6 +45,10 @@ assert.equal(JSON.stringify({workspaces:[a,b],sessions,runs}),original);
 assert.equal(auditExecutionState({status:'preparing',recordCount:10,workpaperCount:5},{running:false}).label,'已有成果 · 待确认');
 assert.equal(auditExecutionState({status:'running'},{running:false}).label,'当前未执行 · 待继续');
 assert.equal(auditExecutionState({status:'completed',recordCount:1}).label,'已完成');
+assert.equal(currentManuscriptReadOnly({status:'completed',recordCount:1}, {running:false}), true);
+assert.equal(currentManuscriptReadOnly({status:'completed'}, {running:true}), false);
+assert.equal(currentManuscriptReadOnly({status:'completed'}, {running:false, pendingInbox:{'next-turn':[{}]}}), false);
+assert.equal(currentManuscriptReadOnly({status:'running'}, {running:false}), false);
 assert.equal(auditExecutionState({status:'preparing'},{pendingInbox:{'next-turn':[{}]}}).label,'等待执行 · 1 条待执行消息');
 assert.equal(auditExecutionState({status:'running'},{running:true},true).label,'正在停止执行');
 assert.deepEqual(sessionViewTarget('old','word'),{sessionId:'old',view:'word'});

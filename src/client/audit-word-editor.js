@@ -1,5 +1,6 @@
 import { SuperDoc } from 'superdoc';
 import 'superdoc/style.css';
+import { auditToolbarTexts } from './audit-word-texts.js';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -42,7 +43,7 @@ export async function mount(container, { bytes, name = '成果.docx', readOnly =
       editor = new SuperDoc({
         selector: `#${surface.id}`, toolbar: `#${toolbar.id}`,
         document: new File([original], name, { type: DOCX }), documentMode: readOnly ? 'viewing' : 'editing',
-        modules: { toolbar: { responsiveToContainer: true } },
+        modules: { toolbar: { responsiveToContainer: true, texts: auditToolbarTexts } },
         telemetry: { enabled: false },
         onReady: () => { clearTimeout(timer); resolve(); },
         onEditorUpdate: changed,

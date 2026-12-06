@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import {randomUUID} from 'node:crypto';
 import {registerAuditEntry} from '../src/client/audit-entry.js';
-import {auditExecutionState,buildAuditNavigation} from '../src/client/audit-navigation.js';
+import {auditExecutionState,buildAuditNavigation,currentManuscriptReadOnly} from '../src/client/audit-navigation.js';
 import {createAuditSidebar} from '../src/client/audit-sidebar.js';
 import {createAuditProcess} from '../src/client/audit-process.js';
 import {createAuditTaskDelete} from '../src/client/audit-task-delete.js';
@@ -21,7 +21,7 @@ import {workspaceDisplayTitle} from '@deepseek-ai/dsh-api-workspace-controller/d
 const sourceFlag=process.argv.indexOf('--client-source'),checkFlag=process.argv.indexOf('--check');
 let source=await readFile(sourceFlag>=0?process.argv[sourceFlag+1]:new URL('../src/client/client.js',import.meta.url),'utf8');
 const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
-for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation, currentManuscriptReadOnly } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
 for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';","import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';","import { createLibraryPickerModal, formatFileBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
@@ -164,8 +164,8 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     if(action==='references')return json({results:[]});
     throw new Error('Unexpected request '+action);
   }
-  function element(type){return {type,textContent:'',parentNode:null,children:[],appendChild(child){child.remove();this.children.push(child);child.parentNode=this;},remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;},click(){if(type==='a')downloads.push(this.download);if(type==='input')requests.push({action:'nativeFileDialog'});}};}
-  const document={createElement:element,head:{append(){}},body:{append(){}}};
+  function element(type){return {type,className:'',hidden:false,inert:false,ariaHidden:null,textContent:'',parentNode:null,children:[],setAttribute(name,value){if(name==='hidden')this.hidden=value!=='false';else if(name==='aria-hidden')this.ariaHidden=value;else this[name]=value;},appendChild(child){child.remove();this.children.push(child);child.parentNode=this;return child;},append(...nodes){for(const node of nodes)this.appendChild(node);},remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;},click(){if(type==='a')downloads.push(this.download);if(type==='input')requests.push({action:'nativeFileDialog'});}};}
+  const document={createElement:element,head:{append(){}},body:element('body')};
   const location={hash:'',pathname:options.pathname||'',href:'http://synthetic'+(options.pathname||'/')};const window={__ModuleLoader__:{load:value=>{captured=value;}},location,confirm:()=>confirm,history:{replaceState(_state,_title,url){location.hash=String(url).slice(String(url).indexOf('#'));}},addEventListener:(name,fn)=>windowEvents.set(name,fn),removeEventListener:name=>windowEvents.delete(name)};
   class TestURL extends URL{static createObjectURL(){return 'blob:synthetic';}static revokeObjectURL(){}}
   async function mountWord(_container,options){let dirty=false;const editor={destroyed:false,options,get dirty(){return dirty;},change(){dirty=true;options.onDirty(true);},async save(){await options.onSave(new Uint8Array([80,75,9,9]));dirty=false;options.onDirty(false);},destroy(){this.destroyed=true;}};editors.push(editor);return editor;}
@@ -180,7 +180,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   const resolvedUrls=typeof urlsModule!=='undefined'?urlsModule:await import('../src/client/urls.js');
   const resolvedLibraryPicker=typeof libraryPickerModule!=='undefined'?libraryPickerModule:await import('../src/client/library-picker.js');
   const referencePanelCapture={deps:null,props:null};
-  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:(_R,deps)=>{referencePanelCapture.deps=deps;return props=>{referencePanelCapture.props=props;return React.createElement('p',{},'参考库模块独立测试');};},__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,...resolvedLibraryPicker,File:typeof File==='function'?File:undefined,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
+  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,currentManuscriptReadOnly,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:(_R,deps)=>{referencePanelCapture.deps=deps;return props=>{referencePanelCapture.props=props;return React.createElement('p',{},'参考库模块独立测试');};},__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,...resolvedLibraryPicker,File:typeof File==='function'?File:undefined,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
   context.sessions.binding=id=>nativeBindings.get(id);
   const plugin=captured.factory(name=>{
     if(name==='react')return React;
@@ -192,7 +192,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     }
     throw new Error('Unexpected native platform dependency '+name);
   });plugin.apply(context);await settle();
-  return {plugin,requests,navigation,registrations,registrationSpecs,downloads,nativeFileSaves,fileSaveState,editors,previews,referencePanelCapture,tree,settle,button,click,field,run,storage,location,nativeSources:{workspace:workspaceSource,session:sessionSource},
+  return {plugin,requests,navigation,registrations,registrationSpecs,downloads,nativeFileSaves,fileSaveState,editors,previews,referencePanelCapture,tree,settle,button,click,field,run,storage,location,dom:document,nativeSources:{workspace:workspaceSource,session:sessionSource},
     async open(id=result.sessionId){location.hash='#audit-desktop?session='+encodeURIComponent(id);windowEvents.get('hashchange')();await settle();},
     async poll(){for(const fn of intervals)fn();await settle();},
     set(values){if('beginFailures'in values)beginFailures=values.beginFailures;if('wordLoadFailures'in values)wordLoadFailures=values.wordLoadFailures;if('confirm'in values)confirm=values.confirm;if('legacy'in values)legacy=values.legacy;if('missingResult'in values)missingResult=values.missingResult;if('exportError'in values)exportError=values.exportError;if('saveError'in values)saveError=values.saveError;if('newWorkspaceError'in values)newWorkspaceError=values.newWorkspaceError;if('promptFailures'in values)promptFailures=values.promptFailures;if('uploadFailures'in values)uploadFailures=values.uploadFailures;if('promptAckLoss'in values)promptAckLoss=values.promptAckLoss;if('saveAckLoss'in values)saveAckLoss=values.saveAckLoss;if('holdGet'in values)holdGet=values.holdGet;if(values.result)result=values.result;if(values.live){live=values.live;nativeSubscriber?.();}},
@@ -288,7 +288,12 @@ await check('audit extension preserves native DSH workspace and conversation ren
 await check('native panel navigation preserves the same unsaved audit Word editor',async h=>{
   await h.open();await h.click('审计成果');const editor=h.editors.at(-1);editor.change();await h.settle();
   h.selectNativePanel(false);await h.settle();assert.equal(editor.destroyed,false,'原生导航切出审计不能销毁未保存Word');
+  const parking=h.dom.body.children.find(node=>node.className==='ad-panel-parking');
+  assert.ok(parking,'离开面板后工作台停靠在 body');
+  assert.equal(parking.hidden,true);assert.equal(parking.inert,true);assert.equal(parking.ariaHidden,'true');
+  assert.ok(parking.children.some(node=>node.className==='ad-panel-root'),'未保存工作台留在停靠容器内');
   h.selectNativePanel(true);await h.settle();assert.equal(h.editors.at(-1),editor,'返回审计应继续同一个编辑实例');assert.equal(editor.dirty,true);
+  assert.equal(parking.children.some(node=>node.className==='ad-panel-root'),false,'回到面板后工作台离开停靠容器');
   assert.equal(h.requests.filter(row=>row.action==='/api/audit-desktop/document'&&row.method==='POST').length,0,'切原生面板不自动保存或丢弃');
 });
 await check('project name conflict allows correction without reselecting files or duplicating the task',async h=>{
@@ -475,6 +480,35 @@ await check('single audit entry with native services and preserved tool renderin
 });
 await check('old results remain readable/exportable when native session and run are absent',async h=>{
   h.set({legacy:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('原对话记录已不存在'));assert.ok(text(h.tree()).includes('仍可查看审计成果'));assert.ok(h.button('导出Word'));assert.ok(h.editors.length);await h.click('导出Word');assert.deepEqual(h.downloads,['审计记录.docx']);await h.click('审计过程');assert.ok(text(h.tree()).includes('等待读取上传的事项库 Excel。'));
+});
+await check('opening a task does not paint the empty-checklist sentence before the read returns',async h=>{
+  let release;h.set({holdGet:new Promise(resolve=>{release=resolve;})});
+  const opening=h.open();
+  assert.ok(text(h.tree()).includes('正在读取审计过程'));
+  assert.ok(!text(h.tree()).includes('等待读取上传的事项库 Excel'),'读取完成前不能把已完成任务画成等待上传事项库');
+  release({result:structuredClone(base),warnings:[]});
+  await opening;await h.settle();
+  assert.ok(text(h.tree()).includes('原 Excel 事项名称'));
+  assert.ok(!text(h.tree()).includes('正在读取审计过程'));
+});
+await check('completed idle manuscript is read-only and in-progress work can still be saved',async h=>{
+  h.run.status='completed';await h.open();await h.click('审计成果');
+  assert.equal(h.editors.at(-1).options.readOnly,true);
+  assert.equal(nodes(h.tree(),node=>node.type==='button'&&text(node)==='保存Word').length,0);
+  assert.ok(text(h.tree()).includes('本轮已完成，当前文稿只读'));
+  assert.ok(h.button('导出Word'));
+  h.run.status='running';await h.poll();await h.settle();
+  assert.equal(h.editors.at(-1).options.readOnly,false);
+  assert.ok(h.button('保存Word'));
+});
+await check('a completed run that is still executing keeps the current manuscript editable',async h=>{
+  h.run.status='completed';await h.open();
+  h.set({live:{running:true,pendingSubmissions:[],awaitingFirstTurn:false}});await h.settle();
+  await h.click('审计成果');
+  assert.equal(h.editors.at(-1).options.readOnly,false);
+  assert.ok(h.button('保存Word'));
+  h.set({live:{running:false,pendingSubmissions:[{id:'queued'}],awaitingFirstTurn:false}});await h.settle();
+  assert.equal(h.editors.at(-1).options.readOnly,false,'等待执行时当前文稿仍可编辑');
 });
 await check('new unregistered run shows preparation without false missing-result error',async h=>{
   h.set({missingResult:true});await h.open();await h.click('审计成果');assert.ok(text(h.tree()).includes('审计记录保存后'));assert.ok(!text(h.tree()).includes('尚无记录'));
