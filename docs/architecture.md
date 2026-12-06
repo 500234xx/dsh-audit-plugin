@@ -23,7 +23,7 @@ flowchart TB
 
     subgraph 成果归档["原文溯源复核与受控版本锁 Word 成果"]
         PREVIEW["审计过程按原 Excel 顺序只读呈现核查结论<br/>点击「查看原文」弹窗精准定位 PDF 页码、Excel 选区、Office 转版页或 OFD 签章页图"]
-        WORD["标准母版自动生成《审计记录》《审计底稿》真实 DOCX<br/>页内 SuperDoc 受控版本锁精修（分析更新不覆盖人工稿，支持保留旧稿生成新版）→ 沉淀个人资料库与导出"]
+        WORD["标准母版自动生成《审计记录》《审计底稿》真实 DOCX<br/>页内复用底座 Univer 受控版本锁精修（分析更新不覆盖人工稿，支持保留旧稿生成新版）→ 沉淀个人资料库与导出"]
     end
 
     AUTH --> CURATE --> START --> FREEZE --> READ --> CHECK --> PREVIEW --> WORD
@@ -38,7 +38,7 @@ flowchart LR
     subgraph ClientBundle["同源前端工作台（src/client/ → lib/client.js）"]
         ENTRY["client.js + urls.js + state.js<br/>子路径自适应(/user/<name>/ vs /) · 单模型/单工作区自适应 · 未重启一键引导"]
         PANELS["StartAudit + AuditSidebar + AuditProcess + ReferencePanel<br/>公共标准事项库选用 / 审计过程只读核对 / 分角色参考库与管理员面板"]
-        EDITORS["WordEditor(SuperDoc) + EvidencePreview(PDF/Excel/OFD/图片)<br/>ETag/If-Match 版本锁编辑 + 内联按需解压官方预览渲染器"]
+        EDITORS["WordEditor(Univer Buffer) + EvidencePreview(PDF/Excel/OFD/图片)<br/>ETag/If-Match 版本锁编辑 + 内联按需解压官方预览渲染器"]
     end
 
     subgraph HostEngine["个人实例容器 / 桌面本机宿主（src/ → lib/plugin.js + lib/scope.js）"]

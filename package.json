@@ -1,6 +1,6 @@
 {
   "name": "@dsh-audit/desktop-plugin",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Independent audit tools, shared standard assets, evidence review and editable Word results for DSH Web and Desktop.",
@@ -80,7 +80,7 @@
     "@fortune-sheet/core": "1.0.4",
     "@fortune-sheet/react": "1.0.4",
     "esbuild": "0.25.10",
-    "superdoc": "1.46.3",
+    "@dsh-web/ui": "link:../dsh-web-intranet/deploy/instance/ui-kit",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "jsdom": "29.1.1",

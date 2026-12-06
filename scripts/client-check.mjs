@@ -16,8 +16,7 @@ import * as libraryPickerModule from '../src/client/library-picker.js';
 import {workspaceDisplayTitle} from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 
 // Portable VM handler/contract regression, not DOM, DOCX fidelity or native E2E.
-// Word, reference maintenance and preview have separately tested module boundaries. SuperDoc round trips
-// and Windows native preview/upload are verified separately.
+// Word (Univer buffer bridge), reference maintenance and preview have separately tested module boundaries.
 const sourceFlag=process.argv.indexOf('--client-source'),checkFlag=process.argv.indexOf('--check');
 let source=await readFile(sourceFlag>=0?process.argv[sourceFlag+1]:new URL('../src/client/client.js',import.meta.url),'utf8');
 const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;

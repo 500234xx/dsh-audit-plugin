@@ -1,15 +1,15 @@
 /** Corresponding source for independent plugins and the unchanged official build reference. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, readdir, readFile, readlink, writeFile } from 'node:fs/promises';
+import { lstat, readFile, readlink, writeFile } from 'node:fs/promises';
 import { join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { BUSINESS_SOURCE_ROOTS, BUSINESS_SOURCE_FILES, BUSINESS_SOURCE_EXCLUSIONS, PUBLIC_RELEASE_DOCUMENTS, listBusinessSourceFiles } from './release-resources.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const [output, harnessArg, editorSourceArg] = process.argv.slice(2);
-if (![output, harnessArg, editorSourceArg].every(Boolean)) throw new Error('usage: node scripts/pack-source.mjs <output.zip> <official-source-root> <superdoc-v1.46.3-source.tar.gz>');
+const [output, harnessArg] = process.argv.slice(2);
+if (![output, harnessArg].every(Boolean)) throw new Error('usage: node scripts/pack-source.mjs <output.zip> <official-source-root>');
 const harness = resolve(harnessArg);
 const official = JSON.parse(await readFile(join(root, 'desktop/official-client.json'), 'utf8'));
 const git = args => execFileSync('git', args, { cwd: harness, encoding: 'utf8', maxBuffer: 32 * 1024 ** 2 });
@@ -36,15 +36,10 @@ for (const entry of entries) {
   if (!match || match[2] !== '0' || !['100644', '100755', '120000'].includes(match[1])) throw new Error('Unresolved official source entry');
   await add(harness, 'official-dsh', match[3], match[1]);
 }
-const editorSource = await readFile(resolve(editorSourceArg));
-const editorHash = '6119b62521a58e24b4dfebc791a8508f25d2b2b0de12b27e1014a916620ecf4e';
-if (digest(editorSource) !== editorHash) throw new Error('SuperDoc corresponding source does not match v1.46.3');
-zip.file('third-party/superdoc-v1.46.3-source.tar.gz', editorSource);
-files.push({ path: 'third-party/superdoc-v1.46.3-source.tar.gz', bytes: editorSource.length, sha256: editorHash });
 zip.file('SOURCE-MANIFEST.json', JSON.stringify({ schemaVersion: 2,
   business: { package: '@dsh-audit/desktop-plugin', sourceRoots: BUSINESS_SOURCE_ROOTS, sourceFiles: BUSINESS_SOURCE_FILES, sourceExclusions: BUSINESS_SOURCE_EXCLUSIONS },
   official: { ...official, modified: false, sourceEntries: entries.length },
-  editor: { name: 'superdoc', version: '1.46.3', license: 'AGPL-3.0', sha256: editorHash },
+  editor: { name: 'dsh-univer-office', version: '0.6.2', license: 'Apache-2.0', integration: '@dsh-web/ui/office-buffer' },
   excluded: ['user credentials and deployment seeds', 'audit inputs, answers, sessions and results', 'runtime binaries and developer dependencies'], files,
 }, null, 2));
 zip.file('README-SOURCE.txt', [
@@ -55,8 +50,7 @@ zip.file('README-SOURCE.txt', [
   `git clone --branch ${official.tag} https://github.com/deepseek-ai/deepseek-harness.git dsh-audit-desktop-harness`,
   '审计源码与上述官方检出保持兄弟目录；先在官方树pnpm install --frozen-lockfile并运行pnpm run build:lib:host。',
   '再在审计根pnpm install --frozen-lockfile，按desktop/BUILD-WINDOWS.ps1与desktop/OFFLINE-PAYLOAD.md构建独立插件。',
-  'SuperDoc1.46.3精确上游源码保存在third-party/，其AGPL许可、集成源码、pnpm锁和patches/superdoc@1.46.3.patch均随包。',
-  '编辑器集成：src/client/audit-word-editor.js；构建：scripts/build-client.mjs；本地补丁修正粗体切换及工具栏状态。',
+  '页内DOCX受控编辑统一通过src/client/audit-word-editor.js调用@dsh-web/ui/office-buffer桥接平台Apache-2.0 dsh-univer-office@0.6.2，已不再捆绑AGPL编辑器。',
   '原生预览组件与PDF.js/Fortune资源已捆绑到审计客户端；许可证见assets/licenses/client-dependencies/，无运行时CDN下载。',
   'Office/Java/OFD/7-Zip及物理生产依赖需按现有许可另备；本源码包不代替二进制来源记录，已记录的来源缺口仍保留。',
   '先安装官方客户端，再显式运行一次Install-Audit.cmd安装审计TGZ；日常使用官方客户端入口。',

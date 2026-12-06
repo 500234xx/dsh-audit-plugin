@@ -19,10 +19,10 @@ try {
   })
   await test('business source selection includes explicit build inputs and excludes arbitrary new roots and generated files', async () => {
     const source = join(scratch, 'source')
-    for (const path of ['package.json', 'cordis.patch.yml', 'src/plugin.ts', 'scripts/build-client.mjs', 'desktop/BUILD-WINDOWS.ps1', 'patches/superdoc@1.46.3.patch', '.github/workflows/check.yml', '.specify/scripts/check.ps1', 'components/ofd/pom.xml', 'assets/template.docx']) await put(join(source, path))
+    for (const path of ['package.json', 'cordis.patch.yml', 'src/plugin.ts', 'scripts/build-client.mjs', 'desktop/BUILD-WINDOWS.ps1', '.github/workflows/check.yml', '.specify/scripts/check.ps1', 'components/ofd/pom.xml', 'assets/template.docx']) await put(join(source, path))
     for (const path of ['private/answers.json', 'baseline-sha256.json', '.env.windows', 'lib/plugin.js', 'specs/a/evidence/run.json', 'components/ofd/target/ofd.jar', 'scripts/node_modules/a/index.js', 'docs/personal.zip']) await put(join(source, path))
     const selected = await recipe.listBusinessSourceFiles(source)
-    assert.ok(selected.includes('patches/superdoc@1.46.3.patch'))
+    assert.ok(selected.includes('scripts/build-client.mjs'))
     assert.ok(selected.includes('cordis.patch.yml'))
     assert.ok(selected.includes('assets/template.docx'))
     assert.ok(selected.includes('.github/workflows/check.yml'))

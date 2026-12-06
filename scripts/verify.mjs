@@ -31,7 +31,7 @@ const sourceCases = [
     'document-edit-check', 'manual-review-check', 'evidence-provenance-check', 'evidence-preview-check', 'evidence-injection-check', 'office-preview-check',
     'material-absence-check', 'stop-state-check', 'read-recovery-check', 'native-visual-errors-check', 'checkpoint-evidence-check', 'pdf-assets-check',
     'reference-maintenance-check', 'reference-search-check', 'reference-panel-check',
-    'client-check', 'audit-navigation-check', 'audit-process-ui-check', 'audit-word-texts-check',
+    'client-check', 'audit-navigation-check', 'audit-process-ui-check', 'audit-word-editor-check',
     'runtime-flow-check', 'unified-contract-recovery-check', 'unified-service-check', 'windows-core-smoke',
     'task-deletion-check', 'task-document-delete-check', 'native-upload-contract-check', 'web-package-and-shared-check',
   ].map(name => [name, [...(['read-recovery-check', 'native-visual-errors-check', 'checkpoint-evidence-check', 'pdf-assets-check'].includes(name) ? ['--experimental-transform-types'] : []), 'scripts/' + name + '.mjs']]),

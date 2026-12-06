@@ -6,8 +6,7 @@ param(
   [Parameter(Mandatory=$true)][string]$PayloadOutput,
   [Parameter(Mandatory=$true)][string]$BundleOutput,
   [Parameter(Mandatory=$true)][string]$HarnessRoot,
-  [Parameter(Mandatory=$true)][string]$OfficialInstaller,
-  [Parameter(Mandatory=$true)][string]$SuperDocSource
+  [Parameter(Mandatory=$true)][string]$OfficialInstaller
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Windows x64 build machine required' }
@@ -43,7 +42,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Independent audit TGZ packaging failed' }
   Copy-Item -LiteralPath $OfficialInstaller -Destination (Join-Path $BundleOutput $Expected.filename)
   foreach ($File in @('official-client.json','Install-Audit.ps1','Install-Audit.cmd','setup-audit.mjs','install-offline-plugin.mjs')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $File) -Destination (Join-Path $BundleOutput $File) }
-  & node scripts/pack-source.mjs (Join-Path $BundleOutput 'corresponding-source.zip') $HarnessRoot $SuperDocSource
+  & node scripts/pack-source.mjs (Join-Path $BundleOutput 'corresponding-source.zip') $HarnessRoot
   if ($LASTEXITCODE -ne 0) { throw 'Corresponding source package failed' }
   Write-Host 'Independent client/plugins staged. Installed-client, runtime integration, UI and upgrade acceptance are still required.'
 } finally {

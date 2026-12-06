@@ -29,8 +29,10 @@ export async function setupAudit({ clientRoot, bundleRoot, home }) {
   const { PROFILE_TEMPLATES } = native('@deepseek-ai/dsh-official-bundles');
   const profile = join(targetHome, 'profiles', 'desktop');
   initProfile(profile, PROFILE_TEMPLATES.web.bundles);
+  const hasUniverBundle = await access(join(delivery, 'packages', 'univer-office', 'bundle.json')).then(() => true, () => false);
+  const packageDirs = hasUniverBundle ? ['univer-office', 'audit'] : ['audit'];
   const installed = [];
-  for (const packageDir of ['audit']) {
+  for (const packageDir of packageDirs) {
     const result = await installOfflinePlugin({ profile, bundle: join(delivery, 'packages', packageDir),
       installAnchor, node, pnpm,
       onProgress: ({ phase }) => console.log(JSON.stringify({ package: packageDir, phase })),

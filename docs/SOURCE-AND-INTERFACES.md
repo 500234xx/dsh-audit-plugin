@@ -13,7 +13,7 @@
 | `skills.register` | 在审计scope注册`audit-project`，content直接复用`AUDIT_PROMPT`，不维护第二份方法文本 |
 | `connection.fetch`、原生Connection/Gateway | 客户端自动感知根路径 `/` 或 JupyterHub `/user/<username>/` 子路径发起同源请求；插件不另开独立端口 |
 | 公共素材同源服务（Web 模式） | 一体包 `service/app.py` 经底座 `/services/platform/apps/audit/api/shared/*` 托管公共事项库模板与公共参考库，平台管理员在场景内指派审计管理员维护，实例侧经 `http://platform:8000/apps/audit/api/shared/*` 只读同步并冻结任务快照 |
-| 原生文档预览组件 | 证据弹窗复用同版 `0.2.2-rc.2` 公开PDF/Excel绘制与原会话文件读取，传递页、表格区域或文本位置；Office统一复用审计既有离线转换链生成PDF，OFD复用随包跨平台 `ofdrw-renderer.jar` |
+| 原生文档预览与受控改稿组件 | 证据弹窗复用同版 `0.2.2-rc.2` 公开PDF/Excel绘制与原会话文件读取，传递页、表格区域或文本位置；页内受控版本锁 Word 改稿统一调用底座 `@dsh-web/ui` `mountOfficeBuffer`（桥接 `dsh-univer-office@0.6.2` `/univer-api/buffer-*` 瞬态缓冲接口）；Office转换复用审计既有离线转换链生成PDF，OFD复用随包跨平台 `ofdrw-renderer.jar` |
 | 模型与compaction | 多模型环境展示模型选择，单逻辑模型网关环境（如 `dsh-default`）自动绑定默认模型；压缩使用目标官方实现 |
 
 ## 业务Fetch协议
@@ -73,6 +73,6 @@ Panel切换由原生插槽及业务导航协调。Word/参考编辑缓冲在普�
 
 官方签名EXE与审计TGZ分别保留身份。安装工具只安装审计插件，不初始化模型；正常启动不回装、不改写用户设置。模型配置仍在标准llm-pi-ai，密钥仅在原生credentials及受控部署资源中。
 
-对应源码位于交付根目录，保留精确编辑器上游原件、AGPL许可、本地补丁及锁文件。资源白名单、生成的客户端许可索引和实际成品须一致；T071原组件取得/制作链缺口不能用摘要或格式检查替代。项目资料、会话、金标、凭据和内部验证不属于公开源包输入。[历史失败和验收证据](../docs/MAINTENANCE.md)继续保留原身份。
+对应源码位于交付根目录，保留业务集成源码、锁文件及第三方许可证声明（已清退 AGPL `SuperDoc`，统一复用底座 Apache-2.0 `dsh-univer-office`）。资源白名单、生成的客户端许可索引和实际成品须一致；T071原组件取得/制作链缺口不能用摘要或格式检查替代。项目资料、会话、金标、凭据和内部验证不属于公开源包输入。[历史失败和验收证据](../docs/MAINTENANCE.md)继续保留原身份。
 
 业务实现位置见[源码地图](../docs/MAINTENANCE.md)，重建见[安装说明](INSTALL-OFFLINE.md)，用户操作见[手册](USER-GUIDE.md)。源码/夹具、Windows构建、实际GUI、安装、内网协议与内容质量分别报告，不能将静态接线说明当作任一层验收通过。

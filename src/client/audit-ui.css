@@ -123,9 +123,13 @@
 .ad-empty-demo{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:520px;margin-top:6px}
 .ad-empty-caption{margin:0;font-size:12px;line-height:18px;color:var(--q-text-3,var(--dsw-alias-label-tertiary))}
 .ad-word{margin-top:16px;overflow:auto}
-/* DOCX content/toolbar typography remains owned by the Word editor. */
-.ad-word-surface{min-height:500px;background:var(--ad-soft)}
-.audit-word-editor{min-width:0}
+/* DOCX content/toolbar typography is rendered inside the unified Univer office surface. */
+.ad-word-surface{display:flex;flex-direction:column;height:max(620px,calc(100vh - 230px));min-height:520px;border:1px solid var(--ad-line);border-radius:var(--q-radius-md,var(--dsw-radius-md));overflow:hidden;background:var(--ad-soft)}
+.audit-word-editor,.q-doc-buffer{flex:1;display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;position:relative;overflow:hidden;background:var(--q-surface-1,var(--dsw-alias-bg-layer-1))}
+.audit-desktop .q-doc-frame{flex:1;width:100%;height:100%;border:0;background:var(--q-bg,var(--dsw-alias-bg-base))}
+.audit-desktop .q-doc-frame--loading{opacity:.04}
+.audit-desktop .q-doc-frame--ready{opacity:1}
+.audit-desktop .q-doc-skel{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;font-size:13px;color:var(--q-text-3,var(--dsw-alias-label-tertiary));background:var(--q-surface-1,var(--dsw-alias-bg-layer-1));pointer-events:none;z-index:1}
 .ad-process{max-width:1200px;margin:0 auto 24px}
 .ad-process-source{display:flex;align-items:center;gap:9px;padding:2px 0 14px}
 .ad-process-source strong{flex:1;min-width:0;font-size:14px;font-weight:500;overflow-wrap:anywhere}

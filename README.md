@@ -42,7 +42,7 @@ python tools/build_quickstart.py
 | --- | --- | --- |
 | **生产内网 `ISC_SSO` 实名网关** | 已在云端全真 Docker 栈（`mock-isc` 组织树与多角色会话）完成部门授权、管理员选人、未授权 `403` 与实名日志闭环验真 | 待接入客户生产内网真实 ISC 单点登录票据与真实组织机构编码做生产冒烟 |
 | **内网生产大模型实际审计长程质量** | 已验证单模型网关（`dsh-default`）自动绑定、会话入队、回执强校验、证据定位弹窗与受控 Word 生成编辑全链路 | 真实复杂工程/财务案卷下的模型召回率与长上下文表现须以现场独立盲测案卷评估（工程测试通过不等同于业务准确率承诺） |
-| **Windows 物理客户端安装包（`.exe`）实机回归** | 已在 Linux 容器 `/opt/dsh-runtime` 与 macOS 构建环境下完成全部 44 项宿主/客户端/Office/OFD/SuperDoc 契约验证 | Windows x64 离线捆绑目录（`BUILD-WINDOWS.ps1` + Electron 实机安装运行套件 `installed-runtime`）需在 Windows 物理机构建机执行发布前复核 |
+| **Windows 物理客户端安装包（`.exe`）实机回归** | 已在 Linux 容器 `/opt/dsh-runtime` 与 macOS 构建环境下完成全部宿主/客户端/Office/OFD/Univer 受控缓冲契约验证 | Windows x64 离线捆绑目录（`BUILD-WINDOWS.ps1` + Electron 实机安装运行套件 `installed-runtime`）需在 Windows 物理机构建机执行发布前复核 |
 
 ## 提交与数据边界
 
