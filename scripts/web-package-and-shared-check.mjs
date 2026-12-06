@@ -80,6 +80,35 @@ try {
     const digestAfterFirst = refs.digest;
     await client.syncReferences(refs);
     assert.equal(refs.digest, digestAfterFirst);
+
+    // 2b. Mode A returning 404 HTML seamlessly falls back to Mode B DSH_AUDIT_OVERLAY_URL without leaking HTML.
+    const deadModeAServer = createServer((_req, res) => {
+      res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<!DOCTYPE html><html lang="zh-CN"><head><title>渝电小信 · 访问提示</title></head><body>404</body></html>');
+    });
+    const liveModeBServer = createServer((req, res) => {
+      if (req.url === '/api/shared/references/bundle') {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ policyCsv: updatedPoliciesCsv, classificationCsv: classificationsCsv }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise(resolve => deadModeAServer.listen(0, '127.0.0.1', resolve));
+    await new Promise(resolve => liveModeBServer.listen(0, '127.0.0.1', resolve));
+    const deadPort = deadModeAServer.address().port;
+    const livePort = liveModeBServer.address().port;
+    const prevOverlayUrl = process.env.DSH_AUDIT_OVERLAY_URL;
+    try {
+      process.env.DSH_AUDIT_OVERLAY_URL = `http://127.0.0.1:${livePort}`;
+      const fbClient = new SharedAssetsClient({ platformUrl: `http://127.0.0.1:${deadPort}`, token: 'synthetic-hub-token-99' });
+      assert.equal(await fbClient.syncReferences(refs), true);
+    } finally {
+      deadModeAServer.close();
+      liveModeBServer.close();
+      if (prevOverlayUrl === undefined) delete process.env.DSH_AUDIT_OVERLAY_URL;
+      else process.env.DSH_AUDIT_OVERLAY_URL = prevOverlayUrl;
+    }
   } finally {
     server.close();
     if (prevPlatformUrl === undefined) delete process.env.DSH_PLATFORM_URL; else process.env.DSH_PLATFORM_URL = prevPlatformUrl;

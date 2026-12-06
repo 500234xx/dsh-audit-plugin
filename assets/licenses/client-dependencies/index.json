@@ -9,7 +9,7 @@
   },
   {
     "name": "@deepseek-ai/dsh-api-workspace-controller",
-    "version": "0.2.2-rc.1",
+    "version": "0.2.2-rc.2",
     "license": "MIT",
     "files": [
       "LICENSE"

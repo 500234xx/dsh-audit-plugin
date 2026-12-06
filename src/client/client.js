@@ -8,8 +8,8 @@ import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-previ
 import { createAuditTaskDelete } from './audit-task-delete.js';
 import { createAuditTaskActions } from './audit-task-actions.js';
 import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';
-import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';
-import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
+import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';
+import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
 import { createLibraryPickerModal, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 import './audit-ui.css';
@@ -159,45 +159,112 @@ window.__ModuleLoader__.load({
         ...(payload === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...payload }) }),
         signal,
       });
-      const value = await response.json();
-      if (!response.ok || value.error) { const error = new Error(value.error?.message || `读取失败（${response.status}）`); error.code=value.error?.code; throw error; }
-      return value;
+      const parsed = await readSafeJsonResponse(response, '读取失败');
+      if (!parsed.ok || parsed.data?.error) {
+        const error = new Error(parsed.message);
+        error.code = parsed.code;
+        error.status = parsed.status;
+        throw error;
+      }
+      return parsed.data;
+    }
+    function isSharedGatewayRouteMiss(parsed) {
+      if (parsed.isHtml) return true;
+      if (parsed.status === 401 || parsed.status === 502 || parsed.status === 503 || parsed.status === 504) return true;
+      if (parsed.status === 404) {
+        if (!parsed.data) return true;
+        const msg = String(parsed.data.detail || parsed.data.error?.message || parsed.data.error || '').trim();
+        return !msg || msg === 'Not Found' || msg === 'not enabled' || msg.includes('未注册') || msg.includes('未在能力目录上架');
+      }
+      return false;
+    }
+    function scoreSharedFailure(entry) {
+      if (!entry) return 0;
+      if (entry.networkError) return 5;
+      if (!entry.isHtml && entry.status === 403) return 50;
+      if (entry.status === 401) return 40;
+      if (!entry.isHtml && (entry.status === 502 || entry.status === 503 || entry.status === 504)) return 30;
+      if (entry.status === 502 || entry.status === 503 || entry.status === 504) return 20;
+      if (!entry.isHtml && entry.status === 404) return 15;
+      return 10;
     }
     async function sharedRequest(subpath, options = {}) {
-      const url = sharedApiUrl(subpath);
       const method = options.method || 'GET';
       const rawBody = options.body;
       const isBinary = rawBody instanceof Uint8Array || (typeof ArrayBuffer !== 'undefined' && rawBody instanceof ArrayBuffer);
       const headers = {
         'X-DSH-Source': 'browser',
+        ...(options.raw ? {} : { Accept: 'application/json' }),
         ...(rawBody !== undefined && !isBinary ? { 'Content-Type': 'application/json' } : {}),
         ...(options.headers || {}),
       };
-      const response = await fetch(url, {
-        method,
-        credentials: 'same-origin',
-        headers,
-        ...(rawBody === undefined ? {} : { body: isBinary ? rawBody : JSON.stringify(rawBody) }),
-        signal: options.signal ?? lifetime.signal,
-      });
-      if (options.raw) {
-        if (!response.ok) {
-          let message = `公共素材读取失败（${response.status}）`;
-          try { const err = await response.json(); message = err.detail || err.error?.message || message; } catch {}
-          const error = new Error(message);
-          error.status = response.status;
+      const reqSignal = options.signal ?? lifetime.signal;
+      const candidates = sharedApiCandidates(subpath);
+      let bestFailure = null;
+      const recordFailure = entry => {
+        if (scoreSharedFailure(entry) > scoreSharedFailure(bestFailure)) bestFailure = entry;
+      };
+      for (const url of candidates) {
+        let response;
+        try {
+          response = await fetch(url, {
+            method,
+            credentials: 'same-origin',
+            headers,
+            ...(rawBody === undefined ? {} : { body: isBinary ? rawBody : JSON.stringify(rawBody) }),
+            signal: reqSignal,
+          });
+        } catch (cause) {
+          if (reqSignal?.aborted || cause?.name === 'AbortError') throw cause;
+          recordFailure({ networkError: cause, status: 0, isHtml: false });
+          continue;
+        }
+        if (options.raw) {
+          const mediaType = response.headers.get('content-type') || '';
+          if (response.ok && !isHtmlPayload(mediaType, '')) {
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            if (!(bytes.length > 0 && bytes[0] === 0x3c && isHtmlPayload('', String.fromCharCode(...bytes.subarray(0, Math.min(bytes.length, 64)))))) {
+              rememberSharedApiBase(url);
+              return { bytes, mediaType, url };
+            }
+            recordFailure({ status: 502, isHtml: true, message: formatCleanHttpMessage(502, '', '公共素材读取失败') });
+            continue;
+          }
+          const parsedRawErr = await readSafeJsonResponse(response, '公共素材读取失败');
+          if (isSharedGatewayRouteMiss(parsedRawErr)) {
+            recordFailure(parsedRawErr);
+            continue;
+          }
+          rememberSharedApiBase(url);
+          const error = new Error(parsedRawErr.message);
+          error.code = parsedRawErr.code;
+          error.status = parsedRawErr.status;
           throw error;
         }
-        return { bytes: new Uint8Array(await response.arrayBuffer()), mediaType: response.headers.get('content-type') || '', url };
+        const parsed = await readSafeJsonResponse(response, '公共服务请求失败');
+        if (!parsed.ok && isSharedGatewayRouteMiss(parsed)) {
+          recordFailure(parsed);
+          continue;
+        }
+        rememberSharedApiBase(url);
+        const value = parsed.data;
+        if (!parsed.ok || value?.error || (typeof value?.detail === 'string' && !response.ok)) {
+          const error = new Error(parsed.message);
+          error.code = parsed.code;
+          error.status = parsed.status;
+          throw error;
+        }
+        return value;
       }
-      const value = await response.json();
-      if (!response.ok || value?.error || (typeof value?.detail === 'string' && !response.ok)) {
-        const error = new Error(value?.detail || value?.error?.message || `公共服务请求失败（${response.status}）`);
-        error.code = value?.error?.code;
-        error.status = response.status;
+      if (bestFailure && !bestFailure.networkError) {
+        const error = new Error(bestFailure.message || formatCleanHttpMessage(bestFailure.status, '', '公共服务请求失败'));
+        error.code = bestFailure.code;
+        error.status = bestFailure.status;
         throw error;
       }
-      return value;
+      const netErr = new Error(formatCleanHttpMessage(502, '', '公共服务连接失败'));
+      netErr.status = 502;
+      throw netErr;
     }
     async function refreshSharedBootstrap(required = state.sharedServiceEnabled) {
       try {
@@ -446,7 +513,10 @@ window.__ModuleLoader__.load({
       {
         const url=hostApiUrl('download',location) + '?' + new URLSearchParams({ session: state.sessionId, kind,...(version?{version}:{}) });
         const response = await fetch(url,{credentials:'same-origin',signal:lifetime.signal});
-        if (!response.ok) { let message = `文件读取失败（${response.status}）`; try { message = (await response.json()).error.message; } catch {} throw new Error(message); }
+        if (!response.ok || isHtmlPayload(response.headers?.get?.('content-type') || '', '')) {
+          const parsed = await readSafeJsonResponse(response, '文件读取失败');
+          throw new Error(parsed.message);
+        }
         const name=version?'历史-'+(kind==='record'?'审计记录.docx':'审计底稿.docx'):kind === 'record' ? '审计记录.docx' : '审计底稿.docx';
         return saveFile(await response.blob(),name,url);
       }
@@ -715,13 +785,17 @@ window.__ModuleLoader__.load({
         void(async()=>{
           const history=await api({action:'documentVersions',session:sessionId,kind},undefined,controller.signal);
           if(!active)return;setVersions(history.versions);
-          const response=await fetch(url,{credentials:'same-origin',signal:controller.signal});if(!response.ok)throw new Error((await response.json()).error?.message||'Word尚未就绪');
+          const response=await fetch(url,{credentials:'same-origin',signal:controller.signal});
+          if(!response.ok||isHtmlPayload(response.headers?.get?.('content-type')||'',''))throw new Error((await readSafeJsonResponse(response,'Word尚未就绪')).message);
           etag=response.headers.get('etag');if(!etag)throw new Error('Word缺少版本标识，不能保存');
           const bytes=new Uint8Array(await response.arrayBuffer());if(!active)return;
-          commit({documentMeta:{digest:etag.replace(/^"|"$/g,''),edited:response.headers.get('x-document-edited')==='true',readOnly:viewing,sourceRevision:Number(response.headers.get('x-source-revision')),analysisChanged:response.headers.get('x-analysis-changed')==='true'}});
-          handle=await mountWord(container.current,{bytes,name:kind==='record'?'审计记录.docx':'审计底稿.docx',readOnly:viewing,onDirty:dirty=>{if(active)commit({wordDirty:dirty});},onError:error=>{if(active)commit({error:describe(error)});},onSave:async bytes=>{
-            const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','If-Match':etag},body:bytes,signal:controller.signal}),value=await response.json();
-            if(!response.ok||value.error)throw new Error(value.error?.message||'Word保存失败');etag=response.headers.get('etag')||value.digest;if(active)commit({documentMeta:value,notice:'Word已保存，导出使用此文件。'});
+          commit({documentMeta:{digest:etag.replace(/^"|"$/g,''),edited:response.headers.get('x-document-edited')==='true',readOnly:false,sourceRevision:Number(response.headers.get('x-source-revision')),analysisChanged:response.headers.get('x-analysis-changed')==='true'}});
+          handle=await mountWord(container.current,{bytes,name:kind==='record'?'审计记录.docx':'审计底稿.docx',readOnly:false,onDirty:dirty=>{if(active&&!viewing)commit({wordDirty:dirty});},onError:error=>{if(active)commit({error:describe(error)});},onSave:async bytes=>{
+            const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','If-Match':etag},body:bytes,signal:controller.signal});
+            const parsed=await readSafeJsonResponse(response,'Word保存失败');
+            if(!parsed.ok||parsed.data?.error)throw new Error(parsed.message);
+            const value=parsed.data;
+            etag=response.headers.get('etag')||value.digest;if(active)commit({documentMeta:value,notice:'Word已保存，导出使用此文件。'});
           }});
           if(!active){handle.destroy();return;}word=handle;loadedRevision.current=targetRevision;commit({wordLoading:false});
         })().catch(error=>{if(active&&!controller.signal.aborted){
@@ -878,8 +952,9 @@ window.__ModuleLoader__.load({
             headers: { 'Content-Type': 'application/json', 'X-DSH-Source': 'browser' },
             body: '{}',
           });
-          const value = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(value?.detail || value?.error?.message || `重启请求失败（${response.status}）`);
+          const parsed = await readSafeJsonResponse(response, '重启请求失败');
+          if (!parsed.ok) throw new Error(parsed.message);
+          const value = parsed.data;
           const user = webUsername(location);
           window.location.href = value?.spawn_url || (user ? `/hub/spawn/${encodeURIComponent(user)}` : '/hub/home');
         } catch (cause) {

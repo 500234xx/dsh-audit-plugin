@@ -23,7 +23,7 @@ const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
 for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation, currentManuscriptReadOnly } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
-for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';","import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';","import { createLibraryPickerModal, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';","import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';","import { createLibraryPickerModal, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
   {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
@@ -45,7 +45,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   let nativeList={phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:{id:base.sessionId,running:false}},projectionsBySession:{}};
   let auditRows=options.auditRows,selectModelFailures=0,projectFailures=0;
   let libraryFail=Boolean(options.libraryFail),libraryTree=options.libraryTree??{items:[{name:'2026竣工资料',path:'2026竣工资料',type:'directory',children:[{name:'计量事项库.xlsx',path:'2026竣工资料/计量事项库.xlsx',type:'file',size:128},{name:'尾款数电发票.ofd',path:'2026竣工资料/尾款数电发票.ofd',type:'file',size:256},{name:'竣工结算送审包.tar.gz',path:'2026竣工资料/竣工结算送审包.tar.gz',type:'file',size:512},{name:'现场录像.mp4',path:'2026竣工资料/现场录像.mp4',type:'file',size:64}]}]};
-  let singleWorkspace=Boolean(options.singleWorkspace),sharedServiceEnabled=Boolean(options.sharedServiceEnabled),sharedBootstrap=options.sharedBootstrap??null;
+  let singleWorkspace=Boolean(options.singleWorkspace),sharedServiceEnabled=Boolean(options.sharedServiceEnabled),sharedBootstrap=options.sharedBootstrap??null,overlayBootstrap=options.overlayBootstrap??null,sharedHtmlError=Boolean(options.sharedHtmlError);
   let deleteError='',holdDelete,listError='',nativeArchivePanelSwitch=false,activePanel='audit-desktop';
   let modelCatalog=options.modelCatalog??{default:{provider:'audit-intranet',model:'qwen36-27b'},groups:[{id:'audit-intranet',name:'内网',models:[{id:'qwen36-27b',name:'qwen36-27b'}]},{id:'volces',name:'火山引擎',models:[{id:'ark-code-latest',name:'ark-code-latest',reasoning:{defaultEffort:'high',efforts:[{id:'high',name:'高'}]}}]}],failures:[]};
   const nativeBindings=new Map();
@@ -139,8 +139,11 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
       return new Response(new Uint8Array([80,75,3,4]),{headers:{etag:'"old"','x-document-edited':'false','x-source-revision':String(result.revision),'x-analysis-changed':'false'}});
     }
     if(u.pathname.endsWith('/download'))return new Response(new Uint8Array([80,75,3,4]));
-    if(u.pathname==='/services/platform/apps/audit/api/shared/bootstrap')return sharedBootstrap?json(sharedBootstrap):json({detail:'not enabled'},404);
-    if(u.pathname.startsWith('/services/platform/apps/audit/api/shared/checklists/')&&u.pathname.endsWith('/bytes')){
+    const portalHtml='<!DOCTYPE html><html lang="zh-CN"><head><title>渝电小信 · 访问提示</title></head><body>404</body></html>';
+    const html404=()=>new Response(portalHtml,{status:404,headers:{'content-type':'text/html; charset=utf-8'}});
+    if(u.pathname==='/services/platform/apps/audit/api/shared/bootstrap')return sharedBootstrap?json(sharedBootstrap):(sharedHtmlError?html404():json({detail:'not enabled'},404));
+    if(u.pathname==='/services/audit/api/shared/bootstrap')return overlayBootstrap?json(overlayBootstrap):(sharedHtmlError?html404():json({detail:'not enabled'},404));
+    if((u.pathname.startsWith('/services/platform/apps/audit/api/shared/checklists/')||u.pathname.startsWith('/services/audit/api/shared/checklists/'))&&u.pathname.endsWith('/bytes')){
       return new Response(new Uint8Array([80,75,3,4,1,2,3,4]),{status:200,headers:{'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
     }
     if(action==='environment')return json({singleWorkspace,sharedServiceEnabled});
@@ -177,6 +180,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     }};
   }
   const resolvedUrls=typeof urlsModule!=='undefined'?urlsModule:await import('../src/client/urls.js');
+  resolvedUrls.resetSharedApiBase?.();
   const resolvedLibraryPicker=typeof libraryPickerModule!=='undefined'?libraryPickerModule:await import('../src/client/library-picker.js');
   const referencePanelCapture={deps:null,props:null};
   vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,currentManuscriptReadOnly,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:(_R,deps)=>{referencePanelCapture.deps=deps;return props=>{referencePanelCapture.props=props;return React.createElement('p',{},'参考库模块独立测试');};},__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,...resolvedLibraryPicker,File:typeof File==='function'?File:undefined,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
@@ -490,11 +494,10 @@ await check('opening a task does not paint the empty-checklist sentence before t
   assert.ok(text(h.tree()).includes('原 Excel 事项名称'));
   assert.ok(!text(h.tree()).includes('正在读取审计过程'));
 });
-await check('completed idle manuscript is read-only and in-progress work can still be saved',async h=>{
+await check('completed idle manuscript opens directly editable and savable in Univer',async h=>{
   h.run.status='completed';await h.open();await h.click('审计成果');
-  assert.equal(h.editors.at(-1).options.readOnly,true);
-  assert.equal(nodes(h.tree(),node=>node.type==='button'&&text(node)==='保存Word').length,0);
-  assert.ok(text(h.tree()).includes('本轮已完成，当前文稿只读'));
+  assert.equal(h.editors.at(-1).options.readOnly,false);
+  assert.ok(h.button('保存Word'));
   assert.ok(h.button('导出Word'));
   h.run.status='running';await h.poll();await h.settle();
   assert.equal(h.editors.at(-1).options.readOnly,false);
@@ -1008,6 +1011,40 @@ if(!selectedCheck||selectedCheck==='shared mode bootstrap failure keeps referenc
     assert.equal(h.requests.length,reqCountBefore,'共享模式同步失败时绝不回退请求本地宿主参考库接口');
     checks++;console.log('PASS shared mode bootstrap failure keeps reference library read-only without local fallback');
   }finally{h.cleanup();}
+}
+if(!selectedCheck||selectedCheck==='shared mode falls back to Mode B /services/audit and sanitizes HTML portal errors'){
+  const hFallback=await harness({launch:null,accepted:new Set(),receipts:new Set()},{
+    pathname:'/user/zhangsan/',
+    singleWorkspace:true,
+    sharedServiceEnabled:true,
+    sharedBootstrap:null,
+    sharedHtmlError:true,
+    overlayBootstrap:{user:{username:'zhangsan',canManage:true},checklists:[{id:'ck-b',name:'模式B事项库',fileName:'模式B.xlsx',bytes:512}]},
+  });
+  try{
+    assert.ok(!text(hFallback.tree()).includes('公共审计素材同步失败'),'Mode A 404 HTML 回退命中 Mode B 后不应报错');
+    await hFallback.click('参考库');
+    assert.equal(hFallback.referencePanelCapture.props?.canManage,true);
+    assert.ok(hFallback.referencePanelCapture.props?.exportUrl('policy').startsWith('/services/audit/api/shared/references/export'));
+    checks++;console.log('PASS shared mode falls back from Mode A HTML 404 to Mode B /services/audit');
+  }finally{hFallback.cleanup();}
+
+  const hHtmlErr=await harness({launch:null,accepted:new Set(),receipts:new Set()},{
+    pathname:'/user/zhangsan/',
+    singleWorkspace:true,
+    sharedServiceEnabled:true,
+    sharedBootstrap:null,
+    overlayBootstrap:null,
+    sharedHtmlError:true,
+  });
+  try{
+    const rendered=text(hHtmlErr.tree());
+    assert.ok(rendered.includes('公共审计素材同步失败'));
+    assert.ok(!rendered.includes('<!DOCTYPE'),'HTML 门户响应绝不能把 <!DOCTYPE 暴露进错误横幅');
+    assert.ok(!rendered.includes('<html'),'HTML 门户响应绝不能把 <html 源码暴露进错误横幅');
+    assert.ok(!rendered.includes('Unexpected token'),'HTML 门户响应绝不能暴露 JSON SyntaxError');
+    checks++;console.log('PASS shared mode sanitizes HTML portal error responses without leaking <!DOCTYPE html>');
+  }finally{hHtmlErr.cleanup();}
 }
 assert.ok(checks>0,'At least one requested behavior check must execute.');
 console.log(`client-check: ${checks} passed (VM handlers; not DOM/native E2E)`);

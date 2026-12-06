@@ -6,6 +6,13 @@
 
 const USER_SUBPATH_RE = /^\/user\/([^/]+)(?:\/|$)/;
 
+export const MANAGED_SHARED_API_BASE = '/services/platform/apps/audit/api/shared';
+export const OVERLAY_SHARED_API_BASE = '/services/audit/api/shared';
+export const SHARED_API_BASES = /** @type {const} */ ([MANAGED_SHARED_API_BASE, OVERLAY_SHARED_API_BASE]);
+
+/** @type {string} */
+let activeSharedApiBase = MANAGED_SHARED_API_BASE;
+
 /**
  * @param {{ pathname?: string } | null | undefined} [loc]
  * @returns {string}
@@ -69,11 +76,47 @@ export function libraryApiUrl(subpath = 'tree', loc = globalThis.location) {
 
 /**
  * @param {string} [subpath]
+ * @param {string} [base]
  * @returns {string}
  */
-export function sharedApiUrl(subpath = '') {
+export function sharedApiUrl(subpath = '', base = activeSharedApiBase) {
   const clean = String(subpath || '').replace(/^\/+/, '');
-  return clean ? `/services/platform/apps/audit/api/shared/${clean}` : '/services/platform/apps/audit/api/shared';
+  const prefix = String(base || MANAGED_SHARED_API_BASE).replace(/\/+$/, '');
+  return clean ? `${prefix}/${clean}` : prefix;
+}
+
+/**
+ * Return Mode A (`/services/platform/apps/audit/api/shared`) and Mode B (`/services/audit/api/shared`)
+ * candidate URLs ordered with the most recently verified gateway first.
+ * @param {string} [subpath]
+ * @returns {string[]}
+ */
+export function sharedApiCandidates(subpath = '') {
+  const primary = SHARED_API_BASES.includes(/** @type {any} */ (activeSharedApiBase))
+    ? activeSharedApiBase
+    : MANAGED_SHARED_API_BASE;
+  const orderedBases = [primary, ...SHARED_API_BASES.filter(item => item !== primary)];
+  return orderedBases.map(base => sharedApiUrl(subpath, base));
+}
+
+/**
+ * Remember whichever Mode A / Mode B shared gateway responded cleanly.
+ * @param {string} matchedUrl
+ * @returns {string}
+ */
+export function rememberSharedApiBase(matchedUrl) {
+  const clean = String(matchedUrl || '').trim();
+  for (const base of SHARED_API_BASES) {
+    if (clean === base || clean.startsWith(`${base}/`) || clean.startsWith(`${base}?`)) {
+      activeSharedApiBase = base;
+      break;
+    }
+  }
+  return activeSharedApiBase;
+}
+
+export function resetSharedApiBase() {
+  activeSharedApiBase = MANAGED_SHARED_API_BASE;
 }
 
 /**

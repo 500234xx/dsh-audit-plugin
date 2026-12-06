@@ -1,4 +1,5 @@
 import { formatBytes } from '@dsh-web/ui/office-buffer';
+import { describeError, isHtmlPayload, readSafeJsonResponse } from './errors.js';
 
 export { formatBytes };
 
@@ -202,21 +203,16 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
             credentials: 'same-origin',
             signal: controller.signal,
           });
-          if (!response.ok) {
-            let detail = `读取个人资料库失败（${response.status}）`;
-            try {
-              const payload = await response.json();
-              detail = payload?.error?.message || payload?.detail || detail;
-            } catch {}
-            throw new Error(detail);
+          const parsed = await readSafeJsonResponse(response, '读取个人资料库失败');
+          if (!parsed.ok) {
+            throw new Error(parsed.message);
           }
-          const payload = await response.json();
           if (!active) return;
-          setRootNodes(normalizeLibraryNodes(payload));
+          setRootNodes(normalizeLibraryNodes(parsed.data));
           setLoading(false);
         } catch (cause) {
           if (!active || controller.signal.aborted) return;
-          setError(cause instanceof Error ? cause.message : String(cause));
+          setError(describeError(cause));
           setLoading(false);
         }
       })();
@@ -238,14 +234,14 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
       try {
         const url = libraryApiUrl('tree', getLocation()) + '?' + new URLSearchParams({ path: dirNode.path });
         const response = await fetchFn(url, { method: 'GET', credentials: 'same-origin' });
-        if (!response.ok) throw new Error(`读取目录失败（${response.status}）`);
-        const payload = await response.json();
-        const children = normalizeLibraryNodes(payload);
+        const parsed = await readSafeJsonResponse(response, '读取目录失败');
+        if (!parsed.ok) throw new Error(parsed.message);
+        const children = normalizeLibraryNodes(parsed.data);
         dirNode.children = children;
         dirNode.hasInlineChildren = true;
         setFolderStack(prev => [...prev, { name: dirNode.name, path: dirNode.path, nodes: children }]);
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setError(describeError(cause));
       } finally {
         setLoading(false);
       }
@@ -282,16 +278,12 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
         for (const entry of selectedList) {
           const url = libraryApiUrl('download', getLocation()) + '?' + new URLSearchParams({ path: entry.path });
           const response = await fetchFn(url, { method: 'GET', credentials: 'same-origin' });
-          if (!response.ok) {
-            let detail = `下载资料库文件失败：${entry.name}（${response.status}）`;
-            try {
-              const payload = await response.json();
-              detail = payload?.error?.message || payload?.detail || detail;
-            } catch {}
-            throw new Error(detail);
+          const rawMime = response.headers?.get?.('content-type') || '';
+          if (!response.ok || isHtmlPayload(rawMime, '')) {
+            const parsed = await readSafeJsonResponse(response, `下载资料库文件失败：${entry.name}`);
+            throw new Error(parsed.message);
           }
           const buffer = await response.arrayBuffer();
-          const rawMime = response.headers?.get?.('content-type') || '';
           const mime = rawMime && rawMime !== 'application/octet-stream' ? rawMime : inferMimeType(entry.name);
           const fileObj = typeof File === 'function'
             ? new File([buffer], entry.name, { type: mime })
@@ -301,7 +293,7 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
         onSelect(staged);
         onClose();
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setError(describeError(cause));
         setDownloading(false);
       }
     }

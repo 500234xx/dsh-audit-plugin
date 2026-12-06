@@ -45,7 +45,7 @@ assert.equal(JSON.stringify({workspaces:[a,b],sessions,runs}),original);
 assert.equal(auditExecutionState({status:'preparing',recordCount:10,workpaperCount:5},{running:false}).label,'已有成果 · 待确认');
 assert.equal(auditExecutionState({status:'running'},{running:false}).label,'当前未执行 · 待继续');
 assert.equal(auditExecutionState({status:'completed',recordCount:1}).label,'已完成');
-assert.equal(currentManuscriptReadOnly({status:'completed',recordCount:1}, {running:false}), true);
+assert.equal(currentManuscriptReadOnly({status:'completed',recordCount:1}, {running:false}), false);
 assert.equal(currentManuscriptReadOnly({status:'completed'}, {running:true}), false);
 assert.equal(currentManuscriptReadOnly({status:'completed'}, {running:false, pendingInbox:{'next-turn':[{}]}}), false);
 assert.equal(currentManuscriptReadOnly({status:'running'}, {running:false}), false);

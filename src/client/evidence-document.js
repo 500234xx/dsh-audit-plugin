@@ -61,7 +61,7 @@ export function createEvidenceDocument(React, { ctx, bridge = {} }) {
       void mountBuffer(container, {
         bytes: source.data,
         name: baseNameOf(evidence.path),
-        readOnly: true,
+        readOnly: false,
         sheet: evidence.position?.sheet || '',
         range: evidence.position?.range || '',
         onError: err => {
