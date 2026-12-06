@@ -29,7 +29,13 @@ export function selectWorkbookEvidence(sheets, position = {}) {
     const firstColumn = column(range[1]), lastColumn = column(range[3] || range[1]);
     selection = { row: [Math.min(firstRow,lastRow),Math.max(firstRow,lastRow)], column: [Math.min(firstColumn,lastColumn),Math.max(firstColumn,lastColumn)], row_focus: firstRow, column_focus: firstColumn };
   }
-  return sheets.map((sheet,index) => ({ ...sheet, status: index === selected ? 1 : 0,
+  return sheets.map((sheet,index) => ({
+    ...sheet,
+    defaultRowHeight: Number.isFinite(sheet.defaultRowHeight) && sheet.defaultRowHeight > 0 ? sheet.defaultRowHeight : 24,
+    defaultColWidth: Number.isFinite(sheet.defaultColWidth) && sheet.defaultColWidth > 0 ? sheet.defaultColWidth : 120,
+    row: Math.max(20, Number.isFinite(sheet.row) && sheet.row > 0 ? sheet.row : 1),
+    column: Math.max(10, Number.isFinite(sheet.column) && sheet.column > 0 ? sheet.column : 1),
+    status: index === selected ? 1 : 0,
     ...(index === selected && selection ? { luckysheet_select_save: [selection] } : {}),
   }));
 }

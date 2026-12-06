@@ -4,10 +4,11 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
 import { access, mkdtemp, mkdir, rm, copyFile, writeFile, readdir } from 'node:fs/promises';
-import { join, dirname, basename } from 'node:path';
+import { join, dirname, basename, extname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { AuditError } from '../core/util.js';
+import { convertDocViaOpenGateway } from './open-ocr.js';
 export interface RuntimePaths {
     office: string;
     java: string;
@@ -70,6 +71,16 @@ finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
 } }
 export async function officeConvert(runtime: RuntimePaths, source: string, format: 'pdf' | 'docx' | 'xlsx' | 'pptx', work: string, signal?: AbortSignal): Promise<string> {
+    if (!existsSync(runtime.office)) {
+        const remoteBytes = await convertDocViaOpenGateway(source, format, signal);
+        if (remoteBytes) {
+            const output = join(work, 'output');
+            await mkdir(output, { recursive: true });
+            const outFile = join(output, `${basename(source, extname(source)) || 'converted'}.${format}`);
+            await writeFile(outFile, remoteBytes);
+            return outFile;
+        }
+    }
     const input = join(work, 'input'), output = join(work, 'output'), profile = join(work, 'profile');
     await Promise.all([mkdir(input, { recursive: true }), mkdir(output, { recursive: true }), mkdir(join(profile, 'user'), { recursive: true })]);
     const path = join(input, basename(source));

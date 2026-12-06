@@ -1,4 +1,5 @@
 import { readFile, mkdir, readdir, stat, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { basename, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -6,7 +7,7 @@ import { AuditError, existingInside, int, text } from '../core/util.js';
 import { csvRows } from '../core/references.js';
 import { officeConvert, run, scratch, type RuntimePaths } from './process.js';
 import { slides, wordText, workbook } from './ooxml.js';
-import { ocrPageViaOpenGateway } from './open-ocr.js';
+import { convertDocViaOpenGateway, ocrPageViaOpenGateway, renderOfdPageViaOpenGateway } from './open-ocr.js';
 export const SUPPORTED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.gif', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.ofd', '.txt', '.md', '.markdown', '.csv', '.zip', '.rar'] as const;
 export interface ReadOptions {
     mode?: 'text' | 'image';
@@ -311,6 +312,32 @@ export class DocumentReader {
         return { locator: `图片第${page}页/帧`, page, pageCount: count, imagePath: await this.saveImage(workspace, bytes), note: '图片无本地OCR；调用原生read_image，使用DSH当前会话模型' };
     }
     private async ofd(workspace: string, path: string, o: ReadOptions, signal?: AbortSignal): Promise<PageResult> {
+        if (!existsSync(this.runtime.java)) {
+            const pageNo = int(o.page, 1, 10000, 1);
+            if (o.mode === 'image') {
+                const remotePage = await renderOfdPageViaOpenGateway(path, pageNo, signal);
+                if (remotePage) {
+                    return {
+                        locator: `OFD第${remotePage.page}页`,
+                        page: remotePage.page,
+                        pageCount: remotePage.pageCount,
+                        imagePath: await this.saveImage(workspace, remotePage.pngBytes),
+                        note: '请调用原生read_image核查签章或扫描内容；已复用平台公共文档服务含章渲染',
+                    };
+                }
+            } else {
+                const searchablePdf = await convertDocViaOpenGateway(path, 'pdf', signal);
+                if (searchablePdf) {
+                    return scratch(async (work) => {
+                        const pdfFile = join(work, 'ofd-searchable.pdf');
+                        await writeFile(pdfFile, searchablePdf);
+                        const pdfRes = await this.pdf(workspace, pdfFile, o, signal);
+                        const loc = typeof pdfRes.locator === 'string' ? pdfRes.locator.replace(/^PDF/, 'OFD') : `OFD第${pageNo}页`;
+                        return { ...pdfRes, locator: loc };
+                    });
+                }
+            }
+        }
         const query = o.mode === 'image' ? '' : text(o.query, '正文查询', false, 1000);
         if (query) return scratch(async work => {
             signal?.throwIfAborted();

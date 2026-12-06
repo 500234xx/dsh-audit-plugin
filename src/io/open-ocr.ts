@@ -283,3 +283,118 @@ export async function ocrPageViaOpenGateway(
     const ocrPayload = (await ocrResp.json().catch(() => ({}))) as Record<string, unknown>;
     return extractOcrText(ocrPayload);
 }
+
+export async function renderOfdPageViaOpenGateway(
+    filePath: string,
+    pageNumber: number,
+    signal?: AbortSignal,
+): Promise<{ page: number; pageCount: number; pngBytes: Buffer } | null> {
+    const endpoint = resolveOpenGatewayEndpoint();
+    if (!endpoint) return null;
+    signal?.throwIfAborted();
+    const headers = buildAuthHeaders();
+    const fileBytes = await readFile(filePath);
+    const convTimeout = AbortSignal.timeout(envTimeoutMs('DSH_OPEN_CONVERT_TIMEOUT_MS', 90_000));
+    const convSignal = signal ? AbortSignal.any([signal, convTimeout]) : convTimeout;
+    let resp: Response;
+    try {
+        resp = await fetch(`${endpoint.baseUrl}/doc/convert`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                filename: basename(filePath),
+                content_base64: Buffer.from(fileBytes).toString('base64'),
+                target_format: 'png_pages',
+                pages: String(pageNumber),
+                dpi: 200,
+                response_mode: 'json',
+            }),
+            signal: convSignal,
+        });
+    } catch (error) {
+        if (signal?.aborted) throw error;
+        if (!endpoint.explicit) return null;
+        throw new AuditError(
+            'OFD_FAILED',
+            `无法连接平台开放网关（${endpoint.baseUrl}）渲染 OFD 页图：${error instanceof Error ? error.message : String(error)}`,
+            503,
+        );
+    }
+    if (!resp.ok) {
+        if (!endpoint.explicit && resp.status === 404) return null;
+        const detail = await readErrorDetail(resp);
+        if (detail.includes('页码') || resp.status === 400) {
+            throw new AuditError('PAGE_RANGE', detail || `OFD 请求页码超出物理页数范围（第${pageNumber}页）`, 400);
+        }
+        throw new AuditError(
+            'OFD_FAILED',
+            `平台文档服务渲染 OFD 第${pageNumber}页失败（HTTP ${resp.status}${detail ? `：${detail}` : ''}）`,
+            resp.status === 503 ? 503 : 502,
+        );
+    }
+    const payload = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+    const pngB64 = extractConvertedPagePng(payload, pageNumber);
+    if (!pngB64) {
+        throw new AuditError('OFD_FAILED', `平台文档服务未返回 OFD 第${pageNumber}页图像数据`, 502);
+    }
+    const pageCount = Number(payload.page_count) || 1;
+    return {
+        page: pageNumber,
+        pageCount,
+        pngBytes: Buffer.from(pngB64, 'base64'),
+    };
+}
+
+export async function convertDocViaOpenGateway(
+    filePath: string,
+    targetFormat: 'pdf' | 'docx' | 'xlsx' | 'pptx',
+    signal?: AbortSignal,
+): Promise<Buffer | null> {
+    const endpoint = resolveOpenGatewayEndpoint();
+    if (!endpoint) return null;
+    signal?.throwIfAborted();
+    const headers = buildAuthHeaders();
+    const fileBytes = await readFile(filePath);
+    const convTimeout = AbortSignal.timeout(envTimeoutMs('DSH_OPEN_CONVERT_TIMEOUT_MS', 90_000));
+    const convSignal = signal ? AbortSignal.any([signal, convTimeout]) : convTimeout;
+    let resp: Response;
+    try {
+        resp = await fetch(`${endpoint.baseUrl}/doc/convert`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                filename: basename(filePath),
+                content_base64: Buffer.from(fileBytes).toString('base64'),
+                target_format: targetFormat,
+                response_mode: 'binary',
+            }),
+            signal: convSignal,
+        });
+    } catch (error) {
+        if (signal?.aborted) throw error;
+        if (!endpoint.explicit) return null;
+        throw new AuditError(
+            'CONVERSION_FAILED',
+            `无法连接平台开放网关（${endpoint.baseUrl}）执行文档转换：${error instanceof Error ? error.message : String(error)}`,
+            503,
+        );
+    }
+    if (!resp.ok) {
+        if (!endpoint.explicit && resp.status === 404) return null;
+        const detail = await readErrorDetail(resp);
+        throw new AuditError(
+            'CONVERSION_FAILED',
+            `平台文档转换服务返回错误（HTTP ${resp.status}${detail ? `：${detail}` : ''}）`,
+            resp.status === 503 ? 503 : 502,
+        );
+    }
+    const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+    if (ctype.includes('application/json')) {
+        const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        if (typeof data.content_base64 === 'string' && data.content_base64.trim()) {
+            return Buffer.from(stripDataUrlBase64(data.content_base64), 'base64');
+        }
+        throw new AuditError('CONVERSION_FAILED', String(data.error || '平台文档转换未返回有效二进制载荷'));
+    }
+    return Buffer.from(await resp.arrayBuffer());
+}

@@ -102,7 +102,7 @@ export async function buildMinimalXlsx(sheetName: string, rows: string[][]): Pro
     zip.file(
         'xl/worksheets/sheet1.xml',
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-            `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`,
+            `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr defaultRowHeight="18" defaultColWidth="18"/><sheetData>${sheetRows}</sheetData></worksheet>`,
     );
     return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
