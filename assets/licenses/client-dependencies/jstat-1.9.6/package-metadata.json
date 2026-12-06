@@ -1,8 +1,0 @@
-{
-  "name": "jstat",
-  "version": "1.9.6",
-  "repository": {
-    "type": "git",
-    "url": "http://github.com/jstat/jstat.git"
-  }
-}

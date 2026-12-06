@@ -1,9 +1,0 @@
-{
-  "name": "is-unsafe",
-  "version": "2.0.2",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/NaturalIntelligence/is-unsafe"
-  }
-}

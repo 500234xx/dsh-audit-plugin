@@ -1,9 +1,0 @@
-{
-  "name": "@nodable/entities",
-  "version": "3.0.0",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/nodable/val-parsers.git"
-  }
-}

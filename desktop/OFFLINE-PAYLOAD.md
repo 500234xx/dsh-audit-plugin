@@ -47,7 +47,7 @@ Office 所需的五项 VC AppLocal DLL 保留在审计插件自己的 `office/pr
 
 stage 输出的 `offline-payload.json` 记录配方及逐项摘要。审计 TGZ 由 `scripts/pack-plugin-tarball.mjs` 包含完整生产依赖和 runtime，声明 bundledDependencies；模型 TGZ 只包含接入代码、bundle patch 和说明，通过 peers 使用官方能力。两份 TGZ 各有自己的版本、大小及 SHA256，不能混用上一包清单。
 
-客户端编译复用目标官方 PDF/表格预览依赖，构建时检查 PDF.js 版本与官方 renderer 匹配。Host 的 `pdfjs-dist 6.2.108` 与客户端预览的 `6.3.289` 是各自用途，不能互换 worker。客户端许可证原文和 `assets/licenses/client-dependencies/index.json` 根据实际构建依赖生成，具体成员和数量以本次实际生成的索引及打包文件为准。
+客户端编译统一内联零外部框架依赖的 `@dsh-web/ui/office-buffer` 桥接层（运行期复用同源 `dsh-univer-office@0.6.2` 与高清版式页图接口），不再打包冗余客户端 PDF.js 或 FortuneSheet 副本。Host 的 `pdfjs-dist 6.2.108` 专用于宿主确定性文件读取。客户端许可证原文和 `assets/licenses/client-dependencies/index.json` 根据实际构建依赖生成，具体成员和数量以本次实际生成的索引及打包文件为准。
 
 ## 构建机步骤
 

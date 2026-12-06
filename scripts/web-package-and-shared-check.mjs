@@ -87,46 +87,47 @@ try {
     if (prevNoProxy === undefined) delete process.env.NO_PROXY; else process.env.NO_PROXY = prevNoProxy;
   }
 
-  // 3. Web all-in-one `.tgz` build & catalog limits verification (when shaded OFD JAR is built).
+  // 3. Web all-in-one `.tgz` build & catalog limits verification (JAR-free slim Web package < 5MB).
   const shadedJar = join(root, 'components/ofdrw-renderer/target/ofdrw-renderer.jar');
   const hasShadedJar = await stat(shadedJar).then(s => s.isFile()).catch(() => false);
+  const webOut = join(scratch, 'web-dist');
+  const packStdout = execFileSync(process.execPath, [join(root, 'scripts/pack-web.mjs'), webOut], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  const summary = JSON.parse(packStdout.trim());
+  assert.equal(summary.name, 'dsh-web-audit');
+  assert.equal(summary.version, '0.7.0');
+  assert.ok(summary.bytes <= 5 * 1024 * 1024, `slim Web tgz (${summary.bytes}) must stay <= 5MB`);
+  assert.ok(summary.uncompressedBytes <= 15 * 1024 * 1024, 'uncompressed <= 15MB');
+
+  const extracted = join(scratch, 'extracted');
+  await mkdir(extracted, { recursive: true });
+  const tarBin = process.platform === 'win32' ? 'C:/Windows/System32/tar.exe' : 'tar';
+  execFileSync(tarBin, ['-xzf', summary.tarball, '-C', extracted], { stdio: 'pipe' });
+
+  const manifest = JSON.parse(await readFile(join(extracted, 'package/package.json'), 'utf8'));
+  assert.equal(manifest.dsh.requiresHostBoot, true);
+  assert.equal(manifest.dsh.title, '数字化审计');
+  assert.equal(manifest.dsh.market.title, '数字化审计');
+  assert.equal(manifest.dsh.backend.serviceName, 'audit');
+  assert.equal(manifest.dsh.digitalEmployee, undefined, 'Deprecated dsh.digitalEmployee must not be present in V3 native bundle');
+  const presetYml = await readFile(join(extracted, 'package/presets/audit-desktop/cordis.patch.yml'), 'utf8');
+  assert.ok(presetYml.includes('@deepseek-ai/dsh-agent-preset'), 'Native agent preset declaration required');
+  assert.ok(presetYml.includes('id: audit-desktop') && presetYml.includes('name: 项目审计专员') && presetYml.includes('avatar: 审'));
+  const webClientJs = await readFile(join(extracted, 'package/lib/client.js'), 'utf8');
+  assert.ok(webClientJs.includes('dsh-web-audit'), 'Web client bundle must register owner ID dsh-web-audit');
+  assert.ok(!webClientJs.includes('@dsh-audit/desktop-plugin'), 'Web client bundle must not retain desktop owner ID');
+  assert.ok(!webClientJs.includes('cdnjs.cloudflare.com'), 'Web client bundle must contain zero public CDN fallback URLs');
+  assert.ok(!webClientJs.includes('fortune-sheet') && !webClientJs.includes('__AUDIT_EVIDENCE_RENDERERS_FACTORY__'), 'Web client bundle must contain zero duplicate FortuneSheet/PDF.js bundles');
+  assert.equal((webClientJs.match(/__ModuleLoader__\.load\(/g) || []).length, 1, 'Web client bundle must register exactly one top-level module');
+  const tarEntries = execFileSync(tarBin, ['-tzf', summary.tarball], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+  assert.ok(tarEntries.every(name => !name.split('/').some(seg => seg.startsWith('._'))), 'Tarball must not contain macOS AppleDouble ._* metadata files');
+  assert.ok(tarEntries.every(name => !name.endsWith('.jar')), 'Web tarball must not bundle desktop-only Java JARs');
+  await stat(join(extracted, 'package/service/app.py'));
+  await stat(join(extracted, 'package/service/seed/policies.csv'));
+
   if (hasShadedJar) {
-    const webOut = join(scratch, 'web-dist');
-    const packStdout = execFileSync(process.execPath, [join(root, 'scripts/pack-web.mjs'), webOut], {
-      cwd: root,
-      encoding: 'utf8',
-    });
-    const summary = JSON.parse(packStdout.trim());
-    assert.equal(summary.name, 'dsh-web-audit');
-    assert.ok(summary.bytes <= 50 * 1024 * 1024, 'tgz <= 50MB');
-    assert.ok(summary.uncompressedBytes <= 80 * 1024 * 1024, 'uncompressed <= 80MB');
-    assert.ok(summary.ofdMainBytes < 20 * 1024 * 1024, 'ofdrw-renderer.jar < 20MB');
-    assert.ok(summary.ofdBcprovBytes < 20 * 1024 * 1024, 'bcprov.jar < 20MB');
-
-    const extracted = join(scratch, 'extracted');
-    await mkdir(extracted, { recursive: true });
-    const tarBin = process.platform === 'win32' ? 'C:/Windows/System32/tar.exe' : 'tar';
-    execFileSync(tarBin, ['-xzf', summary.tarball, '-C', extracted], { stdio: 'pipe' });
-
-    const manifest = JSON.parse(await readFile(join(extracted, 'package/package.json'), 'utf8'));
-    assert.equal(manifest.dsh.requiresHostBoot, true);
-    assert.equal(manifest.dsh.backend.serviceName, 'audit');
-    assert.equal(manifest.dsh.digitalEmployee, undefined, 'Deprecated dsh.digitalEmployee must not be present in V3 native bundle');
-    const presetYml = await readFile(join(extracted, 'package/presets/audit-desktop/cordis.patch.yml'), 'utf8');
-    assert.ok(presetYml.includes('@deepseek-ai/dsh-agent-preset'), 'Native agent preset declaration required');
-    assert.ok(presetYml.includes('id: audit-desktop') && presetYml.includes('name: 项目审计专员') && presetYml.includes('avatar: 审'));
-    const webClientJs = await readFile(join(extracted, 'package/lib/client.js'), 'utf8');
-    assert.ok(webClientJs.includes('dsh-web-audit'), 'Web client bundle must register owner ID dsh-web-audit');
-    assert.ok(!webClientJs.includes('@dsh-audit/desktop-plugin'), 'Web client bundle must not retain desktop owner ID');
-    assert.ok(!webClientJs.includes('cdnjs.cloudflare.com'), 'Web client bundle must contain zero public CDN fallback URLs');
-    assert.equal((webClientJs.match(/__ModuleLoader__\.load\(/g) || []).length, 1, 'Web client bundle must register exactly one top-level module');
-    const tarEntries = execFileSync(tarBin, ['-tzf', summary.tarball], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
-    assert.ok(tarEntries.every(name => !name.split('/').some(seg => seg.startsWith('._'))), 'Tarball must not contain macOS AppleDouble ._* metadata files');
-    await stat(join(extracted, 'package/service/app.py'));
-    await stat(join(extracted, 'package/service/seed/policies.csv'));
-    await stat(join(extracted, 'package/lib/ofd/ofdrw-renderer.jar'));
-    await stat(join(extracted, 'package/lib/ofd/bcprov.jar'));
-
     const javaCandidates = [
       process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin/java') : '',
       '/opt/homebrew/opt/openjdk/bin/java',
@@ -141,19 +142,6 @@ try {
       } catch {}
     }
     if (javaBin) {
-      // Prove `Class-Path: bcprov.jar` resolves BouncyCastle in `-cp ofdrw-renderer.jar` mode:
-      // invoking SearchMain with no args prints usage / exits cleanly without NoClassDefFoundError.
-      let stderrText = '';
-      try {
-        execFileSync(javaBin, ['-Djava.awt.headless=true', '-cp', join(extracted, 'package/lib/ofd/ofdrw-renderer.jar'), 'cn.dsh.audit.ofd.SearchMain'], {
-          encoding: 'utf8',
-          stdio: 'pipe',
-        });
-      } catch (err) {
-        stderrText = String(err.stderr || err.message || '');
-      }
-      assert.ok(!stderrText.includes('ClassNotFoundException') && !stderrText.includes('NoClassDefFoundError'), `Unexpected classpath error: ${stderrText}`);
-
       // 4. Verify Web-mode Open Gateway `doc/convert` + `vision/ocr` fallback on scanned PDF & image-only `.ofd`,
       //    503 Fail-Loud Chinese explanation, and 100% untouched Desktop standalone behavior.
       const wsOcr = join(scratch, 'ocr-workspace');
@@ -190,7 +178,7 @@ try {
         office: 'soffice',
         java: javaBin,
         sevenZip: '7z',
-        ofdJar: join(extracted, 'package/lib/ofd/ofdrw-renderer.jar'),
+        ofdJar: shadedJar,
       });
 
       let gatewayHits = [];

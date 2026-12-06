@@ -51,7 +51,7 @@ zip.file('README-SOURCE.txt', [
   '审计源码与上述官方检出保持兄弟目录；先在官方树pnpm install --frozen-lockfile并运行pnpm run build:lib:host。',
   '再在审计根pnpm install --frozen-lockfile，按desktop/BUILD-WINDOWS.ps1与desktop/OFFLINE-PAYLOAD.md构建独立插件。',
   '页内DOCX受控编辑统一通过src/client/audit-word-editor.js调用@dsh-web/ui/office-buffer桥接平台Apache-2.0 dsh-univer-office@0.6.2，已不再捆绑AGPL编辑器。',
-  '原生预览组件与PDF.js/Fortune资源已捆绑到审计客户端；许可证见assets/licenses/client-dependencies/，无运行时CDN下载。',
+  '证据原文预览与页内DOCX受控编辑统一复用@dsh-web/ui/office-buffer与dsh-univer-office@0.6.2；许可证见assets/licenses/client-dependencies/，无运行时CDN下载。',
   'Office/Java/OFD/7-Zip及物理生产依赖需按现有许可另备；本源码包不代替二进制来源记录，已记录的来源缺口仍保留。',
   '先安装官方客户端，再显式运行一次Install-Audit.cmd安装审计TGZ；日常使用官方客户端入口。',
   '通过原生Models维护连接与容量，普通启动不重复安装或回写。用户数据不属于插件代码。',

@@ -33,12 +33,12 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    UI["审计人员浏览器 / DSH Desktop 客户端<br/>左侧一级业务应用入口「审计」"]
+    UI["审计人员浏览器 / DSH Desktop 客户端<br/>左侧一级业务应用入口「数字化审计」"]
 
     subgraph ClientBundle["同源前端工作台（src/client/ → lib/client.js）"]
         ENTRY["client.js + urls.js + state.js<br/>子路径自适应(/user/<name>/ vs /) · 单模型/单工作区自适应 · 未重启一键引导"]
         PANELS["StartAudit + AuditSidebar + AuditProcess + ReferencePanel<br/>公共标准事项库选用 / 审计过程只读核对 / 分角色参考库与管理员面板"]
-        EDITORS["WordEditor(Univer Buffer) + EvidencePreview(PDF/Excel/OFD/图片)<br/>ETag/If-Match 版本锁编辑 + 内联按需解压官方预览渲染器"]
+        EDITORS["WordEditor + EvidencePreview（统一复用 @dsh-web/ui/office-buffer）<br/>ETag/If-Match 版本锁编辑 + Univer 选区定位与免 PDFium 高清页图预览"]
     end
 
     subgraph HostEngine["个人实例容器 / 桌面本机宿主（src/ → lib/plugin.js + lib/scope.js）"]
@@ -102,7 +102,7 @@ flowchart TB
 flowchart TB
     subgraph Onboarding["底座 All-in-One 标准一体包准入（dsh-web-audit-<ver>.tgz）"]
         M1["单包双载荷自动分发<br/>package/lib+assets+presets 发布内网 verdaccio；package/service 由 Guardian 拉起 dsh-app-audit"]
-        M2["单文件 < 20MB / 整包 < 50MB 合规拆分<br/>client.js 内联 gzip 渲染器(~12.6MB)；ofdrw-renderer.jar + bcprov.jar Class-Path 拆分"]
+        M2["轻量纯前端+服务一体包（< 1.5MB）<br/>统一复用 @dsh-web/ui + Univer + 公共文档服务，剔除重复 FortuneSheet/PDF.js 与无用 JAR"]
         M3["动态预载热保护<br/>在线未重启容器预载 client.js 时渲染「立即重启工作台启用」，杜绝未挂载宿主导致白屏"]
     end
 

@@ -1,3 +1,7 @@
+import { formatBytes } from '@dsh-web/ui/office-buffer';
+
+export { formatBytes };
+
 export const CHECKLIST_EXTENSIONS = ['.xlsx', '.xls'];
 export const MATERIALS_EXTENSIONS = [
   '.zip', '.rar', '.7z', '.tar.gz', '.tgz',
@@ -11,14 +15,6 @@ export function isAllowedLibraryFile(name, mode = 'materials') {
   if (!low) return false;
   const allowed = mode === 'checklist' ? CHECKLIST_EXTENSIONS : MATERIALS_EXTENSIONS;
   return allowed.some(ext => low.endsWith(ext));
-}
-
-export function formatFileBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (!Number.isFinite(n) || n <= 0) return '0 B';
-  if (n < 1024) return `${Math.round(n)} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function mergeStagedFiles(existing = [], incoming = []) {
@@ -411,12 +407,12 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
                 h('span', { className: 'ad-library-row-meta' },
                   entry.isDir
                     ? '进入目录'
-                    : (entry.size ? formatFileBytes(entry.size) : '') + (selected ? ' · 已选' : '')));
+                    : (entry.size ? formatBytes(entry.size) : '') + (selected ? ' · 已选' : '')));
             })),
       h('footer', { className: 'ad-library-foot' },
         h('span', { className: 'ad-muted' },
           selectedList.length
-            ? `已选 ${selectedList.length} 个文件（${formatFileBytes(selectedList.reduce((sum, item) => sum + (item.size || 0), 0))}）`
+            ? `已选 ${selectedList.length} 个文件（${formatBytes(selectedList.reduce((sum, item) => sum + (item.size || 0), 0))}）`
             : '请选择要载入的文件'),
         h('div', { className: 'ad-actions' },
           h('button', { type: 'button', className: 'ad-btn', disabled: downloading, onClick: onClose }, '取消'),

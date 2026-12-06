@@ -3,10 +3,10 @@
  *
  * Satisfies `deploy/platform/app/catalog.py` & `deploy/hub/guardian.py` contracts:
  * - Single `.tgz` <= 50MB, total uncompressed <= 80MB, every member <= 20MB.
- * - Splits `org/bouncycastle/**` from shaded `ofdrw-renderer.jar` into sibling `bcprov.jar`
- *   referenced via `Class-Path: bcprov.jar` in `META-INF/MANIFEST.MF` so every JAR < 20MB.
- * - Includes `package/service/app.py` + `package/service/seed/*.csv` for `dsh-app-audit`,
- *   and sets `dsh.requiresHostBoot = true` so both Cordis Host tools and `dsh-app-audit` deploy.
+ * - Excludes desktop-only `ofdrw-renderer.jar` / `bcprov.jar` (Web containers delegate `.ofd`
+ *   and Office page rendering to the shared `doc-service` Open Gateway, keeping the Web bundle < 1.5MB).
+ * - Sets business app `dsh.title = "数字化审计"` so sidebar app navigation is cleanly distinguished
+ *   from the bundled Digital Employee `"项目审计专员"`.
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -15,55 +15,11 @@ import { cp, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:f
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import JSZip from 'jszip';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const SINGLE_FILE_MAX = 20 * 1024 * 1024;
 const UNCOMPRESSED_MAX = 80 * 1024 * 1024;
 const TGZ_MAX = 50 * 1024 * 1024;
-
-async function splitOfdJar(shadedJarPath, outDir) {
-  const shadedBytes = await readFile(shadedJarPath);
-  const srcZip = await JSZip.loadAsync(shadedBytes);
-  const mainZip = new JSZip();
-  const bcZip = new JSZip();
-
-  for (const [entryName, entry] of Object.entries(srcZip.files)) {
-    if (entry.dir) continue;
-    if (/^META-INF\/[^/]+\.(?:SF|DSA|RSA|EC)$/i.test(entryName)) continue;
-    if (entryName === 'META-INF/MANIFEST.MF') continue;
-    const content = await entry.async('uint8array');
-    if (entryName.startsWith('org/bouncycastle/')) {
-      bcZip.file(entryName, content);
-    } else {
-      mainZip.file(entryName, content);
-    }
-  }
-
-  const mainManifest = [
-    'Manifest-Version: 1.0',
-    'Main-Class: cn.dsh.audit.ofd.RenderMain',
-    'Class-Path: bcprov.jar',
-    '',
-  ].join('\r\n');
-  const bcManifest = [
-    'Manifest-Version: 1.0',
-    '',
-  ].join('\r\n');
-  mainZip.file('META-INF/MANIFEST.MF', mainManifest);
-  bcZip.file('META-INF/MANIFEST.MF', bcManifest);
-
-  await mkdir(outDir, { recursive: true });
-  const mainBytes = await mainZip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-  const bcBytes = await bcZip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-
-  assert.ok(mainBytes.length < SINGLE_FILE_MAX, `ofdrw-renderer.jar (${mainBytes.length}) exceeds 20MB single-file limit`);
-  assert.ok(bcBytes.length < SINGLE_FILE_MAX, `bcprov.jar (${bcBytes.length}) exceeds 20MB single-file limit`);
-
-  await writeFile(join(outDir, 'ofdrw-renderer.jar'), mainBytes);
-  await writeFile(join(outDir, 'bcprov.jar'), bcBytes);
-  return { mainBytes: mainBytes.length, bcBytes: bcBytes.length };
-}
 
 async function collectStats(dir, relPrefix = '') {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -85,7 +41,6 @@ async function collectStats(dir, relPrefix = '') {
 
 const pkgRaw = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const version = pkgRaw.version;
-const shadedOfd = resolve(process.env.AUDIT_OFD_JAR || join(root, 'components/ofdrw-renderer/target/ofdrw-renderer.jar'));
 
 for (const required of [
   join(root, 'lib/plugin.js'),
@@ -94,7 +49,6 @@ for (const required of [
   join(root, 'service/app.py'),
   join(root, 'assets/reference/policies.csv'),
   join(root, 'assets/reference/classifications.csv'),
-  shadedOfd,
 ]) {
   await stat(required).catch(() => {
     throw new Error(`Missing required build artifact for pack:web: ${required}`);
@@ -110,8 +64,9 @@ try {
   for (const dirName of ['lib', 'assets']) {
     await cp(join(root, dirName), join(pkgDir, dirName), { recursive: true });
   }
-  // Remove build metafile (~1.2MB) not needed at runtime inside container.
   await rm(join(pkgDir, 'lib/client.meta.json'), { force: true });
+  await rm(join(pkgDir, 'lib/ofd'), { recursive: true, force: true });
+  await rm(join(pkgDir, 'assets/ofd'), { recursive: true, force: true });
 
   // Rewrite client bundle registration owner ID to match Web package name `dsh-web-audit`
   // so DSH ClientModuleSystem resolves `dsh-web-audit` on first combo load without duplicate re-execution.
@@ -120,9 +75,6 @@ try {
   const rewrittenClientJs = rawClientJs.replaceAll('@dsh-audit/desktop-plugin', 'dsh-web-audit');
   assert.ok(rewrittenClientJs !== rawClientJs && rewrittenClientJs.includes('dsh-web-audit'), 'Failed to rewrite client module ID to dsh-web-audit');
   await writeFile(webClientPath, rewrittenClientJs, 'utf8');
-
-  // Split OFD renderer JAR so every member stays strictly below 20MB.
-  const ofdSizes = await splitOfdJar(shadedOfd, join(pkgDir, 'lib/ofd'));
 
   // Rewrite Cordis patch descriptors to match Web package name `dsh-web-audit`.
   const rootPatch = (await readFile(join(root, 'cordis.patch.yml'), 'utf8'))
@@ -143,7 +95,7 @@ try {
     name: 'dsh-web-audit',
     version,
     type: 'module',
-    description: '项目审计专员：原件取证核查、共用标准事项库与政策分类库、可编辑审计记录与底稿。',
+    description: '数字化审计工作台：原件确定性取证核查、共用标准事项库与政策分类库、Univer 在线审阅与导出审计记录和底稿。',
     exports: pkgRaw.exports,
     dependencies: pkgRaw.dependencies,
     peerDependencies: Object.fromEntries(Object.keys(pkgRaw.peerDependencies || {}).map(k => [k, '*'])),
@@ -152,7 +104,7 @@ try {
       kind: 'plugin',
       appKind: 'business-app',
       category: 'app',
-      title: '审计',
+      title: '数字化审计',
       requiresHostBoot: true,
       backend: {
         serviceName: 'audit',
@@ -160,8 +112,8 @@ try {
         healthz: '/healthz',
       },
       market: {
-        title: '项目审计专员',
-        summary: '导入事项库与资料包，逐项取证核查文件内容与签章，在线审阅并导出审计记录与底稿 Word。',
+        title: '数字化审计',
+        summary: '导入标准审计事项库与送审资料包，逐项确定性取证核查文件内容与签章，在线审阅并导出审计记录与底稿 Word。',
       },
       bundle: pkgRaw.dsh.bundle,
       client: pkgRaw.dsh.client,
@@ -192,8 +144,6 @@ try {
     tarball: tarballPath,
     bytes: tarballBytes.length,
     uncompressedBytes,
-    ofdMainBytes: ofdSizes.mainBytes,
-    ofdBcprovBytes: ofdSizes.bcBytes,
     fileCount: files.length,
     sha256,
   }));

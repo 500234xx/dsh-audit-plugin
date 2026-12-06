@@ -1,6 +1,6 @@
 {
   "name": "@dsh-audit/desktop-plugin",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Independent audit tools, shared standard assets, evidence review and editable Word results for DSH Web and Desktop.",
@@ -77,8 +77,6 @@
     "@deepseek-ai/dsh-skill": "link:../dsh-audit-desktop-harness/packages/skill/skill",
     "@deepseek-ai/dsh-tools": "link:../dsh-audit-desktop-harness/packages/core/tools",
     "@deepseek-ai/dsh-workspace": "link:../dsh-audit-desktop-harness/packages/workspace/workspace",
-    "@fortune-sheet/core": "1.0.4",
-    "@fortune-sheet/react": "1.0.4",
     "esbuild": "0.25.10",
     "@dsh-web/ui": "link:../dsh-web-intranet/deploy/instance/ui-kit",
     "react": "18.3.1",

@@ -9,7 +9,7 @@ import {
 } from '../src/client/state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from '../src/client/errors.js';
 import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, userSubpathPrefix } from '../src/client/urls.js';
-import { isAllowedLibraryFile, formatFileBytes, mergeStagedFiles, normalizeLibraryNodes } from '../src/client/library-picker.js';
+import { isAllowedLibraryFile, formatBytes, mergeStagedFiles, normalizeLibraryNodes } from '../src/client/library-picker.js';
 
 const state = createInitialState();
 for (const field of ['page', 'sessionId', 'run', 'result', 'preview', 'error', 'syncError', 'busy', 'busyId', 'deleteTask', 'deleteError', 'nativeSessionError', 'wordVersion', 'start']) {
@@ -74,8 +74,8 @@ assert.equal(isAllowedLibraryFile('审计事项表.xlsx', 'checklist'), true);
 assert.equal(isAllowedLibraryFile('送审资料包.zip', 'checklist'), false);
 assert.equal(isAllowedLibraryFile('送审资料包.tar.gz', 'materials'), true);
 assert.equal(isAllowedLibraryFile('数电发票.OFD', 'materials'), true);
-assert.equal(formatFileBytes(512), '512 B');
-assert.equal(formatFileBytes(2048), '2.0 KB');
+assert.equal(formatBytes(512), '512 B');
+assert.equal(formatBytes(2048), '2.0 KB');
 assert.deepEqual(
   mergeStagedFiles([{ name: 'a.zip', size: 10 }, { name: 'b.ofd', size: 20 }], [{ name: 'b.ofd', size: 25 }, { name: 'c.pdf', size: 30 }]),
   [{ name: 'a.zip', size: 10 }, { name: 'b.ofd', size: 25 }, { name: 'c.pdf', size: 30 }],

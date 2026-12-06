@@ -76,7 +76,7 @@
    - 全面采用 `var(--q-<青衡语义令牌>, var(--dsw-alias-<原生令牌>))` 双兼容 CSS 变量，适配浅色与深色双主题；
    - 文件选择框改用实线边框与表面层级色（彻底清除 `dashed` 虚线边框），零 Emoji 装饰符、零硬编码十六进制或 `rgb()` 色值，100% 通过 `node ../dsh-web-intranet/tools/ui-lint.mjs src/client`。
 4. **双产物标准构建**：
-   - **Web 原生标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000, "healthz": "/healthz" }`，不含已废止的 `dsh.digitalEmployee` 字段，随包「项目审计专员」元数据直接内聚于 `package/presets/audit-desktop/cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 声明中，构建期剥离第三方库内置 CDN 回退串，100% 通过平台 7 项离线兼容性预检，整包体积约 `28.8 MB < 50 MB` 上限，包内最大单文件约 `17.0 MB < 20 MB` 上限）；
+   - **Web 原生标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.title: "数字化审计"` 严格区分随包对话专员「项目审计专员」，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000, "healthz": "/healthz" }`，不含已废止的 `dsh.digitalEmployee` 字段，随包「项目审计专员」元数据直接内聚于 `package/presets/audit-desktop/cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 声明中；Web 包不再捆绑容器无用的 `ofdrw-renderer.jar` / `bcprov.jar`、第二套表格引擎 `@fortune-sheet/*` 与私有前端 `pdfjs-dist` 渲染包，整包体积精简至 `< 1.5 MB`，100% 通过平台 7 项离线兼容性预检）；
    - **Windows 桌面离线包（`stage:offline` + `pack-plugin-tarball`）**：保持 `@dsh-audit/desktop-plugin` 离线全量捆绑能力不变。
 
 ---
@@ -122,3 +122,4 @@
 | 2026-12-05 | `0.5.1` | 新增一键「加载示范审计样例项目」（`POST /api/audit-desktop/demo-project`，在个人隔离工作区内确定性生成《营销2.0计量资产数字化改造项目竣工结算审计（示范样例）》全套原件、读取回执、正反证据链与可导出 `审计记录.docx`/`审计底稿.docx`）；`发起审计` 改为显式分步选件 + **`开始智能取证核查`** 主按钮，并支持 **`从个人资料库选择`**（同源联动 `./api/dsh-web-library/tree` 与 `download`） |
 | 2026-12-05 | `0.5.1` | 走查交互：Word 工具栏经 SuperDoc `modules.toolbar.texts` 使用中文，并补丁隐藏状态词避免英文 `selected`/`unset`；已完成且未在执行或等待的当前文稿只读、不提供保存；离开审计面板时停靠树计算为 `display: none`；读取完成前审计过程不显示「等待上传事项库」；禁用主按钮使用灰色表面令牌；政策依据与问题分类区分读取中、空库与无匹配 |
 | 2026-12-06 | `0.6.0` | 全平台办公编辑器统一收口：清退 AGPL-3.0 `SuperDoc` 依赖、补丁与归档脚本，审计成果页内改稿与历史查看全面复用底座 `@dsh-web/ui` `mountOfficeBuffer`（桥接 `dsh-univer-office@0.6.2` Apache-2.0 受控缓冲模式，完整保留 `ETag / If-Match` 乐观锁、已完成只读、分析更新不覆盖人工稿与离开面板停靠保护，共享 49 款国网公文字库并大幅缩减前端包体积） |
+| 2026-12-06 | `0.7.0` | 「查看原文」与包体积全面收口：① 证据原文预览彻底清退 `@fortune-sheet/*` 与 `5.8 MB` 私有 `pdfjs-dist` 渲染包，`.xlsx/.csv/.tsv/.docx/.pptx` 100% 复用底座 `Univer` 只读缓冲视图（支持证据工作表 `sheet` 与单元格选区 `range` 自动定位高亮），`.pdf/.ofd/.doc/.xls/.ppt` 100% 渲染免 PDFium 高清可缩放版式页图并定位页码；② 业务应用标题规范为「数字化审计」以与对话专员「项目审计专员」清晰区分；③ Web `.tgz` 剔除容器无用的 `25.9 MB` Java JAR（保留于 Windows 桌面离线包），前端同源复用 `@dsh-web/ui` `formatBytes` |

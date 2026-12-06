@@ -10,7 +10,7 @@ import { createAuditTaskActions } from './audit-task-actions.js';
 import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from './errors.js';
 import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
-import { createLibraryPickerModal, formatFileBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';
+import { createLibraryPickerModal, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 import './audit-ui.css';
 /** One audit page. DSH owns native workspaces, sessions, uploads, execution and original previews. */
@@ -466,7 +466,7 @@ window.__ModuleLoader__.load({
       const input=React.useRef(null);
       const names = files.map(file => file.name);
       const summaryText = names.length
-        ? (onRemoveFile ? `已选 ${names.length} 份（${formatFileBytes(files.reduce((sum, f) => sum + (f.size || 0), 0))}）` : names.join('、'))
+        ? (onRemoveFile ? `已选 ${names.length} 份（${formatBytes(files.reduce((sum, f) => sum + (f.size || 0), 0))}）` : names.join('、'))
         : hint;
       return h('div', {className:'ad-file-picker',role:'group','aria-label':label,'data-selected':Boolean(files.length) || undefined,
         'aria-disabled':disabled, title:names.length ? names.join('\n') : undefined},
@@ -484,7 +484,7 @@ window.__ModuleLoader__.load({
           ? h('div',{className:'ad-staged-files'},
             ...files.map((file,idx)=>h('div',{key:file.name+':'+idx,className:'ad-staged-item'},
               h('span',{className:'ad-staged-name',title:file.name},file.name),
-              file.size?h('span',{className:'ad-staged-size'},formatFileBytes(file.size)):null,
+              file.size?h('span',{className:'ad-staged-size'},formatBytes(file.size)):null,
               h('button',{type:'button',className:'ad-btn ad-btn-sm',disabled,'aria-label':'移除 '+file.name,onClick:()=>onRemoveFile(idx)},'移除'))))
           : null);
     }
@@ -620,11 +620,11 @@ window.__ModuleLoader__.load({
       const totalStagedBytes = (library?.size || 0) + packages.reduce((sum, f) => sum + (f.size || 0), 0);
       const stagedSummary = progress
         || (library && packages.length
-          ? `已就绪：事项库 1 份（${library.name}）· 送审资料 ${packages.length} 份（合计 ${formatFileBytes(totalStagedBytes)}），确认无误后点击下方按钮开始核查。`
+          ? `已就绪：事项库 1 份（${library.name}）· 送审资料 ${packages.length} 份（合计 ${formatBytes(totalStagedBytes)}），确认无误后点击下方按钮开始核查。`
           : library
-            ? `已选事项库：${library.name}（${formatFileBytes(library.size || 0)}）；请继续添加至少 1 份送审资料包。`
+            ? `已选事项库：${library.name}（${formatBytes(library.size || 0)}）；请继续添加至少 1 份送审资料包。`
             : packages.length
-              ? `已选送审资料 ${packages.length} 份（合计 ${formatFileBytes(totalStagedBytes)}）；请继续选择 1 份审计事项库 Excel。`
+              ? `已选送审资料 ${packages.length} 份（合计 ${formatBytes(totalStagedBytes)}）；请继续选择 1 份审计事项库 Excel。`
               : '请先选择 1 份审计事项库 Excel 与 1 份及以上送审资料包（支持分批添加多个压缩包或单据），确认后点击“开始智能取证核查”。');
       React.useEffect(()=>{void loadModels();},[]);
       return h('section',{className:'ad-stage ad-start'},
@@ -907,23 +907,22 @@ window.__ModuleLoader__.load({
         let mountedMain=false;
         try{
           if(typeof context.slots?.inject==='function'){
-            context.slots.inject('main',()=>context.slots.register({name:'main',key:PANEL,label:'审计'},PendingHostRestartNotice));
+            context.slots.inject('main',()=>context.slots.register({name:'main',key:PANEL,label:'数字化审计'},PendingHostRestartNotice));
             mountedMain=true;
           }
         }catch{}
-        if(!mountedMain)context.slots.register({name:'main',key:PANEL,label:'审计'},PendingHostRestartNotice);
+        if(!mountedMain)context.slots.register({name:'main',key:PANEL,label:'数字化审计'},PendingHostRestartNotice);
         return;
       }
       lifetime = new AbortController();
       panelContainer=document.createElement('div');panelContainer.className='ad-panel-root';
       panelParking=document.createElement('div');panelParking.className='ad-panel-parking';panelParking.hidden=true;panelParking.inert=true;panelParking.setAttribute('aria-hidden','true');
       document.body.append(panelParking);panelParking.appendChild(panelContainer);
-      const resolveNativeModule=modId=>modId==='@dsh-audit/evidence-renderers'&&typeof __AUDIT_EVIDENCE_RENDERERS_FACTORY__==='function'?__AUDIT_EVIDENCE_RENDERERS_FACTORY__(require):require(modId);
-      evidencePreview=createEvidencePreview(React,{ctx,api,Modal,nativeRequire:resolveNativeModule,fileName});
+      evidencePreview=createEvidencePreview(React,{ctx,Modal,fileName});
       evidencePreview.register();
       registerAuditEntry(ctx,EntryIcon);
       ctx.effect(()=>styles(),'audit-desktop: panel style');
-      ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:PANEL,label:'审计'},AuditMount));
+      ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:PANEL,label:'数字化审计'},AuditMount));
       ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'audit-desktop-host',children:evidencePreview.children},AuditHost));
       const protect=event=>{if(state.wordDirty||referenceState().dirty){event.preventDefault();event.returnValue='';}};
       const follow=()=>{if(!/^#audit-desktop(?:\?|$)/.test(location.hash))return;ctx.layout.selectPanel(PANEL);const id=new URLSearchParams(location.hash.split('?')[1]||'').get('session');if(id&&state.result?.sessionId!==id)void open(id);};

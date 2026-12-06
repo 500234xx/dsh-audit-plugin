@@ -1,9 +1,0 @@
-{
-  "name": "pdfjs-dist",
-  "version": "6.3.289",
-  "license": "Apache-2.0",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/mozilla/pdf.js.git"
-  }
-}

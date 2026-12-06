@@ -11,10 +11,8 @@
 | DSH / Cordis | DSH `0.2.2-rc.1`、Cordis `4.1.0`；使用官方未改客户端及公开插件接口 | 官方DSH源码LICENSE为MIT、版权DeepSeek；保留官方签名原件与来源身份，不改客户端、ASAR或通信核心。Cordis及传递依赖保留各包许可。 |
 | JSZip | `3.10.1`；ZIP读取、DOCX封装 | 实际package.json为`MIT OR GPL-3.0-or-later`；本产品采用MIT选项，保留LICENSE.markdown。 |
 | XMLDOM | `@xmldom/xmldom 0.9.12`；XML读取 | MIT；实际依赖包含LICENSE。 |
-| `@dsh-web/ui` & `dsh-univer-office` | `@dsh-web/ui 1.0.0`（MIT）+ 平台预装 `dsh-univer-office 0.6.2`（Apache-2.0）；通过受控缓冲桥接在线编辑DOCX并经版本锁回存原文稿 | 已清退早期 `SuperDoc`（AGPL-3.0）重复编辑器依赖与补丁；审计前端仅内联零框架依赖的 `@dsh-web/ui/office-buffer`（MIT，随 `assets/licenses/client-dependencies/` 归集），运行期连接宿主同源 `dsh-univer-office`（Apache-2.0）。 |
-| PDF.js（Host） | `pdfjs-dist 6.2.108`；审计文件读取和页处理 | Apache-2.0；保留此版本的worker、cmaps、standard_fonts、wasm及LICENSE。 |
-| PDF.js（客户端） | `pdfjs-dist 6.3.289`；与目标官方公开PDF预览组件配套 | Apache-2.0；构建验证与官方renderer版本一致，独立保留该版worker和资源许可，不能与Host资源混用。 |
-| Fortune Sheet | `@fortune-sheet/core`、`@fortune-sheet/react 1.0.4`；复用官方表格预览能力 | 两包实际清单均为MIT；LICENSE及formula-parser等传递组件的原文按客户端构建库存保留。 |
+| `@dsh-web/ui` & `dsh-univer-office` | `@dsh-web/ui 1.0.0`（MIT）+ 平台预装 `dsh-univer-office 0.6.2`（Apache-2.0）；通过受控缓冲桥接在线编辑DOCX、只读定位预览原文 `.xlsx/.csv/.tsv/.docx/.pptx` 及高清版式页图 | 已清退早期 `SuperDoc`（AGPL-3.0）、`@fortune-sheet/*` 与客户端私有 `pdfjs-dist` 重复渲染依赖；审计前端仅内联零框架依赖的 `@dsh-web/ui/office-buffer`（MIT，随 `assets/licenses/client-dependencies/` 归集），运行期连接宿主同源 `dsh-univer-office`（Apache-2.0）与公共文档服务。 |
+| PDF.js（Host） | `pdfjs-dist 6.2.108`；审计宿主文件读取和页处理 | Apache-2.0；保留此版本的worker、cmaps、standard_fonts、wasm及LICENSE。 |
 | Canvas | `@napi-rs/canvas 1.0.8`及win32-x64-msvc `1.0.8`；页图渲染 | 两包manifest为MIT；主包含LICENSE，原生构件及其嵌入第三方组件的完整notice还需随发行来源核对。 |
 | Sharp | `0.35.4`及`@img/sharp-win32-x64 0.35.4`；图像解码 | Sharp主包Apache-2.0；Windows二进制包manifest明确`Apache-2.0 AND LGPL-3.0-or-later`，不能仅用主包许可覆盖原生图像库。保留两包LICENSE及对应来源说明。 |
 | LibreOffice | `26.2.6.3`，buildid `8221e31b3ac356a1623c672912a3d2b492f7e3d1`；Office转换 | soffice.exe VersionInfo与program/version.ini核实TDF来源身份；本地license.txt开头为MPL-2.0，并列第三方附加许可。资源含LICENSE.html、license.txt、NOTICE及CREDITS.fodt；完整保留。 |
@@ -23,7 +21,7 @@
 | 7-Zip | `26.03`；ZIP/RAR解包 | 7z.exe、7z.dll VersionInfo和License.txt已核实；主要LGPL-2.1-or-later，7z.dll还含unRAR限制与BSD部分，完整保留原License.txt，不能概括为单一MIT许可。 |
 | OFD包装器 | `cn.dsh.audit:ofdrw-renderer 0.1.0`；按页文本/图片导出 | 重建来源为本项目`components/ofdrw-renderer/`与pom.xml；实际JAR核对见下节。 |
 
-客户端构建根据实际esbuild输入收集许可，输出`assets/licenses/client-dependencies/index.json`与各包原始LICENSE/NOTICE，包含客户端PDF.js、Fortune及实际引入的原生预览/工作区依赖。具体成员和数量以本次实际生成的索引与打包文件为准，不证明所有原生二进制来源问题已解决。
+客户端构建根据实际esbuild输入收集许可，输出`assets/licenses/client-dependencies/index.json`与各包原始LICENSE/NOTICE（含 `@dsh-web/ui` 与实际引入的工作区控制依赖）。具体成员和数量以本次实际生成的索引与打包文件为准，不证明所有原生二进制来源问题已解决。
 
 ## OFD Java依赖与来源
 

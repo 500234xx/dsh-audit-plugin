@@ -1,9 +1,0 @@
-{
-  "name": "fast-xml-builder",
-  "version": "1.2.0",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/NaturalIntelligence/fast-xml-builder.git"
-  }
-}
