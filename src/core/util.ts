@@ -54,12 +54,26 @@ export async function existingInside(root: string, candidate: string): Promise<s
     inside(base, actual);
     return actual;
 }
-/** Avoid reserved Windows names and collisions without changing the displayed project name. */
-export function safeName(value: string): string {
-    let v = value.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[ .]+$/g, '').slice(0, 100).replace(/[ .]+$/g, '');
+/** Slice a string on Unicode codepoint boundaries so its UTF-8 encoding never exceeds maxBytes. */
+export function sliceUtf8Bytes(value: string, maxBytes: number): string {
+    if (maxBytes <= 0 || Buffer.byteLength(value, 'utf8') <= maxBytes) return maxBytes <= 0 ? '' : value;
+    let bytes = 0;
+    let out = '';
+    for (const ch of value) {
+        const len = Buffer.byteLength(ch, 'utf8');
+        if (bytes + len > maxBytes) break;
+        bytes += len;
+        out += ch;
+    }
+    return out;
+}
+/** Avoid reserved Windows names, collisions, and Linux ext4/overlay2 255-byte NAME_MAX limits without changing the displayed project name. */
+export function safeName(value: string, maxBytes = 180): string {
+    let v = value.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[ .]+$/g, '');
+    v = sliceUtf8Bytes(Array.from(v).slice(0, 100).join(''), Math.max(1, maxBytes - 1)).replace(/[ .]+$/g, '');
     if (!v || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(v))
         v = '_' + (v || 'file');
-    return v;
+    return sliceUtf8Bytes(v, maxBytes);
 }
 /**
  * Rename tmp over path. Windows: a native handle (antivirus/indexer) holding the

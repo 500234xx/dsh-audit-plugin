@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import JSZip from 'jszip';
 import { RunStore, auditWorkspaceRoots } from '../lib/core/runs.js';
@@ -48,6 +48,7 @@ try {
   await check('long original display names retain the format extension in the snapshot path', async () => {
     const long = await store.importFile(ctx, source, '很长的原始资料名称'.repeat(18) + '.docx');
     assert.ok(long.path.endsWith('.docx'), '读取器必须仍能按原始文件格式分派');
+    assert.ok(Buffer.byteLength(basename(long.path), 'utf8') + 42 <= 255, '快照文件名及原子临时后缀须满足 Linux 255 字节上限');
   });
   await check('captured successful same-target retries resolve errors within this run', async () => {
     const e = await store.recordError(ctx.sessionId, { operation: 'read', path: original.path, code: 'READ_FAILED', message: '第一次失败', request: {path:original.path,page:1,mode:'text',offset:0} });

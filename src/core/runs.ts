@@ -267,8 +267,10 @@ export class RunStore {
             }
             if (!(await stat(original)).isFile()) throw new AuditError('UPLOAD_NOT_FILE', '只能导入原始文件');
             const digest = await fileDigest(original), displayName = text(name, '文件名', true);
-            const extension = extname(displayName).replace(/[^.a-zA-Z0-9]/g, '').slice(0, 16);
-            const safe = safeName(displayName.slice(0, displayName.length - extname(displayName).length)).slice(0, 80 - extension.length) + extension;
+            const rawExt = extname(displayName);
+            const extension = rawExt.replace(/[^.a-zA-Z0-9]/g, '').slice(0, 16);
+            const stem = displayName.slice(0, displayName.length - rawExt.length);
+            const safe = Array.from(safeName(stem, 180 - Buffer.byteLength(extension, 'utf8'))).slice(0, Math.max(1, 80 - extension.length)).join('') + extension;
             const id = hash(digest + '\0' + displayName), destination = join(run.inputDirectory, digest.slice(0, 16) + '_' + safe);
             const existing = run.inputs.find(v => v.id === id);
             if (existing) {

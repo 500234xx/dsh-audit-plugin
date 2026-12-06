@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""通过平台标准管理目录 API（/services/platform/api/admin/catalog）一键发布 Web 标准一体包。
+"""通过平台标准管理目录 API（/services/platform/api/admin/catalog）一键预检并发布 Web 标准一体包。
 
 严守纯底座红线（红线 01 / 红线 02）：
-- 仅通过标准 HTTP 管理接口上传 .tgz 并可选配置可见组织列表；
+- 先执行 7 项无副作用离线兼容性预检（/preflight），再上传 .tgz 并可选配置人员授权（public / assigned）；
 - 绝不在脚本中硬编码任何账号或密码，认证凭据仅从环境变量或命令行参数传入。
 
 用法示例：
-  DSH_ADMIN_COOKIE="jupyterhub-session-id=..." python tools/publish_web_tgz.py \
+  DSH_ADMIN_COOKIE="dsh-platform-session=..." python tools/publish_web_tgz.py \
       --origin http://127.0.0.1:31081 \
-      --tgz dist/web/dsh-web-audit-0.5.0.tgz \
-      --allow-org org_audit_dept
+      --tgz dist/web/dsh-web-audit-0.7.0.tgz \
+      --allow-user lusiyu --allow-user dengjunlin
 """
 
 from __future__ import annotations
@@ -46,9 +46,11 @@ def _encode_multipart_file(field_name: str, file_path: Path) -> tuple[bytes, str
     return head + file_bytes + tail, f"multipart/form-data; boundary={boundary}"
 
 
-def _build_headers(*, cookie: str, bearer: str, content_type: str | None = None) -> dict[str, str]:
+def _build_headers(*, origin: str, cookie: str, bearer: str, content_type: str | None = None) -> dict[str, str]:
     headers: dict[str, str] = {
         "X-DSH-Source": "browser",
+        "Origin": origin,
+        "Referer": f"{origin}/services/platform/ops",
         "Accept": "application/json",
     }
     if content_type:
@@ -73,12 +75,12 @@ def _request_json(url: str, *, method: str, headers: dict[str, str], body: bytes
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="发布 dsh-web-audit 标准一体包至 DSH 平台目录")
-    parser.add_argument("--origin", required=True, help="DSH 平台同源访问根地址，例如 http://127.0.0.1:18080")
+    parser.add_argument("--origin", required=True, help="DSH 平台同源访问根地址，例如 http://127.0.0.1:31081")
     parser.add_argument("--tgz", type=Path, default=_default_tgz(), help="待上传的 .tgz 文件路径")
     parser.add_argument("--cookie", default=os.environ.get("DSH_ADMIN_COOKIE", ""), help="平台管理员浏览器 Cookie")
     parser.add_argument("--token", default=os.environ.get("DSH_ADMIN_TOKEN", ""), help="可选管理 API Token")
-    parser.add_argument("--allow-org", action="append", default=[], help="授权可见的组织编码（可重复指定）")
-    parser.add_argument("--enable-all-orgs", action="store_true", help="查询组织树并授权顶层组织可见")
+    parser.add_argument("--allow-user", action="append", default=[], help="按人员授权（assigned）的实名账号（可重复指定）")
+    parser.add_argument("--public", action="store_true", help="设为全员公开可用（visibility_mode=public）")
     args = parser.parse_args(argv)
 
     if not args.tgz or not args.tgz.is_file():
@@ -89,40 +91,46 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     origin = args.origin.rstrip("/")
+    raw_bytes = args.tgz.read_bytes()
     body, content_type = _encode_multipart_file("file", args.tgz)
+
+    preflight_url = f"{origin}/services/platform/api/admin/catalog/preflight"
+    pf = _request_json(
+        preflight_url,
+        method="POST",
+        headers=_build_headers(origin=origin, cookie=args.cookie, bearer=args.token, content_type=content_type),
+        body=body,
+    )
+    if not pf.get("passed"):
+        raise RuntimeError(f"7 项离线兼容性预检未通过: {json.dumps(pf, ensure_ascii=False)}")
+    print(f"[preflight] 7 项离线兼容性预检通过 ({len(pf.get('checks') or [])}/7)")
+
     upload_url = f"{origin}/services/platform/api/admin/catalog"
-    print(f"[publish] 上传标准包 {args.tgz.name} ({args.tgz.stat().st_size / (1024 * 1024):.1f} MB) -> {upload_url}")
+    print(f"[publish] 上传标准包 {args.tgz.name} ({len(raw_bytes) / (1024 * 1024):.2f} MB) -> {upload_url}")
     result = _request_json(
         upload_url,
         method="POST",
-        headers=_build_headers(cookie=args.cookie, bearer=args.token, content_type=content_type),
-        body=body,
+        headers=_build_headers(origin=origin, cookie=args.cookie, bearer=args.token, content_type="application/gzip"),
+        body=raw_bytes,
     )
     print(f"[publish] 上架响应: {json.dumps(result, ensure_ascii=False)}")
 
-    allowed_orgs = list(args.allow_org)
-    if args.enable_all_orgs and not allowed_orgs:
-        orgs_resp = _request_json(
-            f"{origin}/services/platform/api/admin/orgs",
-            method="GET",
-            headers=_build_headers(cookie=args.cookie, bearer=args.token),
-        )
-        roots = orgs_resp.get("orgs") or orgs_resp.get("items") or []
-        for org in roots:
-            code = org.get("org_code") or org.get("id") or org.get("code")
-            if code:
-                allowed_orgs.append(str(code))
-
-    if allowed_orgs:
+    allowed_users = [u.strip() for u in args.allow_user if u.strip()]
+    if args.public or allowed_users:
         patch_url = f"{origin}/services/platform/api/admin/catalog/dsh-web-audit"
-        patch_payload = json.dumps({"enabled": True, "allowed_orgs": allowed_orgs}).encode("utf-8")
+        patch_dict: dict[str, object] = {"default_enabled": True}
+        if args.public:
+            patch_dict["visibility_mode"] = "public"
+        else:
+            patch_dict["visibility_mode"] = "assigned"
+            patch_dict["usernames"] = allowed_users
         patched = _request_json(
             patch_url,
             method="PATCH",
-            headers=_build_headers(cookie=args.cookie, bearer=args.token, content_type="application/json"),
-            body=patch_payload,
+            headers=_build_headers(origin=origin, cookie=args.cookie, bearer=args.token, content_type="application/json"),
+            body=json.dumps(patch_dict).encode("utf-8"),
         )
-        print(f"[publish] 部门授权更新完成: {json.dumps(patched, ensure_ascii=False)}")
+        print(f"[publish] 人员授权更新完成: {json.dumps(patched, ensure_ascii=False)}")
     return 0
 
 
