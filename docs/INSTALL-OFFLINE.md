@@ -4,7 +4,7 @@
 
 ## 安装
 
-1. 安装官方 DeepSeek Harness 0.2.2-rc.1 Windows x64 客户端。
+1. 安装官方 DeepSeek Harness 0.2.2-rc.2 Windows x64 客户端。
 2. 打开【插件 → 添加插件】，填写审计TGZ的实际完整路径，按提示重启。
 3. 在原生【设置 → 模型】配置接口和Key，再选择可用模型发起审计。
 

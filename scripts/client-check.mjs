@@ -7,6 +7,7 @@ import {auditExecutionState,buildAuditNavigation} from '../src/client/audit-navi
 import {createAuditSidebar} from '../src/client/audit-sidebar.js';
 import {createAuditProcess} from '../src/client/audit-process.js';
 import {createAuditTaskDelete} from '../src/client/audit-task-delete.js';
+import * as confirmModalModule from '../src/client/confirm-modal.js';
 import {createAuditTaskActions} from '../src/client/audit-task-actions.js';
 import {EVIDENCE_PREVIEW_INJECT} from '../src/client/evidence-preview.js';
 import * as stateModule from '../src/client/state.js';
@@ -24,7 +25,7 @@ for(const statement of ["import { mount as mountWord } from './audit-word-editor
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
 for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';","import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';","import { createLibraryPickerModal, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
-for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';","import { createConfirmModal } from './confirm-modal.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
   {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
   {path:'C:\\synthetic\\金额[甲].xlsx',locator:'明细表!B7',quote:'金额100元',support:'金额核查',receiptId:'read-excel',origin:'text',position:{sheet:'明细表',range:'B7:B7'}},
@@ -54,6 +55,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     useState(initial){const i=activeHook.index++,store=activeHook.store;if(!store[i])store[i]={value:typeof initial==='function'?initial():initial};return [store[i].value,value=>{store[i].value=typeof value==='function'?value(store[i].value):value;}];},
     useRef(initial){const i=activeHook.index++,store=activeHook.store;return (store[i]??={value:{current:initial}}).value;},
     useEffect(fn,deps){const i=activeHook.index++,store=activeHook.store,old=store[i];if(!old||deps.some((value,index)=>!Object.is(value,old.deps[index]))){store[i]={deps,cleanup:old?.cleanup};effects.push(()=>{store[i].cleanup?.();store[i].cleanup=fn();});}},
+    useCallback(fn){return fn;},
   };
   React.useLayoutEffect=React.useEffect;
   const createPortal=(child,target)=>React.createElement('portal',{target},child);
@@ -182,8 +184,9 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   const resolvedUrls=typeof urlsModule!=='undefined'?urlsModule:await import('../src/client/urls.js');
   resolvedUrls.resetSharedApiBase?.();
   const resolvedLibraryPicker=typeof libraryPickerModule!=='undefined'?libraryPickerModule:await import('../src/client/library-picker.js');
+  const resolvedConfirmModal=typeof confirmModalModule!=='undefined'?confirmModalModule:await import('../src/client/confirm-modal.js');
   const referencePanelCapture={deps:null,props:null};
-  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:(_R,deps)=>{referencePanelCapture.deps=deps;return props=>{referencePanelCapture.props=props;return React.createElement('p',{},'参考库模块独立测试');};},__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,...resolvedLibraryPicker,File:typeof File==='function'?File:undefined,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
+  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createConfirmModal:resolvedConfirmModal.createConfirmModal,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:(_R,deps)=>{referencePanelCapture.deps=deps;return props=>{referencePanelCapture.props=props;return React.createElement('p',{},'参考库模块独立测试');};},__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,...resolvedLibraryPicker,File:typeof File==='function'?File:undefined,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
   context.sessions.binding=id=>nativeBindings.get(id);
   const plugin=captured.factory(name=>{
     if(name==='react')return React;
@@ -217,6 +220,26 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
 
 function deleteDialog(h){return nodes(h.tree(),node=>node.type==='dialog'&&node.props.title==='删除审计任务')[0];}
 function deleteButton(dialog,label){const button=nodes(dialog,node=>node.type==='button'&&text(node)===label)[0];assert.ok(button,'deletion dialog button '+label);return button;}
+function confirmDialog(h){return nodes(h.tree(),node=>node.type==='dialog'&&String(node.props.className||'').includes('ad-confirm-dialog'))[0];}
+async function answerConfirm(h,accept=true,via='button'){
+  const dlg=confirmDialog(h);
+  assert.ok(dlg,'expected Qingheng confirm modal');
+  if(!accept&&via==='onClose'){dlg.props.onClose();await h.settle();return;}
+  if(!accept&&via==='closeX'){const x=nodes(dlg,n=>n.type==='button'&&n.props['aria-label']==='关闭确认窗口')[0];assert.ok(x);x.props.onClick();await h.settle();return;}
+  const btn=accept
+    ? nodes(dlg,n=>n.type==='button'&&text(n)!=='取消'&&n.props['aria-label']!=='关闭确认窗口')[0]
+    : nodes(dlg,n=>n.type==='button'&&text(n)==='取消')[0];
+  assert.ok(btn,'confirm dialog action button');
+  btn.props.onClick();
+  await h.settle();
+}
+async function clickAndAnswerConfirm(h,label,accept=true,via='button'){
+  const pending=Promise.resolve(h.button(label).props.onClick());
+  await h.settle();
+  await answerConfirm(h,accept,via);
+  await pending;
+  await h.settle();
+}
 let checks=0;async function check(name,fn){if(selectedCheck&&name!==selectedCheck)return;const h=await harness();try{await fn(h);checks++;console.log('PASS '+name);}finally{h.cleanup();}}
 await check('page audit applies the chosen native model before upload and admission',async h=>{
   const model=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
@@ -410,7 +433,11 @@ await check('abandoning failed preparation permits a new project while retaining
   h.set({uploadFailures:1});let inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');
   inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
   await h.click('开始智能取证核查');
-  const oldId=h.storage.launch.sessionId;await h.click('放弃本次准备');assert.equal(h.storage.launch,null);assert.ok(h.storage.receipts.has('receipt-事项库.xlsx'));assert.equal(h.requests.filter(row=>row.action==='nativeArchive'||row.action==='nativePrompt').length,0);
+  const oldId=h.storage.launch.sessionId;
+  await clickAndAnswerConfirm(h,'放弃本次准备',false,'onClose');
+  assert.equal(h.storage.launch?.sessionId,oldId,'Escape/scrim dismissal of confirm modal preserves pending launch');
+  await clickAndAnswerConfirm(h,'放弃本次准备',true);
+  assert.equal(h.storage.launch,null);assert.ok(h.storage.receipts.has('receipt-事项库.xlsx'));assert.equal(h.requests.filter(row=>row.action==='nativeArchive'||row.action==='nativePrompt').length,0);
   h.field('项目名称').props.onChange({target:{value:'另一个正确项目'}});inputs=nodes(h.tree(),node=>node.type==='input'&&node.props.type==='file');inputs[0].props.onChange({target:{files:[{name:'事项库.xlsx',size:10}]}});inputs[1].props.onChange({target:{files:[{name:'真实项目.zip',size:20}]}});await h.settle();
   await h.click('开始智能取证核查');
   assert.notEqual(h.storage.launch.sessionId,oldId);assert.equal(h.requests.filter(row=>row.action==='nativePrompt').length,1);
@@ -430,9 +457,10 @@ await check('audit history shows archived native conversations without archive m
 });
 
 await check('history navigation protects unsaved Word and returns a real history overview',async h=>{
-  await h.open();await h.click('审计成果');const editor=h.editors.at(-1);editor.change();h.set({confirm:false});await h.click('审计历史');
+  await h.open();await h.click('审计成果');const editor=h.editors.at(-1);editor.change();
+  await clickAndAnswerConfirm(h,'审计历史',false,'closeX');
   assert.equal(editor.destroyed,false);assert.equal(h.unload(),true);assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,base.sessionId);
-  h.set({confirm:true});await h.click('审计历史');
+  await clickAndAnswerConfirm(h,'审计历史',true);
   assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,null);
   assert.equal(h.historyActions().hooks.audit.getSnapshot().result,null);
   assert.equal(new URLSearchParams(h.route().split('?')[1]||'').has('session'),false,'历史总览清除旧任务深链，刷新不会重新进入已退出任务');
@@ -677,11 +705,12 @@ await check('process results and task chat share one round without creating or p
 });
 await check('failed native audit chat restores discarded Word and export never saves abandoned bytes',async h=>{
   await h.open();await h.click('审计成果');const abandoned=h.editors.at(-1);abandoned.change();await h.settle();
-  h.set({confirm:false,newWorkspaceError:true});await h.click('打开会话');await h.settle();
+  h.set({newWorkspaceError:true});
+  await clickAndAnswerConfirm(h,'打开会话',false);
   assert.equal(h.requests.filter(request=>request.action==='nativeOpenSession').length,0,'拒绝放弃Word不得切换审计会话');
   assert.equal(h.navigation.filter(row=>row[0]==='newSession').length,0);
   assert.equal(abandoned.destroyed,false);assert.equal(h.unload(),true);
-  h.set({confirm:true});await h.click('打开会话');await h.settle();
+  await clickAndAnswerConfirm(h,'打开会话',true);
   assert.equal(abandoned.destroyed,true,'确认放弃后即使原生打开会话失败也必须销毁未保存编辑器');
   assert.notEqual(h.editors.at(-1),abandoned);assert.equal(h.editors.at(-1).dirty,false);
   assert.equal(h.unload(),false);assert.ok(text(h.tree()).includes('合成原生会话打开失败'),'原生打开失败应显示错误');
@@ -901,7 +930,7 @@ if(!selectedCheck||selectedCheck==='web subpath single-workspace mode prefixes h
     assert.ok(h.requests.some(r=>r.url.includes('/user/zhangsan/api/dsh-web-library/tree')),'Personal library availability probe carries JupyterHub user subpath');
     assert.equal(nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计项目').length,0,'单容器工作区模式隐藏工作区下拉');
     assert.equal(nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型').length,0,'单模型内网环境展示只读模型标签');
-    assert.ok(text(h.tree()).includes('内网网关 · dsh-default'));
+    assert.ok(text(h.tree()).includes('内网网关 · 思考模式'));
     const sharedSelect=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='公共标准事项库')[0];
     assert.ok(sharedSelect,'公共标准事项库选择器可见');
     await sharedSelect.props.onChange({target:{value:'chk_1'}});await h.settle();
@@ -922,25 +951,95 @@ if(!selectedCheck||selectedCheck==='web subpath single-workspace mode prefixes h
     checks++;console.log('PASS web subpath single-workspace mode prefixes host routes and supports shared checklists');
   }finally{h.cleanup();}
 }
+if(!selectedCheck||selectedCheck==='web multi-tier model catalog filters dsh-vl hides raw suffixes and defaults to dsh-default'){
+  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{
+    pathname:'/user/zhangsan/',
+    singleWorkspace:true,
+    modelCatalog:{
+      default:{provider:'intranet',model:'dsh-fast'},
+      groups:[{
+        id:'intranet',
+        name:'内网模型',
+        models:[
+          {id:'dsh-fast',name:'渝电小信 · 极速模式 (dsh-fast)'},
+          {id:'dsh-default',name:'渝电小信 · 思考模式 (dsh-default)'},
+          {id:'dsh-vl',name:'渝电小信 · 多模态视觉池 (dsh-vl)'},
+        ],
+      }],
+      failures:[],
+    },
+  });
+  try{
+    const select=nodes(h.tree(),n=>n.type==='select'&&n.props['aria-label']==='审计模型')[0];
+    assert.ok(select,'双对话模型档位展示审计模型选择器');
+    assert.equal(select.props.value,JSON.stringify(['intranet','dsh-default']),'即使默认档为 dsh-fast，审计默认自动选中思考模式 dsh-default');
+    const optGroup=nodes(select,n=>n.type==='optgroup')[0];
+    const optLabels=nodes(optGroup,n=>n.type==='option').map(text);
+    assert.deepEqual(optLabels,['极速模式','思考模式'],'过滤 dsh-vl 并展示无裸后缀的干净中文标签');
+    assert.ok(!text(select).includes('dsh-vl')&&!text(select).includes('(dsh-default)')&&!text(select).includes('(dsh-fast)'));
+    checks++;console.log('PASS web multi-tier model catalog filters dsh-vl hides raw suffixes and defaults to dsh-default');
+  }finally{h.cleanup();}
+}
 if(!selectedCheck||selectedCheck==='personal library picker navigates folders filters files and stages downloads via subpath'){
-  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',singleWorkspace:true});
+  const sampleUpdatedMs=Date.UTC(2026,11,7,2,30,0);
+  const realWebLibraryTree={
+    root:{
+      id:'',
+      name:'全部资料',
+      title:'全部资料',
+      relPath:'',
+      parentPath:'',
+      is_folder:true,
+      depth:0,
+      fileCount:4,
+      directCount:1,
+      children:[{
+        id:'2026竣工资料',
+        name:'2026竣工资料',
+        title:'2026竣工资料',
+        relPath:'2026竣工资料',
+        parentPath:'',
+        is_folder:true,
+        depth:1,
+        fileCount:4,
+        size_bytes:0,
+        updated_ms:sampleUpdatedMs,
+        children:[
+          {id:'2026竣工资料/计量事项库.xlsx',name:'计量事项库.xlsx',relPath:'2026竣工资料/计量事项库.xlsx',is_folder:false,size_bytes:39936,updated_ms:sampleUpdatedMs},
+          {id:'2026竣工资料/尾款数电发票.ofd',name:'尾款数电发票.ofd',relPath:'2026竣工资料/尾款数电发票.ofd',is_folder:false,size_bytes:62873,updated_ms:sampleUpdatedMs},
+          {id:'2026竣工资料/竣工结算送审包.tar.gz',name:'竣工结算送审包.tar.gz',relPath:'2026竣工资料/竣工结算送审包.tar.gz',is_folder:false,size_bytes:1048576,updated_ms:sampleUpdatedMs},
+          {id:'2026竣工资料/现场录像.mp4',name:'现场录像.mp4',relPath:'2026竣工资料/现场录像.mp4',is_folder:false,size_bytes:64,updated_ms:sampleUpdatedMs},
+        ],
+      }],
+    },
+    folders:[{relPath:'2026竣工资料',parentPath:'',name:'2026竣工资料',depth:1,fileCount:4}],
+    flatFiles:[
+      {name:'计量事项库.xlsx',relPath:'2026竣工资料/计量事项库.xlsx',is_folder:false,size_bytes:39936,updated_ms:sampleUpdatedMs},
+      {name:'尾款数电发票.ofd',relPath:'2026竣工资料/尾款数电发票.ofd',is_folder:false,size_bytes:62873,updated_ms:sampleUpdatedMs},
+      {name:'竣工结算送审包.tar.gz',relPath:'2026竣工资料/竣工结算送审包.tar.gz',is_folder:false,size_bytes:1048576,updated_ms:sampleUpdatedMs},
+    ],
+  };
+  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',singleWorkspace:true,libraryTree:realWebLibraryTree});
   try{
     await h.click('审计事项库，从个人资料库选择');
     const dialog=()=>nodes(h.tree(),n=>n.type==='dialog'&&String(n.props.title||'').includes('个人资料库'))[0];
     assert.ok(dialog(),'打开个人资料库选择弹窗');
+    assert.equal(nodes(dialog(),n=>n.type==='button'&&text(n)==='关闭').length,0,'移除顶栏重复文字关闭按钮');
+    assert.ok(nodes(dialog(),n=>n.type==='button'&&n.props['aria-label']==='关闭个人资料库选择窗口').length===1,'保留右上角图标关闭按钮');
+    assert.ok(text(dialog()).includes('1 个可用文件')&&text(dialog()).includes('2026-12-07'),'目录行展示可用文件数与修改时间');
     await h.click('2026竣工资料');
-    assert.ok(text(dialog()).includes('计量事项库.xlsx'),'事项库模式展示 Excel 文件');
+    assert.ok(text(dialog()).includes('计量事项库.xlsx')&&text(dialog()).includes('39.0 KB'),'事项库模式展示 Excel 文件与真实字节大小');
     assert.ok(!text(dialog()).includes('尾款数电发票.ofd'),'事项库模式过滤非 Excel 文件');
     await h.click('计量事项库.xlsx');
-    await h.click('确认选用');
-    assert.equal(dialog(),undefined,'确认选用后关闭弹窗');
+    await h.click('确认选择');
+    assert.equal(dialog(),undefined,'确认选择后关闭弹窗');
     assert.ok(h.requests.some(r=>r.url.includes('/user/zhangsan/api/dsh-web-library/download?path=2026')&&r.credentials==='same-origin'),'同源子路径下载事项库字节');
     await h.click('送审资料包，从个人资料库选择');
     await h.click('2026竣工资料');
     assert.ok(!text(dialog()).includes('现场录像.mp4'),'资料包模式过滤不支持的视频后缀');
     await h.click('尾款数电发票.ofd');
     await h.click('竣工结算送审包.tar.gz');
-    await h.click('确认选用（2）');
+    await h.click('确认选择（2）');
     assert.ok(text(h.tree()).includes('送审资料 2 份'),'多选个人资料库文件暂存进入待上传列表');
     await h.click('开始智能取证核查');
     assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,3,'个人资料库选用的事项库与资料包正常完成上传');
@@ -977,7 +1076,9 @@ if(!selectedCheck||selectedCheck==='empty and populated audit history seed and o
 if(!selectedCheck||selectedCheck==='pre-restart hot-mounted web client renders one-click workbench restart action'){
   const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',preRestart:true});
   try{
-    assert.ok(text(h.tree()).includes('项目审计专员已启用'));
+    assert.ok(text(h.tree()).includes('项目全过程智能审计已启用'));
+    assert.ok(text(h.tree()).includes('当前工作台尚未完成项目全过程智能审计宿主路由装载，请重启工作台后即可进入。'));
+    assert.ok(!text(h.tree()).includes('项目审计专员已启用'));
     assert.ok(!text(h.tree()).includes('宿主工具集'));
     assert.ok(!text(h.tree()).includes('工作台实例'));
     await h.click('立即重启工作台启用');

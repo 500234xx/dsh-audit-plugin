@@ -38,6 +38,9 @@ async function api(action,payload){
     if(writePending)await new Promise(resolve=>{saveRelease=resolve;});
     return {entry:{...payload.entry,id:payload.entry.id||'new'},status};
   }
+  if(action==='referenceRemove'){
+    return {status};
+  }
   if(action==='referenceImport')throw new Error('CSV导入失败示例');
   throw new Error('Unexpected '+action);
 }
@@ -62,6 +65,9 @@ async function sharedRequest(subpath,options={}){
   }
   if(subpath.startsWith('checklists?')&&options.method==='POST'){
     return {checklists:[{id:'chk_2',name:'新上传事项库',fileName:'事项库.xlsx',bytes:options.body.byteLength,updatedBy:'curator1'}]};
+  }
+  if(subpath.startsWith('checklists/')&&options.method==='DELETE'){
+    return {checklists:[]};
   }
   throw new Error('Unexpected sharedRequest '+subpath);
 }
@@ -145,9 +151,23 @@ try{
     assert.ok(container.textContent.includes('一级 — 二级 — 三级'));assert.ok(!container.textContent.includes('已退出政策的迟到响应'));
     await render('policy');assert.ok(container.textContent.includes('制度一 · 第一条'));
   });
-  for(const destination of ['制度二 · 第一条','下一页','新增','搜索'])await check('dirty cancellation preserves fields when '+destination,async()=>{
-    await freshPolicy();confirmResult=false;await inputText(policyText(),'未保存政策修改');const count=confirmations.length;
-    await click(destination);assert.equal(confirmations.length,count+1,'navigation must confirm; actual buffered text after leaving: '+String(policyText()?.value));assert.equal(policyText()?.value,'未保存政策修改');
+  for(const [idx,destination] of ['制度二 · 第一条','下一页','新增','搜索'].entries())await check('dirty cancellation preserves fields when '+destination,async()=>{
+    await freshPolicy();await inputText(policyText(),'未保存政策修改');
+    await click(destination);
+    const dialog=container.querySelector('[role=dialog]');
+    assert.ok(dialog,'navigation must open Qingheng confirm modal');
+    if(idx===0){
+      await act(async()=>document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+    }else if(idx===1){
+      await act(async()=>container.querySelector('.ad-confirm-scrim').dispatchEvent(new window.MouseEvent('click',{bubbles:true})));
+    }else if(idx===2){
+      await act(async()=>dialog.querySelector('[aria-label=关闭确认窗口]').dispatchEvent(new window.MouseEvent('click',{bubbles:true})));
+    }else{
+      await click('取消');
+    }
+    assert.equal(container.querySelector('[role=dialog]'),null,'confirm modal closes cleanly');
+    assert.equal(confirmations.length,0,'internal ReferencePanel never invokes native globalThis.confirm');
+    assert.equal(policyText()?.value,'未保存政策修改');
   });
   await check('parent kind and page leave use live dirty guard and cancel retains fields',async()=>{
     await freshPolicy();await inputText(policyText(),'离开前修改');confirmResult=false;
@@ -182,14 +202,43 @@ try{
     await act(async()=>leaveGuard.discard());assert.equal(container.querySelectorAll('textarea').length,1);assert.equal(leaveGuard.getState().dirty,false);
   });
   await check('dirty import cancellation makes no API write and retains buffer',async()=>{
-    await freshPolicy();await inputText(policyText(),'导入前修改');confirmResult=false;const count=requests.length;
+    await freshPolicy();await inputText(policyText(),'导入前修改');const count=requests.length;
     const input=container.querySelector('input[type=file]');Object.defineProperty(input,'files',{configurable:true,value:[{text:async()=> 'synthetic csv'}]});
-    await act(async()=>input.dispatchEvent(new window.Event('change',{bubbles:true})));assert.equal(requests.length,count);assert.equal(policyText().value,'导入前修改');assert.equal(leaveGuard.getState().dirty,true);
+    await act(async()=>input.dispatchEvent(new window.Event('change',{bubbles:true})));
+    assert.ok(container.querySelector('[role=dialog]'));
+    await click('取消');
+    assert.equal(requests.length,count);assert.equal(policyText().value,'导入前修改');assert.equal(leaveGuard.getState().dirty,true);
   });
   await check('confirmed internal navigation discards without saving; blank new entry is initially clean',async()=>{
-    await freshPolicy();await inputText(policyText(),'确认放弃的编辑');confirmResult=true;const count=requests.filter(([action])=>action==='referenceUpsert').length;
-    await click('制度二 · 第一条');assert.equal(policyText().value,policy.text);assert.equal(leaveGuard.getState().dirty,false);assert.equal(requests.filter(([action])=>action==='referenceUpsert').length,count);
+    await freshPolicy();await inputText(policyText(),'确认放弃的编辑');const count=requests.filter(([action])=>action==='referenceUpsert').length;
+    await click('制度二 · 第一条');
+    assert.ok(container.querySelector('[role=dialog]'));
+    await click('放弃修改');
+    assert.equal(policyText().value,policy.text);assert.equal(leaveGuard.getState().dirty,false);assert.equal(requests.filter(([action])=>action==='referenceUpsert').length,count);
     await click('新增');assert.equal(policyText().value,'');assert.equal(leaveGuard.getState().dirty,false);await inputText(policyText(),'新条目');assert.equal(leaveGuard.getState().dirty,true);
+  });
+  await check('destructive delete buttons carry ad-danger and confirm via Qingheng modal',async()=>{
+    await freshPolicy();
+    const entryDel=button('删除');
+    assert.ok(entryDel.classList.contains('ad-danger'),'reference entry delete button must carry ad-danger');
+    await click('删除');
+    let dlg=container.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    await click('取消');
+    assert.equal(requests.filter(([action])=>action==='referenceRemove').length,0);
+    await click('删除');
+    dlg=container.querySelector('[role=dialog]');
+    await act(async()=>[...dlg.querySelectorAll('button')].find(b=>b.textContent==='删除').dispatchEvent(new window.MouseEvent('click',{bubbles:true})));
+    assert.equal(requests.filter(([action])=>action==='referenceRemove').length,1);
+
+    await render('checklists',{canManage:true,checklists:[{id:'chk_del',name:'待删模板',fileName:'待删.xlsx',bytes:1024,updatedBy:'张审管'}]});
+    const chkDel=button('删除');
+    assert.ok(chkDel.classList.contains('ad-danger'),'shared checklist delete button must carry ad-danger');
+    await click('删除');
+    dlg=container.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    await act(async()=>[...dlg.querySelectorAll('button')].find(b=>b.textContent==='删除').dispatchEvent(new window.MouseEvent('click',{bubbles:true})));
+    assert.ok(sharedRequests.some(([subpath,opts])=>subpath==='checklists/chk_del'&&opts.method==='DELETE'));
   });
   await check('read-only mode hides write controls and marks reference fields readOnly',async()=>{
     await act(async()=>root.render(null));

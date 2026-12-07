@@ -17,7 +17,7 @@
  *   wordLoading:boolean, documentMeta:any|null, list:any[], listWarnings:string[], loaded:boolean,
  *   result:any|null, busy:string, busyId:number, error:string, syncError:string, notice:string,
  *   warnings:string[], exported:any|null, preview:any|null, nativeSessionError:string,
- *   deleteTask:any|null, deleteError:string, referenceKind:ReferenceViewKind,
+ *   deleteTask:any|null, deleteError:string, confirmDialog:any|null, referenceKind:ReferenceViewKind,
  *   expandedProjects:Record<string,boolean>, referenceDirty:boolean, referenceBusy:boolean,
  *   singleWorkspace:boolean, sharedServiceEnabled:boolean, sharedBootstrap:any|null,
  *   libraryAvailable:boolean|null, libraryPicker:{ mode:LibraryPickerMode }|null, start:StartState }} AuditState
@@ -32,7 +32,7 @@ export function createInitialState() {
     wordDirty: false, wordLoading: false, documentMeta: null,
     list: [], listWarnings: [], loaded: false, result: null,
     busy: '', busyId: 0, error: '', syncError: '', notice: '', warnings: [], exported: null, preview: null,
-    nativeSessionError: '', deleteTask: null, deleteError: '',
+    nativeSessionError: '', deleteTask: null, deleteError: '', confirmDialog: null,
     referenceKind: 'policy',
     expandedProjects: {}, referenceDirty: false, referenceBusy: false,
     singleWorkspace: false, sharedServiceEnabled: false, sharedBootstrap: null,

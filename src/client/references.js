@@ -1,4 +1,5 @@
 import { formatBytes } from '@dsh-web/ui/office-buffer';
+import { createConfirmModal } from './confirm-modal.js';
 import { describeError } from './errors.js';
 import { hostApiUrl } from './urls.js';
 
@@ -7,6 +8,8 @@ export function createReferencePanel(React, {
   api,
   sharedRequest,
   saveFile,
+  confirmModal: externalConfirmModal,
+  Modal,
   onNotice = () => {},
   onEditState = () => {},
   registerLeaveGuard = () => {},
@@ -14,6 +17,7 @@ export function createReferencePanel(React, {
   onSharedRefresh = () => {},
 }) {
   const h = React.createElement;
+  const InternalConfirmModal = createConfirmModal(React, { Modal });
   const empty = kind => kind === 'policy'
     ? { documentNumber: '', name: '', article: '', text: '' }
     : { levels: ['', '', ''], examples: [] };
@@ -21,7 +25,7 @@ export function createReferencePanel(React, {
     ? [entry.documentNumber || '', entry.name || '', entry.article || '', entry.text || '']
     : [entry.levels, entry.examples]);
 
-  function ReferenceLibrary({ kind, canManage = true, exportUrl }) {
+  function ReferenceLibrary({ kind, canManage = true, exportUrl, askConfirm }) {
     const [query, setQuery] = React.useState('');
     const [page, setPage] = React.useState({ results: [], total: 0, offset: 0, nextOffset: null });
     const [status, setStatus] = React.useState(null);
@@ -54,10 +58,16 @@ export function createReferencePanel(React, {
       setError('');
       return true;
     }
-    function leave(work) {
+    async function leave(work) {
       if (writing.current) return false;
       if (editState.current.dirty) {
-        if (!globalThis.confirm('参考条目有未保存的修改，放弃修改并继续？')) return false;
+        const confirmed = await askConfirm({
+          title: '放弃未保存的修改？',
+          message: '参考条目有未保存的修改，放弃修改并继续？',
+          confirmLabel: '放弃修改',
+          danger: true,
+        });
+        if (!confirmed || writing.current || !active.current) return false;
         discard();
       }
       work();
@@ -120,9 +130,17 @@ export function createReferencePanel(React, {
       });
     }
     async function remove() {
-      if (!entry?.id || !globalThis.confirm('删除这条参考内容？')) return;
+      if (!entry?.id) return;
+      const targetId = entry.id;
+      const confirmed = await askConfirm({
+        title: '删除参考条目？',
+        message: '确认删除这条参考内容？已启动的审计任务不受影响。',
+        confirmLabel: '删除',
+        danger: true,
+      });
+      if (!confirmed || !active.current) return;
       return perform('删除中', async () => {
-        const value = await api('referenceRemove', { kind, id: entry.id, digest: version() });
+        const value = await api('referenceRemove', { kind, id: targetId, digest: version() });
         if (!active.current) return;
         select(null); setStatus(value.status || value); await load();
         onSharedRefresh();
@@ -132,7 +150,7 @@ export function createReferencePanel(React, {
     async function importCsv(event) {
       const file = event.target.files?.[0]; event.target.value = '';
       if (!file) return;
-      if (!leave(() => {})) return;
+      if (!(await leave(() => {}))) return;
       return perform('导入中', async () => {
         const value = await api('referenceImport', { kind, csv: await file.text(), digest: version() });
         if (!active.current) return;
@@ -152,7 +170,7 @@ export function createReferencePanel(React, {
         onNotice(saved.status === 'saved' ? 'CSV已导出到：' + saved.path : saved.status === 'cancelled' ? '已取消导出。' : '已提交CSV下载，请查看下载列表。');
       });
     }
-    function search(event) { event?.preventDefault(); leave(() => { setError(''); setSearched(query.trim()); select(null); void load(kind, query.trim(), 0); }); }
+    function search(event) { event?.preventDefault(); void leave(() => { setError(''); setSearched(query.trim()); select(null); void load(kind, query.trim(), 0); }); }
     const library = status?.[kind];
     const footerError = error || (library?.valid === false ? library.error : '');
     const emptyLabel = phase === 'loading' ? '正在读取参考库…' : phase === 'ready' ? (searched ? '暂无匹配条目' : '当前还没有条目。') : '';
@@ -165,20 +183,20 @@ export function createReferencePanel(React, {
         h('button', { type: 'submit', disabled: Boolean(busy) }, '搜索')),
       h('div', { className: 'ad-actions ad-reference-toolbar', 'aria-label': '参考库维护' },
         !canManage ? h('span', { className: 'ad-badge' }, '只读 · 审计管理员统一维护') : null,
-        canManage ? h('button', { type: 'button', disabled: Boolean(busy) || !digest || library?.valid === false, onClick: () => leave(() => select(empty(kind))) }, '新增') : null,
+        canManage ? h('button', { type: 'button', disabled: Boolean(busy) || !digest || library?.valid === false, onClick: () => void leave(() => select(empty(kind))) }, '新增') : null,
         canManage ? h('input', { ref: importRef, type: 'file', hidden: true, tabIndex: -1, 'aria-label': '导入 CSV', accept: '.csv,text/csv', disabled: Boolean(busy) || !digest, onChange: importCsv }) : null,
         canManage ? h('button', { type: 'button', disabled: Boolean(busy) || !digest, onClick: () => importRef.current?.click() }, '导入 CSV') : null,
         h('button', { type: 'button', disabled: Boolean(busy) || !digest || library?.valid === false, onClick: exportCsv }, '导出 CSV'))),
       h('div', { className: 'ad-reference-content' + (entry ? ' has-editor' : '') },
         h('div', { className: 'ad-list' }, ...page.results.map(value => h('button', {
           key: value.id, type: 'button', className: 'ad-project' + (value.id === entry?.id ? ' selected' : ''), 'aria-pressed': value.id === entry?.id, disabled: Boolean(busy),
-          onClick: () => { if (value.id !== entry?.id) leave(() => select(value)); },
+          onClick: () => { if (value.id !== entry?.id) void leave(() => select(value)); },
         }, kind === 'policy' ? `${value.name} · ${value.article}` : value.levels.join(' — '))),
         !page.results.length && emptyLabel ? h('p', { className: 'ad-muted', role: 'status' }, emptyLabel) : null,
         h('div', { className: 'ad-reference-pager' },
-          h('button', { type: 'button', disabled: Boolean(busy) || page.offset === 0, onClick: () => leave(() => { select(null); void load(kind, searched, Math.max(0, page.offset - 12)); }) }, '上一页'),
+          h('button', { type: 'button', disabled: Boolean(busy) || page.offset === 0, onClick: () => void leave(() => { select(null); void load(kind, searched, Math.max(0, page.offset - 12)); }) }, '上一页'),
           h('span', null, countLabel),
-          h('button', { type: 'button', disabled: Boolean(busy) || page.nextOffset === null, onClick: () => leave(() => { select(null); void load(kind, searched, page.nextOffset); }) }, '下一页'))),
+          h('button', { type: 'button', disabled: Boolean(busy) || page.nextOffset === null, onClick: () => void leave(() => { select(null); void load(kind, searched, page.nextOffset); }) }, '下一页'))),
         entry ? h('div', { className: 'ad-card ad-reference-editor', ref: editorRef, tabIndex: -1, 'aria-label': canManage ? '编辑参考条目' : '查看参考条目' },
           kind === 'policy' ? h('div', null, field('文号', 'documentNumber'), field('政策名称', 'name'), field('条号', 'article'), field('政策原文', 'text', true))
             : h('div', null,
@@ -189,12 +207,12 @@ export function createReferencePanel(React, {
               canManage ? h('button', { type: 'button', disabled: Boolean(busy), onClick: () => edit('examples', [...entry.examples, '']) }, '添加示例') : null),
           canManage ? h('div', { className: 'ad-actions' }, h('button', { type: 'button', className: 'ad-primary', disabled: Boolean(busy) || !digest, onClick: save }, '保存'),
             dirty ? h('span', { className: 'ad-reference-edit-state', role: 'status' }, '未保存修改') : null,
-            entry.id ? h('button', { type: 'button', disabled: Boolean(busy), onClick: remove }, '删除') : null) : null)
+            entry.id ? h('button', { type: 'button', className: 'ad-btn ad-danger', disabled: Boolean(busy), onClick: remove }, '删除') : null) : null)
           : null),
       h('div', { className: footerError ? 'ad-error' : 'ad-muted', role: footerError ? 'alert' : 'status', 'aria-live': 'polite' }, footerError || busy || ''));
   }
 
-  function SharedChecklistsPanel({ canManage = false, checklists: initialChecklists = [] }) {
+  function SharedChecklistsPanel({ canManage = false, checklists: initialChecklists = [], askConfirm }) {
     const [items, setItems] = React.useState(initialChecklists);
     const [title, setTitle] = React.useState('');
     const [description, setDescription] = React.useState('');
@@ -241,7 +259,13 @@ export function createReferencePanel(React, {
       });
     }
     async function handleDelete(item) {
-      if (!globalThis.confirm(`确认删除公共事项库「${item.name}」？已启动的审计任务不受影响。`)) return;
+      const confirmed = await askConfirm({
+        title: '删除公共事项库？',
+        message: `确认删除公共事项库「${item.name}」？已启动的审计任务不受影响。`,
+        confirmLabel: '删除',
+        danger: true,
+      });
+      if (!confirmed) return;
       await run('正在删除标准事项库', async () => {
         const value = await sharedRequest('checklists/' + encodeURIComponent(item.id), { method: 'DELETE' });
         setItems(value.checklists || []);
@@ -268,7 +292,7 @@ export function createReferencePanel(React, {
         h('div', { className: 'ad-actions' },
           h('button', { type: 'button', className: 'ad-primary', disabled: Boolean(busy), onClick: () => handleUse(item) }, '用于发起审计'),
           h('button', { type: 'button', disabled: Boolean(busy), onClick: () => handleDownload(item) }, '下载模板'),
-          canManage ? h('button', { type: 'button', disabled: Boolean(busy), onClick: () => handleDelete(item) }, '删除') : null))))
+          canManage ? h('button', { type: 'button', className: 'ad-btn ad-danger', disabled: Boolean(busy), onClick: () => handleDelete(item) }, '删除') : null))))
         : h('p', { className: 'ad-muted' }, canManage ? '尚未上传公共标准事项库，点击「上传标准事项库」添加 XLSX 或 XLS 模板。' : '当前暂无公共标准事项库模板，发起审计时可直接上传本地 Excel。'),
       h('div', { className: error ? 'ad-error' : 'ad-muted', role: error ? 'alert' : 'status', 'aria-live': 'polite' }, error || busy || ''));
   }
@@ -377,9 +401,37 @@ export function createReferencePanel(React, {
   }
 
   return function ReferencePanel({ kind = 'policy', canManage = true, checklists = [], exportUrl }) {
-    if (kind === 'checklists') return h(SharedChecklistsPanel, { key: 'checklists', canManage, checklists });
-    if (kind === 'admins') return h(SharedAdminsPanel, { key: 'admins' });
-    // The selected library owns its rows, edit buffer and pending requests.
-    return h(ReferenceLibrary, { key: kind, kind, canManage, exportUrl });
+    const [localDialog, setLocalDialog] = React.useState(null);
+    const localResolver = React.useRef(null);
+    const settleLocal = React.useCallback(value => {
+      const resolve = localResolver.current;
+      localResolver.current = null;
+      setLocalDialog(null);
+      if (resolve) resolve(Boolean(value));
+    }, []);
+    React.useEffect(() => () => {
+      if (localResolver.current) {
+        const resolve = localResolver.current;
+        localResolver.current = null;
+        resolve(false);
+      }
+    }, []);
+    const askConfirm = React.useCallback(dialog => {
+      if (typeof externalConfirmModal === 'function') return externalConfirmModal(dialog);
+      if (localResolver.current) settleLocal(false);
+      return new Promise(resolve => {
+        localResolver.current = resolve;
+        setLocalDialog(dialog);
+      });
+    }, [settleLocal]);
+
+    const content = kind === 'checklists'
+      ? h(SharedChecklistsPanel, { key: 'checklists', canManage, checklists, askConfirm })
+      : kind === 'admins'
+        ? h(SharedAdminsPanel, { key: 'admins' })
+        : h(ReferenceLibrary, { key: kind, kind, canManage, exportUrl, askConfirm });
+    return h(React.Fragment, null,
+      content,
+      localDialog ? h(InternalConfirmModal, { dialog: localDialog, onClose: () => settleLocal(false), onConfirm: () => settleLocal(true) }) : null);
   };
 }

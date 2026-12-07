@@ -9,7 +9,7 @@ import {
 } from '../src/client/state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from '../src/client/errors.js';
 import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, userSubpathPrefix } from '../src/client/urls.js';
-import { isAllowedLibraryFile, formatBytes, mergeStagedFiles, normalizeLibraryNodes } from '../src/client/library-picker.js';
+import { isAllowedLibraryFile, formatBytes, formatLibraryTimestamp, mergeStagedFiles, normalizeLibraryNodes } from '../src/client/library-picker.js';
 
 const state = createInitialState();
 for (const field of ['page', 'sessionId', 'run', 'result', 'preview', 'error', 'syncError', 'busy', 'busyId', 'deleteTask', 'deleteError', 'nativeSessionError', 'wordVersion', 'start']) {
@@ -85,4 +85,101 @@ assert.equal(flatTree.length, 1);
 assert.equal(flatTree[0].isDir, true);
 assert.equal(flatTree[0].name, '2026审计');
 assert.equal(flatTree[0].children[0].name, '事项库.xlsx');
-console.log(JSON.stringify({ kind: 'client-state', fields: Object.keys(state).length, checks: 36 }));
+
+const tsSample = Date.UTC(2026, 11, 7, 2, 30, 0);
+assert.match(formatLibraryTimestamp(tsSample), /^2026-12-07 \d{2}:\d{2}$/);
+assert.equal(formatLibraryTimestamp(0), '');
+
+const realLibraryPayload = {
+  root: {
+    id: '',
+    name: '全部资料',
+    title: '全部资料',
+    relPath: '',
+    parentPath: '',
+    is_folder: true,
+    depth: 0,
+    fileCount: 3,
+    directCount: 2,
+    children: [
+      {
+        id: '2026竣工资料',
+        name: '2026竣工资料',
+        relPath: '2026竣工资料',
+        parentPath: '',
+        is_folder: true,
+        depth: 1,
+        fileCount: 2,
+        size_bytes: 0,
+        updated_ms: tsSample,
+        children: [
+          {
+            id: '2026竣工资料/计量事项库.xlsx',
+            name: '计量事项库.xlsx',
+            relPath: '2026竣工资料/计量事项库.xlsx',
+            parentPath: '2026竣工资料',
+            is_folder: false,
+            ext: '.xlsx',
+            size_bytes: 39936,
+            updated_ms: tsSample,
+          },
+          {
+            id: '2026竣工资料/票据分册',
+            name: '票据分册',
+            relPath: '2026竣工资料/票据分册',
+            parentPath: '2026竣工资料',
+            is_folder: true,
+            depth: 2,
+            fileCount: 1,
+            size_bytes: 0,
+            updated_ms: tsSample + 60000,
+            children: [
+              {
+                id: '2026竣工资料/票据分册/尾款发票.ofd',
+                name: '尾款发票.ofd',
+                relPath: '2026竣工资料/票据分册/尾款发票.ofd',
+                parentPath: '2026竣工资料/票据分册',
+                is_folder: false,
+                ext: '.ofd',
+                size_bytes: 62873,
+                updated_ms: tsSample + 60000,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: '回收站',
+        name: '回收站',
+        relPath: '回收站',
+        is_folder: true,
+        children: [{ name: '旧文件.xlsx', relPath: '回收站/旧文件.xlsx', is_folder: false, size_bytes: 100 }],
+      },
+    ],
+  },
+  folders: [{ relPath: '2026竣工资料', parentPath: '', name: '2026竣工资料', depth: 1, fileCount: 2 }],
+  flatFiles: [
+    { name: '计量事项库.xlsx', relPath: '2026竣工资料/计量事项库.xlsx', is_folder: false, size_bytes: 39936, updated_ms: tsSample },
+    { name: '尾款发票.ofd', relPath: '2026竣工资料/票据分册/尾款发票.ofd', is_folder: false, size_bytes: 62873, updated_ms: tsSample + 60000 },
+  ],
+};
+const realTree = normalizeLibraryNodes(realLibraryPayload);
+assert.equal(realTree.length, 1, '回收站等隐藏目录必须过滤，真实 root.children 正常解析');
+assert.equal(realTree[0].name, '2026竣工资料');
+assert.equal(realTree[0].isDir, true);
+assert.equal(realTree[0].updatedMs, tsSample + 60000);
+assert.equal(realTree[0].children.length, 2);
+assert.equal(realTree[0].children[0].name, '票据分册');
+assert.equal(realTree[0].children[0].isDir, true);
+assert.equal(realTree[0].children[0].children[0].path, '2026竣工资料/票据分册/尾款发票.ofd');
+assert.equal(realTree[0].children[0].children[0].size, 62873);
+assert.equal(realTree[0].children[1].name, '计量事项库.xlsx');
+assert.equal(realTree[0].children[1].size, 39936);
+
+const flatFallbackTree = normalizeLibraryNodes({ root: { is_folder: true, children: [] }, flatFiles: realLibraryPayload.flatFiles });
+assert.equal(flatFallbackTree.length, 1);
+assert.equal(flatFallbackTree[0].name, '2026竣工资料');
+assert.equal(flatFallbackTree[0].children[0].name, '票据分册');
+assert.equal(flatFallbackTree[0].children[1].name, '计量事项库.xlsx');
+
+console.log(JSON.stringify({ kind: 'client-state', fields: Object.keys(state).length, checks: 44 }));

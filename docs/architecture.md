@@ -1,18 +1,18 @@
 # 架构视图（Web 与桌面双端同源目标态）
 
-审计智能体（`dsh-audit-plugin` / `dsh-web-audit`）的五维架构图：业务架构、应用与双端同源架构、数据与隔离架构、技术挂载与质量门禁、全生命周期闭环调用时序。在 DSH 内网多用户平台（`dsh-web-intranet`）上，底座统一收口实名身份（`ISC_SSO`）、部门可见准入、一人一隔离容器、唯一逻辑模型网关与通用离线文档运行时（`/opt/dsh-runtime`）；本仓作为独立 **「业务应用」** 一体包上架，同时保持桌面端离线插件包（`@dsh-audit/desktop-plugin`）一套源码同源演进。
+项目全过程智能审计（`dsh-audit-plugin` / `dsh-web-audit`）的五维架构图：业务架构、应用与双端同源架构、数据与隔离架构、技术挂载与质量门禁、全生命周期闭环调用时序。在 DSH 内网多用户平台（`dsh-web-intranet`）上，底座统一收口实名身份（`ISC_SSO`）、以用户为中心的人员与 Excel 准入授权、一人一隔离容器、极速/思考逻辑模型路由池网关与通用离线文档运行时（`/opt/dsh-runtime`）；本仓作为独立 **「业务应用」** 一体包上架，同时保持桌面端离线插件包（`@dsh-audit/desktop-plugin`）一套源码同源演进。
 
 ## 一、业务架构
 
 ```mermaid
 flowchart TB
     subgraph 前置治理["前置治理与公共标准素材维护"]
-        AUTH["平台管理员在 /ops（运营管控）通过 7 项兼容性预检导入包并按 ISC 组织子树开通可见权限<br/>进入审计参考库 → 审计管理员，从平台通讯录选人指派专职审计管理员"]
+        AUTH["平台管理员在运营管理台（/ops → 运营管控 → 能力目录与上架审批）通过 7 项兼容性预检导入包并配置全员开放（public）或按人员/Excel 指定（assigned）可见范围<br/>进入项目全过程智能审计 → 参考库 → 审计管理员，从平台通讯录选人指派专职审计管理员"]
         CURATE["审计管理员维护三大公共标准资产（真实浏览器会话写保护 + 乐观锁）：<br/>1. 公共标准事项库 Excel 模板  2. 公共政策法规依据库  3. 问题三级分类库"]
     end
 
     subgraph 立项快照["任务发起与防篡改范围冻结"]
-        START["获权审计员发起审计（Web 单工作空间自动绑定 / 桌面端多工作区可选）<br/>一键选用公共标准事项库模板或上传本地 Excel + 上传被审项目资料包(ZIP/RAR)"]
+        START["获权审计员发起审计（Web 单工作空间自动绑定 / 桌面端多工作区可选）<br/>选用公共标准事项库模板或从本地/个人资料库选件 + 上传送审资料包(ZIP/RAR/PDF/OFD/Office)"]
         FREEZE["开审瞬间冻结三大快照至个人工作区：<br/>原事项行与程序核查点 + 原始资料字节 SHA256 + 当期政策与三级分类参考库快照"]
     end
 
@@ -55,8 +55,8 @@ flowchart LR
 
     subgraph Base["DSH 平台底座（dsh-web-intranet）"]
         HUB["hub 统一同源网关<br/>/user/<name>/* 与 /services/platform/apps/audit/*"]
-        PLAT["platform :8000<br/>/ops 组织可见授权 + /api/idp/directory 实名通讯录 + 实例重启 API"]
-        GW["model-gateway :4000（唯一逻辑模型池）"]
+        PLAT["platform :8000<br/>运营管理台（/ops）人员与 Excel 准入授权 + /api/idp/directory 实名通讯录 + 实例重启 API"]
+        GW["model-gateway :4000（极速/思考逻辑模型路由池）"]
     end
 
     UI --> ENTRY --> PANELS & EDITORS
@@ -87,7 +87,7 @@ flowchart TB
     end
 
     subgraph BaseDB[("平台底座域（零跨仓 SQL 耦合）")]
-        B1[("ISC 实名通讯录 / 部门授权树 / 实例生命周期状态")]
+        B1[("ISC 实名通讯录 / 以用户为中心准入授权（public/assigned） / 实例生命周期状态")]
     end
 
     SharedVol -->|"开审瞬间单向只读复制冻结快照"| U1
@@ -127,7 +127,7 @@ sequenceDiagram
     participant App as dsh-app-audit (公共素材服务)
     participant Host as 个人实例容器 AuditDesktop 宿主
 
-    PAdmin->>Hub: /ops 导入 dsh-web-audit.tgz 并勾选可见部门
+    PAdmin->>Hub: 运营管理台（/ops）导入 dsh-web-audit.tgz 并配置人员/Excel 可见授权
     Hub->>App: 自动构建启动 dsh-app-audit 并巡检 /healthz
     PAdmin->>App: 项目全过程智能审计 → 参考库 → 审计管理员 PUT /api/shared/admins
     App->>Hub: GET /api/idp/directory 解析真实姓名并记录 +08:00 审计日志

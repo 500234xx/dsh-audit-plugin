@@ -8,10 +8,10 @@
 
 | 组件 | 实际版本、用途 | 许可与已核实材料 |
 | --- | --- | --- |
-| DSH / Cordis | DSH `0.2.2-rc.1`、Cordis `4.1.0`；使用官方未改客户端及公开插件接口 | 官方DSH源码LICENSE为MIT、版权DeepSeek；保留官方签名原件与来源身份，不改客户端、ASAR或通信核心。Cordis及传递依赖保留各包许可。 |
+| DSH / Cordis | DSH `0.2.2-rc.2`、Cordis `4.1.0`；使用官方未改客户端及公开插件接口 | 官方DSH源码LICENSE为MIT、版权DeepSeek；保留官方签名原件与来源身份，不改客户端、ASAR或通信核心。Cordis及传递依赖保留各包许可。 |
 | JSZip | `3.10.1`；ZIP读取、DOCX封装 | 实际package.json为`MIT OR GPL-3.0-or-later`；本产品采用MIT选项，保留LICENSE.markdown。 |
 | XMLDOM | `@xmldom/xmldom 0.9.12`；XML读取 | MIT；实际依赖包含LICENSE。 |
-| `@dsh-web/ui` & `dsh-univer-office` | `@dsh-web/ui 1.0.0`（MIT）+ 平台预装 `dsh-univer-office 0.6.2`（Apache-2.0）；通过受控缓冲桥接在线编辑DOCX、只读定位预览原文 `.xlsx/.csv/.tsv/.docx/.pptx` 及高清版式页图 | 已清退早期 `SuperDoc`（AGPL-3.0）、`@fortune-sheet/*` 与客户端私有 `pdfjs-dist` 重复渲染依赖；审计前端仅内联零框架依赖的 `@dsh-web/ui/office-buffer`（MIT，随 `assets/licenses/client-dependencies/` 归集），运行期连接宿主同源 `dsh-univer-office`（Apache-2.0）与公共文档服务。 |
+| `@dsh-web/ui` & `dsh-univer-office` | `@dsh-web/ui 1.0.0`（MIT）+ 平台预装 `dsh-univer-office 0.6.2`（Apache-2.0）；通过受控缓冲桥接在线编辑与定位预览 `.docx/.xlsx/.csv/.tsv`，并配合公共文档服务只读预览 `.pdf/.ofd/.pptx/.doc/.xls/.ppt` 高清版式页图 | 已清退早期 `SuperDoc`（AGPL-3.0）、`@fortune-sheet/*` 与客户端私有 `pdfjs-dist` 重复渲染依赖；审计前端仅内联零框架依赖的 `@dsh-web/ui/office-buffer`（MIT，随 `assets/licenses/client-dependencies/` 归集），运行期连接宿主同源 `dsh-univer-office`（Apache-2.0）与公共文档服务。 |
 | PDF.js（Host） | `pdfjs-dist 6.2.108`；审计宿主文件读取和页处理 | Apache-2.0；保留此版本的worker、cmaps、standard_fonts、wasm及LICENSE。 |
 | Canvas | `@napi-rs/canvas 1.0.8`及win32-x64-msvc `1.0.8`；页图渲染 | 两包manifest为MIT；主包含LICENSE，原生构件及其嵌入第三方组件的完整notice还需随发行来源核对。 |
 | Sharp | `0.35.4`及`@img/sharp-win32-x64 0.35.4`；图像解码 | Sharp主包Apache-2.0；Windows二进制包manifest明确`Apache-2.0 AND LGPL-3.0-or-later`，不能仅用主包许可覆盖原生图像库。保留两包LICENSE及对应来源说明。 |

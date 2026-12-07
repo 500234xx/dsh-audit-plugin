@@ -29,6 +29,15 @@ export function mergeStagedFiles(existing = [], incoming = []) {
   return list;
 }
 
+export function formatLibraryTimestamp(ms) {
+  const value = Number(ms);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function isHiddenPath(rawPath, name) {
   if (!name || name.startsWith('.') || name === '回收站') return true;
   const parts = String(rawPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
@@ -38,10 +47,13 @@ function isHiddenPath(rawPath, name) {
 function extractRawArray(payload) {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object') return [];
-  for (const key of ['tree', 'items', 'entries', 'nodes', 'children', 'files', 'data']) {
+  if (payload.root && typeof payload.root === 'object' && Array.isArray(payload.root.children)) {
+    if (payload.root.children.length > 0) return payload.root.children;
+  }
+  for (const key of ['tree', 'items', 'entries', 'nodes', 'children', 'flatFiles', 'files', 'data']) {
     const candidate = payload[key];
-    if (Array.isArray(candidate)) return candidate;
-    if (candidate && typeof candidate === 'object' && Array.isArray(candidate.children)) {
+    if (Array.isArray(candidate) && candidate.length > 0) return candidate;
+    if (candidate && typeof candidate === 'object' && Array.isArray(candidate.children) && candidate.children.length > 0) {
       return candidate.children;
     }
   }
@@ -53,6 +65,13 @@ function sortLibraryNodes(nodes) {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
     return a.name.localeCompare(b.name, 'zh-CN');
   });
+}
+
+function resolveUpdatedMs(item) {
+  const parsedIso = item.updated_at ? Date.parse(item.updated_at) : 0;
+  const isoMs = Number.isFinite(parsedIso) && parsedIso > 0 ? parsedIso : null;
+  const raw = Number(item.updated_ms ?? item.mtime ?? isoMs ?? item.updatedAt ?? 0);
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }
 
 function normalizeNodeList(rawList) {
@@ -76,13 +95,17 @@ function normalizeNodeList(rawList) {
       hasInlineChildren,
     );
     const size = Number(item.size_bytes ?? item.size ?? item.bytes ?? 0);
+    const children = hasInlineChildren ? normalizeNodeList(item.children) : [];
+    const selfUpdatedMs = resolveUpdatedMs(item);
+    const latestChildMs = children.reduce((max, child) => Math.max(max, child.updatedMs || 0), 0);
     out.push({
       name,
       path: rawPath,
       isDir,
       size: Number.isFinite(size) && size > 0 ? size : 0,
+      updatedMs: Math.max(selfUpdatedMs, latestChildMs),
       hasInlineChildren,
-      children: hasInlineChildren ? normalizeNodeList(item.children) : [],
+      children,
     });
   }
   return sortLibraryNodes(out);
@@ -99,6 +122,7 @@ function buildHierarchyFromFlatFiles(nodes) {
         path: folderPath,
         isDir: true,
         size: 0,
+        updatedMs: 0,
         hasInlineChildren: true,
         _childMap: new Map(),
         _files: [],
@@ -121,19 +145,25 @@ function buildHierarchyFromFlatFiles(nodes) {
       const seg = parts[i];
       prefix = prefix && prefix !== '/' ? `${prefix}/${seg}` : `${prefix}${seg}`;
       parentFolder = ensureFolder(currentMap, seg, prefix);
+      if (node.updatedMs > parentFolder.updatedMs) parentFolder.updatedMs = node.updatedMs;
       currentMap = parentFolder._childMap;
     }
     parentFolder._files.push(node);
   }
   const finalize = (folderMap, files) => {
-    const dirs = Array.from(folderMap.values()).map(f => ({
-      name: f.name,
-      path: f.path,
-      isDir: true,
-      size: 0,
-      hasInlineChildren: true,
-      children: finalize(f._childMap, f._files),
-    }));
+    const dirs = Array.from(folderMap.values()).map(f => {
+      const children = finalize(f._childMap, f._files);
+      const latestMs = children.reduce((max, child) => Math.max(max, child.updatedMs || 0), f.updatedMs || 0);
+      return {
+        name: f.name,
+        path: f.path,
+        isDir: true,
+        size: 0,
+        updatedMs: latestMs,
+        hasInlineChildren: true,
+        children,
+      };
+    });
     return sortLibraryNodes([...dirs, ...files]);
   };
   return finalize(rootMap, rootFiles);
@@ -167,6 +197,15 @@ function collectMatchingFiles(nodes, queryLower, mode, acc = []) {
   return acc;
 }
 
+function inferFileIconKind(fileName) {
+  const low = String(fileName || '').toLowerCase();
+  if (/\.xlsx?$/.test(low)) return 'excel';
+  if (/\.docx?$/.test(low)) return 'word';
+  if (low.endsWith('.pdf')) return 'pdf';
+  if (/\.(?:zip|rar|7z|tar\.gz|tgz)$/.test(low)) return 'archive';
+  return 'file';
+}
+
 function inferMimeType(fileName) {
   const low = String(fileName || '').toLowerCase();
   if (low.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -180,6 +219,11 @@ function inferMimeType(fileName) {
 
 export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetchFn = fetch, getLocation = () => globalThis.location }) {
   const h = React.createElement;
+  const closeGlyph = () => h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+    h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round' }));
+  const folderGlyph = () => h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+    h('path', { d: 'M2 4.2A1.2 1.2 0 0 1 3.2 3h3.1l1.4 1.5h5.1A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z', stroke: 'currentColor', strokeWidth: '1.3', strokeLinejoin: 'round' }));
+
   return function LibraryPickerModal({ mode = 'materials', onClose, onSelect }) {
     const isChecklist = mode === 'checklist';
     const [loading, setLoading] = React.useState(true);
@@ -270,13 +314,13 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
     const currentSelectableFiles = visibleEntries.filter(entry => !entry.isDir);
     const selectedList = Object.values(selectedMap);
 
-    async function confirmSelection() {
-      if (!selectedList.length || loading || downloading) return;
+    async function confirmEntries(entriesToLoad = selectedList) {
+      if (!entriesToLoad.length || loading || downloading) return;
       setDownloading(true);
       setError('');
       try {
         const staged = [];
-        for (const entry of selectedList) {
+        for (const entry of entriesToLoad) {
           const url = libraryApiUrl('download', getLocation()) + '?' + new URLSearchParams({ path: entry.path });
           const response = await fetchFn(url, { method: 'GET', credentials: 'same-origin' });
           const rawMime = response.headers?.get?.('content-type') || '';
@@ -301,7 +345,7 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
 
     const titleText = isChecklist ? '从个人资料库选择审计事项库' : '从个人资料库选择送审资料包';
     const formatHint = isChecklist
-      ? '支持选用 .xlsx / .xls 表格文件（单选）'
+      ? '支持选用 .xlsx / .xls 表格文件（单选，双击可直接确认）'
       : '支持多选 .zip / .rar / .7z / .tar.gz / .pdf / .ofd / .docx / .xlsx 文件';
 
     return h(Modal, {
@@ -317,11 +361,12 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
           h('p', { className: 'ad-muted' }, formatHint)),
         h('button', {
           type: 'button',
-          className: 'ad-btn',
+          className: 'ad-icon-btn',
           disabled: downloading,
           'aria-label': '关闭个人资料库选择窗口',
+          title: '关闭',
           onClick: onClose,
-        }, '关闭')),
+        }, closeGlyph())),
       h('div', { className: 'ad-library-toolbar' },
         h('div', { className: 'ad-library-crumbs', role: 'navigation', 'aria-label': '个人资料库目录路径' },
           h('button', {
@@ -353,7 +398,7 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
             type: 'search',
             value: query,
             disabled: loading || downloading,
-            placeholder: '按文件名筛选…',
+            placeholder: '按文件名或目录筛选…',
             'aria-label': '搜索个人资料库文件',
             onChange: event => setQuery(event.target.value),
           }),
@@ -379,6 +424,21 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
             ? h('p', { className: 'ad-muted ad-library-empty' }, trimmedQuery ? '未找到匹配的可用文件。' : '当前目录下暂无符合格式要求的文件，可切换文件夹或从本地选择。')
             : visibleEntries.map(entry => {
               const selected = Boolean(selectedMap[entry.path]);
+              const updatedText = formatLibraryTimestamp(entry.updatedMs);
+              const folderMatchCount = entry.isDir && entry.hasInlineChildren
+                ? collectMatchingFiles(entry.children, '', mode).length
+                : null;
+              const metaText = entry.isDir
+                ? [
+                  folderMatchCount !== null ? `${folderMatchCount} 个可用文件` : '',
+                  updatedText,
+                  '进入目录',
+                ].filter(Boolean).join(' · ')
+                : [
+                  entry.size > 0 ? formatBytes(entry.size) : '0 B',
+                  updatedText,
+                  selected ? '已选' : '',
+                ].filter(Boolean).join(' · ');
               return h('button', {
                 key: entry.path,
                 type: 'button',
@@ -388,19 +448,22 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
                 className: 'ad-library-row' + (selected ? ' selected' : ''),
                 disabled: downloading,
                 onClick: () => (entry.isDir ? void openFolder(entry) : toggleFile(entry)),
+                onDoubleClick: () => {
+                  if (!entry.isDir && isChecklist && !downloading) {
+                    setSelectedMap({ [entry.path]: entry });
+                    void confirmEntries([entry]);
+                  }
+                },
               },
                 h('span', { className: 'ad-library-row-main' },
-                  entry.isDir && ui?.IconDatabaseOutlineRegular
-                    ? h(ui.IconDatabaseOutlineRegular, { size: 16 })
-                    : !entry.isDir && ui?.FileTypeIcon
-                      ? h(ui.FileTypeIcon, { kind: /\.xlsx?$/i.test(entry.name) ? 'excel' : 'file', size: 16 })
+                  entry.isDir
+                    ? folderGlyph()
+                    : ui?.FileTypeIcon
+                      ? h(ui.FileTypeIcon, { kind: inferFileIconKind(entry.name), size: 16 })
                       : null,
                   h('strong', null, entry.name),
                   trimmedQuery ? h('small', { className: 'ad-muted' }, entry.path) : null),
-                h('span', { className: 'ad-library-row-meta' },
-                  entry.isDir
-                    ? '进入目录'
-                    : (entry.size ? formatBytes(entry.size) : '') + (selected ? ' · 已选' : '')));
+                h('span', { className: 'ad-library-row-meta' }, metaText));
             })),
       h('footer', { className: 'ad-library-foot' },
         h('span', { className: 'ad-muted' },
@@ -413,7 +476,7 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
             type: 'button',
             className: 'ad-btn ad-primary',
             disabled: !selectedList.length || loading || downloading,
-            onClick: confirmSelection,
-          }, downloading ? '正在载入文件…' : selectedList.length > 1 ? `确认选用（${selectedList.length}）` : '确认选用'))));
+            onClick: () => void confirmEntries(selectedList),
+          }, downloading ? '正在载入文件…' : selectedList.length > 1 ? `确认选择（${selectedList.length}）` : '确认选择'))));
   };
 }

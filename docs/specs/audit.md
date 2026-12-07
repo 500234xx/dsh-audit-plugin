@@ -1,6 +1,6 @@
 # DSH 审计场景权威规格（Web 与桌面双端同源架构）
 
-> **唯一规格主页**：本文件定义审计智能体在 DSH 内网多用户平台（`dsh-web-intranet`，「渝电小信」）与官方/定制 DSH Desktop 客户端（基准版本 `@deepseek-ai/dsh@0.2.2-rc.2`）上的完整行为契约。底座通用契约见 `dsh-web-intranet/docs/specs/platform.md` 与 `docs/scenario-onboarding.md`。
+> **唯一规格主页**：本文件定义项目全过程智能审计在 DSH 内网多用户平台（`dsh-web-intranet`，「渝电小信」）与官方/定制 DSH Desktop 客户端（基准版本 `@deepseek-ai/dsh@0.2.2-rc.2`）上的完整行为契约。底座通用契约见 `dsh-web-intranet/docs/specs/platform.md` 与 `docs/scenario-onboarding.md`。
 
 ---
 
@@ -8,7 +8,7 @@
 
 1. **核心定位**：提供通用对话无法替代的**防幻觉确定性资料核查工作台**——贯通「公共/本地事项库范围冻结 → 原始资料包（ZIP/RAR/PDF/OFD/新旧Office/图片）字节快照隔离 → 逐页/逐行可验证读取回执（Read Receipt） → 逐核查点正反证据挂接与完备性硬校验 → 政策依据与三级问题分类快照匹配 → 标准母版渲染与受控版本锁 Word 成果精修归档」。
 2. **与 DSH 底座的边界切分**：
-   - **底座负责**：统一实名认证（ISC_SSO）、以用户为中心的人员与 Excel 准入授权（`/ops → 运营管控`）、7 项无副作用离线兼容性预检（`POST /api/admin/catalog/preflight`）、一人一隔离容器与 Golden Profile 极速启动、多节点逻辑模型路由池（`dsh-default`）、个人「资料库」（同源映射 `/home/dsh/工作空间`）、通用离线文档处理运行时（`DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` 与 `/opt/dsh-fonts` 国网公文四体字库）、离线内置 Scalar「服务中心」（含 `POST /api/open/v1/agent/chat` 原生对话网关）及内网 `verdaccio` 黄金依赖包。
+   - **底座负责**：统一实名认证（ISC_SSO）、以用户为中心的人员与 Excel 准入授权（运营管理台 `/ops`：`基础管控 → 用户与权限及实例配额`、`运营管控 → 能力目录与上架审批`，支持 `public` 全员开放与 `assigned` 按人员指定）、7 项无副作用离线兼容性预检（`POST /api/admin/catalog/preflight`）、一人一隔离容器与 Golden Profile 极速启动、多节点逻辑模型路由池（`dsh-default` 思考模式 / `dsh-fast` 极速模式）、个人「资料库」（同源映射 `/home/dsh/工作空间`）、通用离线文档处理运行时（`DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` 与 `/opt/dsh-fonts` 国网公文四体字库）、离线内置 Scalar「服务中心」（含 `POST /api/open/v1/agent/chat` 原生对话网关）及内网 `verdaccio` 黄金依赖包。
    - **本场景负责**：
      - **实例内核查引擎、工作台 UI 与随包原生数字员工**（`lib/plugin.js` + `lib/scope.js` + `lib/client.js` + `presets/audit-desktop/cordis.patch.yml`）：运行在每位审计员本人的隔离容器（Web 端）或本机进程（桌面端）内，通过原生 `@deepseek-ai/dsh-agent-preset` 声明「项目审计专员」（`audit-desktop`，彻底移除过渡字段 `dsh.digitalEmployee`），承载全部敏感被审资料读取、AI 审阅会话与 Word 成果生成；
      - **轻量公共素材托管服务**（`service/app.py` → 平台 Guardian 在 `32200~32299` 确定性高端口池自动拉起 `dsh-app-audit` 容器，独占持久化 `/data` 卷并挂载 `/opt/dsh-fonts`）：对标督办场景角色自管范式，由平台管理员在审计场景内任命 **「审计管理员」**，集中维护全员共用的 **「标准审计事项库 Excel 模板、政策法规依据库、问题三级分类库」**。
@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | **平台管理员** | 底座网关注入 `X-DSH-Is-Admin == "1"` | 最高兜底权限：可在审计界面「公共素材与参考库 → 审计管理员设置」中，基于底座 `GET /api/idp/directory` 组织人员名录搜索并授予/撤销 **审计管理员**；同时具备全部公共素材维护权限 |
 | **审计管理员**<br>（公共素材维护人） | 账号位于 `/data/audit_admins.json` 名单内 | 在真实浏览器会话（`X-DSH-Source == "browser"`）下，可新增/编辑/删除/导入导出 **公共政策依据库**、**公共问题分类库**，以及上传/更新/删除 **公共标准事项库 Excel 模板** |
-| **普通获权审计员** | 账号在底座 `/ops` 获授本应用可见范围（全员开放或按人员/Excel 指定） | **公共素材严格只读引用**（可搜索浏览公共政策与分类、导出 CSV 备查、在发起审计时一键下拉选用公共标准事项库模板，亦可上传本地自定义事项库 Excel）；在本人隔离容器内独立开展项目核查与成果编辑，各人项目数据物理隔离互不可见 |
+| **普通获权审计员** | 账号在底座运营管理台（`/ops`）获授本应用可见范围（`public` 全员开放或 `assigned` 按人员/Excel 指定） | **公共素材严格只读引用**（可搜索浏览公共政策与分类、导出 CSV 备查、在发起审计时一键下拉选用公共标准事项库模板，亦可上传本地自定义事项库 Excel）；在本人隔离容器内独立开展项目核查与成果编辑，各人项目数据物理隔离互不可见 |
 
 ### 2.2 公共素材服务安全与接口契约（同源网关 `/services/platform/apps/audit`）
 
@@ -55,10 +55,10 @@
 | 维度 | 统一实现机制 | DSH 内网 Web 端表现 | 官方/多配置桌面端表现 |
 | --- | --- | --- | --- |
 | **1. 同源路径解析 (`P-CHECK-3`)** | 客户端统一经 `resolveHostApiUrl(subpath)` 识别当前页面是否位于 JupyterHub `/user/<username>/` 子路径下，并对公共素材服务实施双网关自动回退与非 JSON/HTML 报错净化 | 自动请求 `/user/<username>/api/audit-desktop/*`，并在 `/services/platform/apps/audit/api/shared/*`（模式 A）与 `/services/audit/api/shared/*`（模式 B）间无感回退；门户返回 `text/html` 时提取可读中文状态指引，绝不暴露原始 `<!DOCTYPE html>` | 自动请求根路径 `/api/audit-desktop/*` |
-| **2. 模型选择自适应** | 读取原生 `ctx.remote.session.modelCatalog()` 统计可用模型总数 | 仅暴露唯一逻辑模型 `intranet / dsh-default` 时，自动默认绑定并展示只读当前模型标识，免人工下拉选择 | 暴露 `≥ 2` 个模型时，完整展示分组模型下拉选择框并在开审前调用 `selectModel` |
+| **2. 模型选择自适应** | 读取原生 `ctx.remote.session.modelCatalog()`，自动过滤内部视觉池 `dsh-vl`，优先默认选中 `dsh-default`（`思考模式`） | 存在多档对话池时展示无后缀中文标签（`思考模式` / `极速模式`）并默认选中 `思考模式`；仅暴露单一可用模型时自动绑定并展示只读当前模型标识 | 暴露 `≥ 2` 个模型时，完整展示分组模型下拉选择框并在开审前调用 `selectModel` |
 | **3. 专员目录对齐与资料库归档** | 统一以数字员工名 **`项目审计专员/`** 作为工作空间唯一一级落盘目录（实例启动幂等实建） | 自动复用唯一默认工作空间 `/home/dsh/工作空间`（隐藏新建多工作区选择器），成果与底层资料统一落盘于 `资料库 → 项目审计专员/`（严禁裸露 `/home/dsh` 底层路径） | 完整保留「新建审计项目工作区（`~/Documents/审计工作区`）/ 选择已有工作区」，工作区内同样统一归入 `项目审计专员/` |
-| **4. 事项库与资料包分步暂存及个人资料库选件** | 宿主与前端自动探测公共素材服务与实例个人资料库（`GET ./api/dsh-web-library/tree` & `download`）连通性 | **发起页**支持「选用公共标准事项库模板 / 从本地选择 / 从个人资料库选择」，送审资料包支持多批次增删归档包与单据，选齐后由用户显式点击 **`开始智能取证核查`** 启动；**审计历史**空态及顶栏提供一键 **`加载示范审计样例项目`**（`POST ./api/audit-desktop/demo-project`），5 秒内体验含证据链、`.ofd` 签章核验与真实 Word 底稿导出的完整示范项目 | 无远程公共服务或工作台资料库服务时，自动优雅回退为本机参考库维护与本地文件分步选件，同样支持一键加载本机示范审计样例项目 |
-| **5. Word 成果与表格即开即编** | 统一复用底座 `@dsh-web/ui` `mountOfficeBuffer`（桥接 `dsh-univer-office@0.6.2` 受控字节缓冲模式：保留 `ETag / If-Match` 版本锁、多历史版本切换、分析更新不覆盖人工稿，彻底清退 AGPL `SuperDoc` 重复编辑器）+ 原生 `fileActions.save`；全场景 `.docx` / `.xlsx`（含进行中与已完成当前文稿、事项表及资料包原件）打开即默认进入 `Univer` 可编辑态（仅管理员跨实例巡检态 `inspectActive` 强制只读） | 页内通过全平台统一的 `Univer`（含 49 款国网公文字库、零水印）直接打开编辑并保存当前《审计记录》《审计底稿》（同步更新 `资料库 → 项目审计专员/<任务目录>/` 下的真实 `.docx`），点击「导出 Word」触发浏览器下载 | 依托桌面预装 `dsh-univer-office` 同样在页内直接打开编辑并保存当前《审计记录》《审计底稿》，点击「导出 Word」弹出系统原生另存为对话框并反馈本机保存路径 |
+| **4. 事项库与资料包分步暂存及个人资料库选件** | 宿主与前端自动探测公共素材服务与实例个人资料库（`GET ./api/dsh-web-library/tree`［解析 `root.children` 多级目录树与 `flatFiles` 回退，展示文件大小与修改时间］& `download`）连通性 | **发起页**支持「选用公共标准事项库模板 / 从本地选择 / 从个人资料库选择」，送审资料包支持多批次增删归档包与单据，选齐后由用户显式点击 **`开始智能取证核查`** 启动；**审计历史**空态及顶栏提供一键 **`加载示范审计样例项目`**（`POST ./api/audit-desktop/demo-project`），5 秒内体验含证据链、`.ofd` 签章核验与真实 Word 底稿导出的完整示范项目 | 无远程公共服务或工作台资料库服务时，自动优雅回退为本机参考库维护与本地文件分步选件，同样支持一键加载本机示范审计样例项目 |
+| **5. Word 成果与表格即开即编** | 统一复用底座 `@dsh-web/ui` `mountOfficeBuffer`（桥接 `dsh-univer-office@0.6.2` 受控字节缓冲模式：保留 `ETag / If-Match` 版本锁、多历史版本切换、分析更新不覆盖人工稿，彻底清退 AGPL `SuperDoc` 重复编辑器）+ 原生 `fileActions.save`；全场景 `.docx` / `.xlsx`（含 `.csv` / `.tsv`）打开即默认进入 `Univer` 在线编辑与选区定位态（仅管理员跨实例巡检态 `inspectActive` 强制只读），`.pdf` / `.ofd` / `.pptx` / `.doc` / `.xls` / `.ppt` 调用公共文档服务渲染只读高清逐页版式图 | 页内通过全平台统一的 `Univer`（含 49 款国网公文字库、零水印）直接打开编辑并保存当前《审计记录》《审计底稿》（同步更新 `资料库 → 项目审计专员/<任务目录>/` 下的真实 `.docx`），点击「导出 Word」触发浏览器下载 | 依托桌面预装 `dsh-univer-office` 同样在页内直接打开编辑并保存当前《审计记录》《审计底稿》，点击「导出 Word」弹出系统原生另存为对话框并反馈本机保存路径 |
 | **6. 扫描件 PDF 与 `.ofd` 开放网关 OCR 兜底** | 在内网 Web 模式下（存在 `DSH_OPEN_API_URL` 或容器内 `127.0.0.1:18935/api/open/v1`），当单页无原生文字层时自动联动 `doc/convert` 与 `vision/ocr` | 针对纯扫描图片型工程结算单/签证单 PDF 或含影印件的 `.ofd` 数电发票自动提取扫描文字并记录可验证回执；外部 OCR 未配置返回 `503` 时 Fail-Loud 返回清晰中文说明，严禁编造识别结果 | 保持 100% 本地 `pdfjs-dist` 与 `ofdrw-renderer.jar` 原生提取 + `read_image` 视觉核查行为不变，零外部网络请求 |
 
 ---
@@ -71,7 +71,7 @@
    - **OFD 渲染器**：纯 Java 17 跨平台字节码 `ofdrw-renderer.jar`（剔除 AGPL `itextpdf` 与 `org.json`）编译产物同步置于 `assets/ofd/ofdrw-renderer.jar`，当 `runtime/ofd/ofdrw-renderer.jar` 不存在时自动回退使用 `assets/ofd/ofdrw-renderer.jar`，实现 Windows 与 Linux 容器 100% 零拷贝共用。
 2. **宿主未就绪优雅提示（兼容 `hotAppsManager` 免重启预载）**：
    - 客户端打包收敛为**单一顶层 `window.__ModuleLoader__.load`** 入口（将证据预览渲染器内聚于同一模块内部按需懒加载，不再向全局注册第二个伪插件 ID）；
-   - 若管理员在 `/ops` 刚对已在线未重启的用户实例新授权本应用，`hotAppsManager` 动态预执行 `client.js` 时（此时容器 Node 宿主侧 `AuditDesktop` 尚未重启加载，或动态 `scopedCtx` 未注入完整会话控制器），面板渲染清晰的青衡风格引导卡：**「审计场景已开通授权，请点击重启工作台完成宿主引擎装载」**（附一键重启按钮），严禁抛未捕获异常导致工作台白屏。
+   - 若管理员在运营管理台（`/ops`）刚对已在线未重启的用户实例新授权本应用，`hotAppsManager` 动态预执行 `client.js` 时（此时容器 Node 宿主侧 `AuditDesktop` 尚未重启加载，或动态 `scopedCtx` 未注入完整会话控制器），面板渲染清晰的青衡风格引导卡：**「项目全过程智能审计已启用 / 当前工作台尚未完成项目全过程智能审计宿主路由装载，请重启工作台后即可进入。」**（附「立即重启工作台启用」按钮），严禁抛未捕获异常导致工作台白屏。
 3. **青衡设计系统与 `ui-lint` 合规门禁**：
    - 全面采用 `var(--q-<青衡语义令牌>, var(--dsw-alias-<原生令牌>))` 双兼容 CSS 变量，适配浅色与深色双主题；
    - 文件选择框改用实线边框与表面层级色（彻底清除 `dashed` 虚线边框），零 Emoji 装饰符、零硬编码十六进制或 `rgb()` 色值，100% 通过 `node ../dsh-web-intranet/tools/ui-lint.mjs src/client`。
@@ -122,6 +122,7 @@
 | 2026-12-05 | `0.5.1` | 新增一键「加载示范审计样例项目」（`POST /api/audit-desktop/demo-project`，在个人隔离工作区内确定性生成《营销2.0计量资产数字化改造项目竣工结算审计（示范样例）》全套原件、读取回执、正反证据链与可导出 `审计记录.docx`/`审计底稿.docx`）；`发起审计` 改为显式分步选件 + **`开始智能取证核查`** 主按钮，并支持 **`从个人资料库选择`**（同源联动 `./api/dsh-web-library/tree` 与 `download`） |
 | 2026-12-05 | `0.5.1` | 走查交互：Word 工具栏经 SuperDoc `modules.toolbar.texts` 使用中文，并补丁隐藏状态词避免英文 `selected`/`unset`；已完成且未在执行或等待的当前文稿只读、不提供保存；离开审计面板时停靠树计算为 `display: none`；读取完成前审计过程不显示「等待上传事项库」；禁用主按钮使用灰色表面令牌；政策依据与问题分类区分读取中、空库与无匹配 |
 | 2026-12-06 | `0.6.0` | 全平台办公编辑器统一收口：清退 AGPL-3.0 `SuperDoc` 依赖、补丁与归档脚本，审计成果页内改稿与历史查看全面复用底座 `@dsh-web/ui` `mountOfficeBuffer`（桥接 `dsh-univer-office@0.6.2` Apache-2.0 受控缓冲模式，完整保留 `ETag / If-Match` 乐观锁、已完成只读、分析更新不覆盖人工稿与离开面板停靠保护，共享 49 款国网公文字库并大幅缩减前端包体积） |
-| 2026-12-06 | `0.7.0` | 「查看原文」与包体积全面收口：① 证据原文预览彻底清退 `@fortune-sheet/*` 与 `5.8 MB` 私有 `pdfjs-dist` 渲染包，`.xlsx/.csv/.tsv/.docx/.pptx` 100% 复用底座 `Univer` 只读缓冲视图（支持证据工作表 `sheet` 与单元格选区 `range` 自动定位高亮），`.pdf/.ofd/.doc/.xls/.ppt` 100% 渲染免 PDFium 高清可缩放版式页图并定位页码；② 业务应用标题规范为「数字化审计」以与对话专员「项目审计专员」清晰区分；③ Web `.tgz` 剔除容器无用的 `25.9 MB` Java JAR（保留于 Windows 桌面离线包），前端同源复用 `@dsh-web/ui` `formatBytes`；④ `safeName` 与快照落盘按 UTF-8 `≤ 180` 字节安全截断并保留原始扩展名，修复超长中文文件名在 Linux `ext4`/`overlay2` 容器内原子拷贝 `.UUID.tmp` 触发 `ENAMETOOLONG` 的跨平台缺陷 |
+| 2026-12-06 | `0.7.0` | 「查看原文」与包体积全面收口：① 证据原文预览彻底清退 `@fortune-sheet/*` 与 `5.8 MB` 私有 `pdfjs-dist` 渲染包，`.xlsx/.csv/.tsv/.docx` 100% 复用底座 `Univer` 缓冲视图（支持证据工作表 `sheet` 与单元格选区 `range` 自动定位高亮），`.pdf/.ofd/.pptx/.doc/.xls/.ppt` 100% 渲染免 PDFium 高清可缩放只读版式页图并定位页码；② 业务应用入口与随包对话专员「项目审计专员」职责清晰分层；③ Web `.tgz` 剔除容器无用的 `25.9 MB` Java JAR（保留于 Windows 桌面离线包），前端同源复用 `@dsh-web/ui` `formatBytes`；④ `safeName` 与快照落盘按 UTF-8 `≤ 180` 字节安全截断并保留原始扩展名，修复超长中文文件名在 Linux `ext4`/`overlay2` 容器内原子拷贝 `.UUID.tmp` 触发 `ENAMETOOLONG` 的跨平台缺陷 |
 | 2026-12-07 | `0.7.0` | 双网关无感回退、门户 HTML 报错净化与全平台 `Univer` 打开即编辑对齐：① 浏览器客户端（`urls.js` / `client.js`）与实例宿主（`SharedAssetsClient`）支持模式 A（`/services/platform/apps/audit`）与模式 B（`/services/audit`）自动探测回退，且全量 HTTP 异常响应统一拦截 `text/html` 门户页并转化为可读中文状态指引（严禁向横幅/抽屉倾泻 `<!DOCTYPE html>` 源码）；② 对齐全平台办公套件统一口径，当前《审计记录》《审计底稿》（含已完成轮次）及 `.docx`/`.xlsx` 原件通过 `Univer` 打开即直接进入可编辑态并支持保存写回（仅管理员跨人巡检态 `inspectActive` 强制只读） |
 | 2026-12-07 | `0.7.0` | 正式更名「项目全过程智能审计」、全视图首屏自解释引导与核查表/工作簿对齐精修：① 业务场景显示名称统一规范为 **`项目全过程智能审计`**（覆盖 `package.json` `dsh.title`、`locale/{zh,en}.json`、侧栏槽位标题、工作台主面板顶栏标题与同源手册）；② `发起审计`（三步开审指引 + 顶栏一键「加载示范样例」直达）、`审计历史`、`审计过程`、`审计成果` 及公共参考库四子面板顶部全面补齐直白的一句话第一步操作提示；③ 审计过程逐点核查表（`.ad-checkpoints`）增设显式 `<colgroup>` 锁定原文列宽与表头/按钮右对齐，修复审计管理员表单 `flex-basis` 纵向间距异常与弹窗顶栏遮挡（`--q-top-banner-h`），并为生成工作簿写入 `xl/styles.xml` 与自适应 `<cols>` 列宽行高消除 `Univer` 预览截断 |
+| 2026-12-07 | `0.7.0` | 生产细节与青衡交互一致性收口：① 修复「从个人资料库选择」（`library-picker.js`）解析 `dsh-web-library/tree` 真实返回结构（`root.children` 多级目录树 + `flatFiles` 回退，展示文件体积与修改时间，移除顶栏重复文字「关闭」按钮保留统一 `×` 与底栏「取消 / 确认选择」）；② `StartAudit` 模型选择过滤内部视觉池 `dsh-vl`、Web 模式下展示无后缀「思考模式 / 极速模式」并默认选中 `dsh-default`（思考模式）；③ 全量替换 6 处原生阻塞 `confirm()` 为青衡异步确认弹窗（支持 `Escape` / 遮罩 / `×` 安全取消返回 `false`），按钮高度与边框统一对齐 `32px / 1px`，补齐 `.ad-gap` 与 `.ad-danger` 悬停令牌，修正热挂载未重启提示文案与 `tools/tokens.css` `--q-top-banner-h` `:root` 作用域 |

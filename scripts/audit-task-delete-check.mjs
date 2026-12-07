@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAuditTaskDelete } from '../src/client/audit-task-delete.js';
+import { createConfirmModal } from '../src/client/confirm-modal.js';
 
-const React={createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity).filter(value=>value!=null&&value!==false)})};
+const React={createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity).filter(value=>value!=null&&value!==false)}),useEffect:()=>{}};
 const Modal=()=>{};
 const Dialog=createAuditTaskDelete(React,{Modal});
 const task={sessionId:'synthetic-task',createdAt:'2026-11-11T08:00:00Z',title:'合成测试项目'};
@@ -24,4 +28,31 @@ tree=Dialog({task,busy:false,error:'合成失败：文件被占用',onClose(){},
 assert.match(text(tree),/合成失败：文件被占用/);
 assert.equal(nodes(tree,node=>node.props.role==='alert').length,1);
 assert.equal(Dialog({task:null}),null);
-console.log('PASS audit task deletion confirmation: official Modal, explicit physical scope, safe focus, busy lock, recoverable error.');
+
+const Confirm=createConfirmModal(React,{Modal});
+const confirmEvents=[];
+let confirmTree=Confirm({
+  dialog:{title:'放弃未保存的修改？',message:'当前有未保存修改，放弃修改并离开？',confirmLabel:'放弃并离开',danger:true},
+  onClose:()=>confirmEvents.push(false),
+  onConfirm:()=>confirmEvents.push(true),
+});
+assert.equal(confirmTree.type,Modal,'ConfirmModal uses native Modal when provided');
+const closeX=nodes(confirmTree,node=>node.type==='button'&&node.props['aria-label']==='关闭确认窗口')[0];
+const cancelBtn=nodes(confirmTree,node=>node.type==='button'&&node.children.includes('取消'))[0];
+const okBtn=nodes(confirmTree,node=>node.type==='button'&&node.children.includes('放弃并离开'))[0];
+assert.ok(closeX&&cancelBtn&&okBtn);
+assert.equal(cancelBtn.props['data-modal-autofocus'],true);
+assert.ok(String(okBtn.props.className||'').includes('ad-danger'));
+confirmTree.props.onClose();
+closeX.props.onClick();
+cancelBtn.props.onClick();
+okBtn.props.onClick();
+assert.deepEqual(confirmEvents,[false,false,false,true],'Escape/scrim onClose, ×, Cancel all resolve false; Confirm resolves true');
+
+const clientDir=fileURLToPath(new URL('../src/client',import.meta.url));
+for(const entry of await readdir(clientDir)){
+  if(!entry.endsWith('.js'))continue;
+  const src=await readFile(join(clientDir,entry),'utf8');
+  assert.ok(!/\b(?:window|globalThis)\.confirm\s*\(/.test(src),`${entry} must not use blocking native confirm()`);
+}
+console.log('PASS audit task deletion & ConfirmModal confirmation: official Modal, Escape/scrim/× safe cancel, zero native confirm().');
