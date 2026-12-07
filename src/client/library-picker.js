@@ -66,6 +66,7 @@ function normalizeNodeList(rawList) {
     const kindText = String(item.type ?? item.kind ?? '').toLowerCase();
     const hasInlineChildren = Array.isArray(item.children);
     const isDir = Boolean(
+      item.is_folder === true ||
       item.isDir === true ||
       item.is_dir === true ||
       item.isDirectory === true ||
@@ -74,7 +75,7 @@ function normalizeNodeList(rawList) {
       kindText === 'folder' ||
       hasInlineChildren,
     );
-    const size = Number(item.size ?? item.bytes ?? 0);
+    const size = Number(item.size_bytes ?? item.size ?? item.bytes ?? 0);
     out.push({
       name,
       path: rawPath,
