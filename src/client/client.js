@@ -859,6 +859,14 @@ window.__ModuleLoader__.load({
           run.reads.length ? h('p',{className:'ad-muted'},describeLastRead(run.reads.at(-1))) : null,...recovered.map(row)) : null);
     }
     const referenceTitles = { policy: '政策依据', classification: '问题分类', checklists: '公共事项库', admins: '审计管理员' };
+    const viewGuides = {
+      start: '第 1 步选定审计事项库 Excel → 第 2 步上传送审资料包 → 第 3 步点击「开始智能取证核查」自动生成审计记录与底稿',
+      history: '集中查看本账号历次审计核查进度、原件取证记录与 Word 成果；首次使用可一键加载示范样例体验全流程',
+      policy: '检索或维护定性引用所需的法规制度与内控条文库；已启动的审计任务自动锁定开审时的快照版本',
+      classification: '维护审计发现问题的标准一、二、三级定性分类目录与典型示例，供生成审计底稿时规范归类',
+      checklists: '全员共用的标准审计事项表 Excel 模板库；点击「用于发起审计」即可直接带入发起页开审',
+      admins: '由平台管理员指派专职审计管理员，授权其统一维护公共标准事项库、政策依据与问题分类',
+    };
     function Panel({SessionProvider,renderSlot}) {
       const s=React.useSyncExternalStore(subscribe,snapshot,snapshot);
       const catalog=React.useSyncExternalStore(subscribeSessions,sessionSnapshot,sessionSnapshot);
@@ -884,14 +892,24 @@ window.__ModuleLoader__.load({
       const historyOverview = s.page === 'results' && !s.sessionId;
       const isHistoryVersion = Boolean(s.wordVersion);
       const processPending = s.sessionId && s.result == null && s.run == null ? (s.error ? 'error' : 'loading') : 'empty';
+      const viewGuide = s.page === 'start'
+        ? viewGuides.start
+        : s.page === 'references'
+          ? viewGuides[s.referenceKind] || viewGuides.policy
+          : viewGuides.history;
       return h('div',{className:'ad-workbench'},
         h(AuditSidebar,{useAudit:select=>select(s),useWorkspaces:select=>select(ws),useSessions:select=>select(catalog),...navigationActions()}),
         h('main',{className:'audit-desktop','aria-label':accessibleTitle},
         taskPage
           ? h('h1',{className:'ad-sr-only'},viewTitle)
           : h('header',{className:'ad-top'},
-            h('h1',null,viewTitle),
-            historyOverview&&hasHistoryRuns
+            h('div',{className:'ad-top-copy'},
+              h('div',{className:'ad-top-heading'},
+                h('span',{className:'ad-top-brand'},'项目全过程智能审计'),
+                h('span',{className:'ad-top-sep','aria-hidden':'true'},'·'),
+                h('h1',null,viewTitle)),
+              viewGuide ? h('p',{className:'ad-top-guide'},viewGuide) : null),
+            (historyOverview&&hasHistoryRuns)||(s.page==='start'&&!s.start.attempt)
               ? h(Button,{onClick:loadDemoProject,disabled:Boolean(s.busy),title:'加载或打开完整示范审计样例项目'},'加载示范样例')
               : null),
 
@@ -902,6 +920,7 @@ window.__ModuleLoader__.load({
             s.view==='word'?r?h(React.Fragment,null,
               h('div',{className:'ad-word-toolbar'},h('label',{className:'ad-word-choice'},h('span',null,'文稿'),h('select',{'aria-label':'文稿',value:s.wordKind,disabled:Boolean(s.busy),onChange:e=>navigate({wordKind:e.target.value,wordVersion:''})},h('option',{value:'record'},'审计记录'),h('option',{value:'workpaper'},'审计底稿'))),
                 h('div',{className:'ad-actions'},isHistoryVersion?null:h(Button,{icon:ui.IconSaveOutlineRegular,onClick:()=>action('保存Word',async()=>{if(word)await word.save();}),disabled:!s.wordDirty||s.wordLoading,title:s.wordLoading?'正在打开Word':!s.wordDirty?'当前文稿没有未保存修改':'保存当前Word修改'},'保存Word'),h(Button,{icon:ui.IconDownloadOutlineRegular,primary:true,onClick:exportDocuments,disabled:!r.records.length||s.wordLoading,title:'导出当前选择的Word文件'},'导出Word'))),
+              !isHistoryVersion && r.records.length ? h('p',{className:'ad-view-guide'},'在下方公文画布直接编辑《审计记录》或《审计底稿》，修改后先点「保存Word」再点「导出Word」下载正式文稿。') : null,
               r.records.length?h(WordEditor,{sessionId:s.sessionId,kind:s.wordKind}):h('p',{className:'ad-muted',role:'status'},'正在等待首份审计记录，生成后即可编辑和导出Word。')):
               h('p',{className:'ad-muted'},'审计记录保存后，Word初稿会在这里出现。'):
             s.checklists.length?h(React.Fragment,null,...s.checklists.map(checklist=>h(AuditProcess,{key:checklist.path,checklist,result:r,busy:Boolean(s.busy),onEvidence:value=>commit({preview:{...value,sessionId:s.sessionId}})}))):h(AuditProcess,{result:r,pending:processPending}),
@@ -983,11 +1002,11 @@ window.__ModuleLoader__.load({
         let mountedMain=false;
         try{
           if(typeof context.slots?.inject==='function'){
-            context.slots.inject('main',()=>context.slots.register({name:'main',key:PANEL,label:'数字化审计'},PendingHostRestartNotice));
+            context.slots.inject('main',()=>context.slots.register({name:'main',key:PANEL,label:'项目全过程智能审计'},PendingHostRestartNotice));
             mountedMain=true;
           }
         }catch{}
-        if(!mountedMain)context.slots.register({name:'main',key:PANEL,label:'数字化审计'},PendingHostRestartNotice);
+        if(!mountedMain)context.slots.register({name:'main',key:PANEL,label:'项目全过程智能审计'},PendingHostRestartNotice);
         return;
       }
       lifetime = new AbortController();
@@ -998,7 +1017,7 @@ window.__ModuleLoader__.load({
       evidencePreview.register();
       registerAuditEntry(ctx,EntryIcon);
       ctx.effect(()=>styles(),'audit-desktop: panel style');
-      ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:PANEL,label:'数字化审计'},AuditMount));
+      ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:PANEL,label:'项目全过程智能审计'},AuditMount));
       ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'audit-desktop-host',children:evidencePreview.children},AuditHost));
       const protect=event=>{if(state.wordDirty||referenceState().dirty){event.preventDefault();event.returnValue='';}};
       const follow=()=>{if(!/^#audit-desktop(?:\?|$)/.test(location.hash))return;ctx.layout.selectPanel(PANEL);const id=new URLSearchParams(location.hash.split('?')[1]||'').get('session');if(id&&state.result?.sessionId!==id)void open(id);};

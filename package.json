@@ -11,6 +11,7 @@
   "files": [
     "lib",
     "assets",
+    "locale",
     "presets",
     "cordis.patch.yml",
     "runtime",
@@ -30,6 +31,7 @@
     },
     "./client": "./lib/client.js",
     "./core": "./lib/core/service.js",
+    "./locale/*": "./locale/*",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./presets/audit-desktop/cordis.patch.yml": "./presets/audit-desktop/cordis.patch.yml"
   },
@@ -86,6 +88,7 @@
     "typescript": "5.8.3"
   },
   "dsh": {
+    "title": "项目全过程智能审计",
     "bundle": {
       "patch": [
         "./cordis.patch.yml",

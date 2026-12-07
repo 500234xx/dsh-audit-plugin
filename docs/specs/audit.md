@@ -50,7 +50,7 @@
 
 ## 三、统一语义层、渐进式披露（禁阉割）与运行时自适应契约
 
-全仓严格遵循平台 **「统一语义层、渐进式披露（禁阉割）与开放健壮性」** 产品与工程理念——不论是 **DSH 内网 Web 端**、**DSH Desktop 桌面端**、**左侧「数字化审计」工作台页面** 还是 **「项目审计专员」（`audit-desktop`）数字员工会话入口**，统一共享同一岗位专员命名、同一工作空间一级目录 **`项目审计专员/`**（与平台各 `XX专员/` 数字员工目录完全对齐：下设各轮正式成果目录 `项目审计专员/<任务目录>/` 与底层原件目录 `项目审计专员/审计资料/<任务目录>/`）及同一套 10 工具确定性契约；面向通用普通用户的发起、审阅、改稿导出显眼直达，面向高阶用户的底层原件快照、过程账本（`run.json` / `result.json`）、局部工作表/行号范围抽审与原生对话轨迹完整开放保留（绝不黑盒隐藏或阉割能力），并通过原子备份写入、`ETag / digest` 版本锁、单任务故障隔离与 `recoverWorkspace` 索引扫描自愈保障开放访问下的系统健壮性：
+全仓严格遵循平台 **「统一语义层、渐进式披露（禁阉割）与开放健壮性」** 产品与工程理念——不论是 **DSH 内网 Web 端**、**DSH Desktop 桌面端**、**左侧「项目全过程智能审计」工作台页面** 还是 **「项目审计专员」（`audit-desktop`）数字员工会话入口**，统一共享同一岗位专员命名、同一工作空间一级目录 **`项目审计专员/`**（与平台各 `XX专员/` 数字员工目录完全对齐：下设各轮正式成果目录 `项目审计专员/<任务目录>/` 与底层原件目录 `项目审计专员/审计资料/<任务目录>/`）及同一套 10 工具确定性契约；面向通用普通用户的发起、审阅、改稿导出显眼直达，面向高阶用户的底层原件快照、过程账本（`run.json` / `result.json`）、局部工作表/行号范围抽审与原生对话轨迹完整开放保留（绝不黑盒隐藏或阉割能力），并通过原子备份写入、`ETag / digest` 版本锁、单任务故障隔离与 `recoverWorkspace` 索引扫描自愈保障开放访问下的系统健壮性：
 
 | 维度 | 统一实现机制 | DSH 内网 Web 端表现 | 官方/多配置桌面端表现 |
 | --- | --- | --- | --- |
@@ -76,7 +76,7 @@
    - 全面采用 `var(--q-<青衡语义令牌>, var(--dsw-alias-<原生令牌>))` 双兼容 CSS 变量，适配浅色与深色双主题；
    - 文件选择框改用实线边框与表面层级色（彻底清除 `dashed` 虚线边框），零 Emoji 装饰符、零硬编码十六进制或 `rgb()` 色值，100% 通过 `node ../dsh-web-intranet/tools/ui-lint.mjs src/client`。
 4. **双产物标准构建**：
-   - **Web 原生标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.title: "数字化审计"` 严格区分随包对话专员「项目审计专员」，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000, "healthz": "/healthz" }`，不含已废止的 `dsh.digitalEmployee` 字段，随包「项目审计专员」元数据直接内聚于 `package/presets/audit-desktop/cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 声明中；Web 包不再捆绑容器无用的 `ofdrw-renderer.jar` / `bcprov.jar`、第二套表格引擎 `@fortune-sheet/*` 与私有前端 `pdfjs-dist` 渲染包，整包体积精简至 `< 1.5 MB`，100% 通过平台 7 项离线兼容性预检）；
+   - **Web 原生标准一体包（`npm run pack:web`）**：产出 `dist/web/dsh-web-audit-<version>.tgz`（包名 `dsh-web-audit`，`dsh.title: "项目全过程智能审计"` 且随附 `package/locale/{zh,en}.json`，严格区分随包对话专员「项目审计专员」，`dsh.kind: "plugin"`, `dsh.appKind: "business-app"`, `dsh.backend: { "serviceName": "audit", "port": 8000, "healthz": "/healthz" }`，不含已废止的 `dsh.digitalEmployee` 字段，随包「项目审计专员」元数据直接内聚于 `package/presets/audit-desktop/cordis.patch.yml` 原生 `@deepseek-ai/dsh-agent-preset` 声明中；Web 包不再捆绑容器无用的 `ofdrw-renderer.jar` / `bcprov.jar`、第二套表格引擎 `@fortune-sheet/*` 与私有前端 `pdfjs-dist` 渲染包，整包体积精简至 `< 1.5 MB`，100% 通过平台 7 项离线兼容性预检）；
    - **Windows 桌面离线包（`stage:offline` + `pack-plugin-tarball`）**：保持 `@dsh-audit/desktop-plugin` 离线全量捆绑能力不变。
 
 ---
@@ -124,3 +124,4 @@
 | 2026-12-06 | `0.6.0` | 全平台办公编辑器统一收口：清退 AGPL-3.0 `SuperDoc` 依赖、补丁与归档脚本，审计成果页内改稿与历史查看全面复用底座 `@dsh-web/ui` `mountOfficeBuffer`（桥接 `dsh-univer-office@0.6.2` Apache-2.0 受控缓冲模式，完整保留 `ETag / If-Match` 乐观锁、已完成只读、分析更新不覆盖人工稿与离开面板停靠保护，共享 49 款国网公文字库并大幅缩减前端包体积） |
 | 2026-12-06 | `0.7.0` | 「查看原文」与包体积全面收口：① 证据原文预览彻底清退 `@fortune-sheet/*` 与 `5.8 MB` 私有 `pdfjs-dist` 渲染包，`.xlsx/.csv/.tsv/.docx/.pptx` 100% 复用底座 `Univer` 只读缓冲视图（支持证据工作表 `sheet` 与单元格选区 `range` 自动定位高亮），`.pdf/.ofd/.doc/.xls/.ppt` 100% 渲染免 PDFium 高清可缩放版式页图并定位页码；② 业务应用标题规范为「数字化审计」以与对话专员「项目审计专员」清晰区分；③ Web `.tgz` 剔除容器无用的 `25.9 MB` Java JAR（保留于 Windows 桌面离线包），前端同源复用 `@dsh-web/ui` `formatBytes`；④ `safeName` 与快照落盘按 UTF-8 `≤ 180` 字节安全截断并保留原始扩展名，修复超长中文文件名在 Linux `ext4`/`overlay2` 容器内原子拷贝 `.UUID.tmp` 触发 `ENAMETOOLONG` 的跨平台缺陷 |
 | 2026-12-07 | `0.7.0` | 双网关无感回退、门户 HTML 报错净化与全平台 `Univer` 打开即编辑对齐：① 浏览器客户端（`urls.js` / `client.js`）与实例宿主（`SharedAssetsClient`）支持模式 A（`/services/platform/apps/audit`）与模式 B（`/services/audit`）自动探测回退，且全量 HTTP 异常响应统一拦截 `text/html` 门户页并转化为可读中文状态指引（严禁向横幅/抽屉倾泻 `<!DOCTYPE html>` 源码）；② 对齐全平台办公套件统一口径，当前《审计记录》《审计底稿》（含已完成轮次）及 `.docx`/`.xlsx` 原件通过 `Univer` 打开即直接进入可编辑态并支持保存写回（仅管理员跨人巡检态 `inspectActive` 强制只读） |
+| 2026-12-07 | `0.7.0` | 正式更名「项目全过程智能审计」、全视图首屏自解释引导与核查表/工作簿对齐精修：① 业务场景显示名称统一规范为 **`项目全过程智能审计`**（覆盖 `package.json` `dsh.title`、`locale/{zh,en}.json`、侧栏槽位标题、工作台主面板顶栏标题与同源手册）；② `发起审计`（三步开审指引 + 顶栏一键「加载示范样例」直达）、`审计历史`、`审计过程`、`审计成果` 及公共参考库四子面板顶部全面补齐直白的一句话第一步操作提示；③ 审计过程逐点核查表（`.ad-checkpoints`）增设显式 `<colgroup>` 锁定原文列宽与表头/按钮右对齐，修复审计管理员表单 `flex-basis` 纵向间距异常与弹窗顶栏遮挡（`--q-top-banner-h`），并为生成工作簿写入 `xl/styles.xml` 与自适应 `<cols>` 列宽行高消除 `Univer` 预览截断 |

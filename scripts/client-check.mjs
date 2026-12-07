@@ -702,6 +702,9 @@ await check('Panel renders with receiver-dependent native sources and cleans sub
 });
 await check('business navigation is reachable through one additive native panel entry',async h=>{
   assert.equal(h.registrations.has('sidebar.panellist'),true,'原生全局侧栏追加审计面板入口');assert.equal(h.registrationSpecs.get('sidebar.panellist').id,'audit-desktop');
+  assert.equal(h.registrationSpecs.get('sidebar.panellist').label,'项目全过程智能审计');
+  assert.equal(h.registrationSpecs.get('main').label,'项目全过程智能审计');
+  assert.equal(text(nodes(h.tree('main'),node=>node.props?.className==='ad-top-brand')[0]),'项目全过程智能审计');
   for(const label of ['发起审计','审计历史','参考库']){assert.equal(nodes(h.tree(),node=>node.type==='button'&&text(node)===label).length,1);await h.click(label);assert.deepEqual(h.navigation.at(-1),['panel','audit-desktop']);}
 });
 await check('same round retains Word type when its task opens native chat',async h=>{

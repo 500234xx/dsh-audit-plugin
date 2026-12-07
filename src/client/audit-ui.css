@@ -13,6 +13,13 @@
 .ad-muted,.ad-field small,.ad-project small,.ad-project span{font-size:12px;line-height:18px;color:var(--q-text-3,var(--dsw-alias-label-tertiary))}
 .audit-desktop .ad-sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;clip-path:inset(50%);white-space:nowrap;overflow:hidden}
 .ad-top{flex:none;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;padding:14px 24px 10px;background:var(--q-glass-bg,transparent);backdrop-filter:var(--q-glass-blur,none);border-bottom:1px solid var(--q-line,var(--dsw-alias-border-l3))}
+.ad-top-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ad-top-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.ad-top-brand{font-size:18px;line-height:26px;font-weight:600;color:var(--q-text-1,var(--dsw-alias-label-primary))}
+.ad-top-sep{font-size:14px;line-height:22px;color:var(--q-text-3,var(--dsw-alias-label-tertiary))}
+.audit-desktop .ad-top h1{font-size:15px;line-height:22px;font-weight:500;color:var(--q-text-2,var(--dsw-alias-label-secondary))}
+.audit-desktop .ad-top-guide,.audit-desktop .ad-view-guide{margin:0;font-size:12px;line-height:18px;color:var(--q-text-3,var(--dsw-alias-label-tertiary));white-space:normal}
+.audit-desktop .ad-view-guide{margin:0 0 12px}
 .ad-task-actions{display:flex;flex-direction:column;justify-content:space-between;align-items:center;gap:4px;padding:4px 0}
 .ad-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex:none;padding:4px;border:0;border-radius:var(--q-radius-sm,var(--dsw-radius-md));background:transparent;color:var(--q-text-2,var(--dsw-alias-label-secondary));cursor:pointer}
 .ad-icon-btn:hover:not(:disabled){background:var(--q-surface-3,var(--dsw-alias-interactive-bg-hover));color:var(--q-text-1,var(--dsw-alias-label-primary))}
@@ -67,8 +74,8 @@
 .ad-btn:hover:not(:disabled),.ad-reference-panel button:hover:not(:disabled){background:var(--q-surface-2,var(--dsw-alias-interactive-bg-hover))}
 .ad-btn.ad-primary,.ad-reference-panel button.ad-primary{background:var(--q-brand,var(--dsw-alias-button-primary-fill));color:var(--q-text-on-brand,var(--dsw-alias-label-primary-foreground));border-color:transparent}
 .ad-btn.ad-primary:hover:not(:disabled),.ad-reference-panel button.ad-primary:hover:not(:disabled){background:var(--q-brand-hover,var(--dsw-alias-button-primary-hover))}
-.ad-delete-dialog,.ad-library-dialog{box-sizing:border-box;display:flex;flex-direction:column;gap:14px;width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - var(--q-top-banner-h,0px) - 32px);transform:translateY(calc(var(--q-top-banner-h,0px) / 2));overflow:auto;margin:auto;padding:24px;background:var(--q-glass-bg,var(--q-overlay,var(--dsw-alias-bg-layer-2)));backdrop-filter:var(--q-glass-blur,none);color:var(--q-text-1,var(--dsw-alias-label-primary));font-family:var(--q-font,var(--dsw-font-family,inherit));font-size:14px;line-height:22px;border:1px solid var(--q-border-luminous,var(--q-line,var(--dsw-alias-border-l3)));border-radius:var(--q-radius-lg,var(--dsw-radius-xl));box-shadow:var(--q-shadow-modal,none)}
-.ad-library-dialog{width:min(680px,calc(100vw - 32px));height:min(620px,calc(100dvh - var(--q-top-banner-h,0px) - 32px));overflow:hidden}
+.ad-delete-dialog,.ad-library-dialog{box-sizing:border-box;display:flex;flex-direction:column;gap:14px;width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - var(--q-top-banner-h,0px) - 48px);transform:translateY(calc(var(--q-top-banner-h,0px) / 2));overflow:auto;margin:auto;padding:24px;background:var(--q-glass-bg,var(--q-overlay,var(--dsw-alias-bg-layer-2)));backdrop-filter:var(--q-glass-blur,none);color:var(--q-text-1,var(--dsw-alias-label-primary));font-family:var(--q-font,var(--dsw-font-family,inherit));font-size:14px;line-height:22px;border:1px solid var(--q-border-luminous,var(--q-line,var(--dsw-alias-border-l3)));border-radius:var(--q-radius-lg,var(--dsw-radius-xl));box-shadow:var(--q-shadow-modal,none)}
+.ad-library-dialog{width:min(680px,calc(100vw - 32px));height:min(620px,calc(100dvh - var(--q-top-banner-h,0px) - 48px));overflow:hidden}
 .ad-library-head,.ad-library-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .ad-library-head{padding-bottom:10px;border-bottom:.5px solid var(--q-line-strong,var(--dsw-alias-border-l2))}
 .ad-library-head h2{margin:0;font-size:17px;line-height:24px;font-weight:500}

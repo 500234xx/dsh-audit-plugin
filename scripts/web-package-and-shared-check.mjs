@@ -137,8 +137,10 @@ try {
 
   const manifest = JSON.parse(await readFile(join(extracted, 'package/package.json'), 'utf8'));
   assert.equal(manifest.dsh.requiresHostBoot, true);
-  assert.equal(manifest.dsh.title, '数字化审计');
-  assert.equal(manifest.dsh.market.title, '数字化审计');
+  assert.equal(manifest.dsh.title, '项目全过程智能审计');
+  assert.equal(manifest.dsh.market.title, '项目全过程智能审计');
+  const localeZh = JSON.parse(await readFile(join(extracted, 'package/locale/zh.json'), 'utf8'));
+  assert.equal(localeZh.meta.title, '项目全过程智能审计');
   assert.equal(manifest.dsh.backend.serviceName, 'audit');
   assert.equal(manifest.dsh.digitalEmployee, undefined, 'Deprecated dsh.digitalEmployee must not be present in V3 native bundle');
   const presetYml = await readFile(join(extracted, 'package/presets/audit-desktop/cordis.patch.yml'), 'utf8');

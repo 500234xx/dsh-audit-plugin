@@ -33,7 +33,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    UI["审计人员浏览器 / DSH Desktop 客户端<br/>左侧一级业务应用入口「数字化审计」"]
+    UI["审计人员浏览器 / DSH Desktop 客户端<br/>左侧一级业务应用入口「项目全过程智能审计」"]
 
     subgraph ClientBundle["同源前端工作台（src/client/ → lib/client.js）"]
         ENTRY["client.js + urls.js + state.js<br/>子路径自适应(/user/<name>/ vs /) · 单模型/单工作区自适应 · 未重启一键引导"]
@@ -129,10 +129,10 @@ sequenceDiagram
 
     PAdmin->>Hub: /ops 导入 dsh-web-audit.tgz 并勾选可见部门
     Hub->>App: 自动构建启动 dsh-app-audit 并巡检 /healthz
-    PAdmin->>App: 审计 → 参考库 → 审计管理员 PUT /api/shared/admins
+    PAdmin->>App: 项目全过程智能审计 → 参考库 → 审计管理员 PUT /api/shared/admins
     App->>Hub: GET /api/idp/directory 解析真实姓名并记录 +08:00 审计日志
     AAdmin->>App: 上传公共标准事项库 .xlsx / 维护政策依据与问题分类(digest 乐观锁)
-    Auditor->>Host: 打开左侧「审计」→ 选用公共事项库模板 + 上传项目资料包 .zip
+    Auditor->>Host: 打开左侧「项目全过程智能审计」→ 选用公共事项库模板 + 上传项目资料包 .zip
     Host->>App: 只读拉取公共事项库字节与当期参考库快照并冻结至个人容器
     Host->>Host: 离线解析 PDF/OFD/Office/Excel 生成读取回执 → 逐核查点强校验正反证据
     Auditor->>Host: 审计过程点击「查看原文」核对页码/选区 → 审计成果页内编辑保存并导出 Word

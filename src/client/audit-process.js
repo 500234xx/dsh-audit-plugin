@@ -62,6 +62,7 @@ export function createAuditProcess(React, { FileTypeIcon, IconChevronRightOutlin
       return h('section', { className: 'ad-process' }, message ? h('p', { role: 'status', className: 'ad-muted' }, message) : null);
     }
     return h('section', { className: 'ad-process', 'aria-label': '上传事项库明细' },
+      h('p', { className: 'ad-view-guide' }, '点击事项展开逐点证据链，点右侧「查看原文」定位原件页码或工作表单元格；核实无误后可在左侧切换至「审计成果」审阅导出 Word。'),
       h('div', { className: 'ad-process-source' }, h(FileTypeIcon,{kind:'excel',size:24}), h('strong', null, checklist.name), h('span', { className: 'ad-muted' }, `${total} ${unidentified ? '行原表明细 · 事项范围待核对' : '个事项'}`)),
       ...checklist.sheets.map(sheet => h('section', { key: sheet.name, className: 'ad-process-sheet' },
         checklist.sheets.length > 1 ? h('h2', null, sheet.name) : null,

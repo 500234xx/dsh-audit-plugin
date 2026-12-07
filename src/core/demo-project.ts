@@ -753,7 +753,7 @@ export async function seedDemoAuditProject(workspacePath: string, deps: DemoSeed
             project: {
                 ...finished.result.project,
                 preparer: '项目审计专员（示范）',
-                reviewer: '数字化审计复核岗',
+                reviewer: '项目全过程智能审计复核岗',
             },
         });
         await deps.runs.update(DEMO_SESSION_ID, { name: DEMO_PROJECT_NAME, status: 'completed' });

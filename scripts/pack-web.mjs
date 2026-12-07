@@ -5,7 +5,7 @@
  * - Single `.tgz` <= 50MB, total uncompressed <= 80MB, every member <= 20MB.
  * - Excludes desktop-only `ofdrw-renderer.jar` / `bcprov.jar` (Web containers delegate `.ofd`
  *   and Office page rendering to the shared `doc-service` Open Gateway, keeping the Web bundle < 1.5MB).
- * - Sets business app `dsh.title = "数字化审计"` so sidebar app navigation is cleanly distinguished
+ * - Sets business app `dsh.title = "项目全过程智能审计"` so sidebar app navigation is cleanly distinguished
  *   from the bundled Digital Employee `"项目审计专员"`.
  */
 import assert from 'node:assert/strict';
@@ -61,7 +61,7 @@ const outDir = resolve(process.argv[2] || join(root, 'dist/web'));
 
 try {
   await mkdir(pkgDir, { recursive: true });
-  for (const dirName of ['lib', 'assets']) {
+  for (const dirName of ['lib', 'assets', 'locale']) {
     await cp(join(root, dirName), join(pkgDir, dirName), { recursive: true });
   }
   await rm(join(pkgDir, 'lib/client.meta.json'), { force: true });
@@ -95,7 +95,7 @@ try {
     name: 'dsh-web-audit',
     version,
     type: 'module',
-    description: '数字化审计工作台：原件确定性取证核查、共用标准事项库与政策分类库、Univer 在线审阅与导出审计记录和底稿。',
+    description: '项目全过程智能审计工作台：原件确定性取证核查、共用标准事项库与政策分类库、Univer 在线审阅与导出审计记录和底稿。',
     exports: pkgRaw.exports,
     dependencies: pkgRaw.dependencies,
     peerDependencies: Object.fromEntries(Object.keys(pkgRaw.peerDependencies || {}).map(k => [k, '*'])),
@@ -104,7 +104,7 @@ try {
       kind: 'plugin',
       appKind: 'business-app',
       category: 'app',
-      title: '数字化审计',
+      title: '项目全过程智能审计',
       requiresHostBoot: true,
       backend: {
         serviceName: 'audit',
@@ -112,7 +112,7 @@ try {
         healthz: '/healthz',
       },
       market: {
-        title: '数字化审计',
+        title: '项目全过程智能审计',
         summary: '导入标准审计事项库与送审资料包，逐项确定性取证核查文件内容与签章，在线审阅并导出审计记录与底稿 Word。',
       },
       bundle: pkgRaw.dsh.bundle,
