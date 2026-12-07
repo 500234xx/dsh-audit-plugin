@@ -845,9 +845,11 @@ window.__ModuleLoader__.load({
         const controller=new AbortController();let active=true,handle,etag;word=undefined;commit({wordLoading:true,wordDirty:false,documentMeta:null});
         const url=hostApiUrl('document',location)+'?'+new URLSearchParams({session:sessionId,kind,...(version?{version}:{})});
         void(async()=>{
-          const history=await api({action:'documentVersions',session:sessionId,kind},undefined,controller.signal);
+          const [history,response]=await Promise.all([
+            api({action:'documentVersions',session:sessionId,kind},undefined,controller.signal),
+            fetch(url,{credentials:'same-origin',signal:controller.signal}),
+          ]);
           if(!active)return;setVersions(history.versions);
-          const response=await fetch(url,{credentials:'same-origin',signal:controller.signal});
           if(!response.ok||isHtmlPayload(response.headers?.get?.('content-type')||'',''))throw new Error((await readSafeJsonResponse(response,'Word尚未就绪')).message);
           etag=response.headers.get('etag');if(!etag)throw new Error('Word缺少版本标识，不能保存');
           const bytes=new Uint8Array(await response.arrayBuffer());if(!active)return;

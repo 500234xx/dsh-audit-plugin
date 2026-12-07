@@ -1,6 +1,6 @@
 {
   "name": "@dsh-audit/desktop-plugin",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "description": "Independent audit tools, shared standard assets, evidence review and editable Word results for DSH Web and Desktop.",
