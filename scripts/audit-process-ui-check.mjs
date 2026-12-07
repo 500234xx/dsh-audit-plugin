@@ -65,6 +65,9 @@ for(const expected of ['合同与结算金额应一致','原合同金额','结�
 assert.ok(!pointText.includes('金额100元')&&!pointText.includes('结算金额120元'),'主表保留一段核查解读，原文摘录在原文弹窗核对');
 const table=nodes(pointTree,node=>node.type==='table');
 assert.equal(table.length,1,'事项逐点证据以表格展示');
+const colgroups=nodes(table[0],node=>node.type==='colgroup');
+assert.equal(colgroups.length,1,'核查表包含显式 colgroup 锁定双列对齐');
+assert.equal(nodes(colgroups[0],node=>node.type==='col'&&node.props.className==='ad-col-source').length,1,'原文列设置固定列宽类 ad-col-source');
 for(const heading of ['核查解读','原文'])assert.ok(nodes(table[0],node=>node.type==='th'&&allText(node)===heading).length,'表格应标明 '+heading);
 const pointButtons=nodes(pointTree,node=>node.type==='button'&&label(node)==='查看原文');
 assert.equal(pointButtons.length,2,'两条引用各有一个原文按钮，缺证/受阻/待核查不伪造证据');

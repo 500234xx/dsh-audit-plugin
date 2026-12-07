@@ -5,6 +5,14 @@ import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const nativeRoot = path.resolve(process.env.DSH_CARRIER_ROOT || path.join(root, '../dsh-audit-desktop-harness'));
+const uiKitDir = process.env.DSH_UI_KIT_DIR ? path.resolve(process.env.DSH_UI_KIT_DIR) : null;
+const uiKitAlias = uiKitDir
+  ? {
+      '@dsh-web/ui': path.join(uiKitDir, 'src/index.js'),
+      '@dsh-web/ui/office-buffer': path.join(uiKitDir, 'src/officeBuffer.js'),
+      '@dsh-web/ui/styles.css': path.join(uiKitDir, 'dist/qingheng.css'),
+    }
+  : undefined;
 
 const output = await build({
   absWorkingDir: root,
@@ -18,6 +26,7 @@ const output = await build({
   target: 'chrome120',
   minify: true,
   legalComments: 'none',
+  ...(uiKitAlias ? { alias: uiKitAlias } : {}),
   define: { 'process.env.NODE_ENV': '"production"' },
   loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
 });

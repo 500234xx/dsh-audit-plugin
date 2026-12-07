@@ -92,4 +92,13 @@ try {
   const old = join(work,'事项.xls'); await writeFile(old,new Uint8Array([0xd0,0xcf,0x11,0xe0]));
   await assert.rejects(captureChecklist(old,{path:'快照/事项.xls'}),/Office组件/);
 } finally { await rm(work,{recursive:true,force:true}); }
+const { buildMinimalXlsx } = await import('../lib/core/demo-project.js');
+const demoBytes = await buildMinimalXlsx('核对明细', [['序号', '核对维度', '竣工实际执行情况'], ['01', '立项及可研批复', '竣工移交模块与可研批复3个核心模块一致，无超范围自增子项']]);
+const demoZip = await JSZip.loadAsync(demoBytes);
+assert.ok(demoZip.file('xl/styles.xml'), 'buildMinimalXlsx 应写入 xl/styles.xml 支持换行与表头对齐');
+const demoSheetXml = await demoZip.file('xl/worksheets/sheet1.xml').async('string');
+assert.match(demoSheetXml, /<cols><col min="1" max="1" width="[\d.]+" customWidth="1"\/>/, 'buildMinimalXlsx 应按列内容自适应输出 customWidth');
+assert.match(demoSheetXml, /<row r="2" ht="[\d.]+" customHeight="1">/, 'buildMinimalXlsx 应按换行输出数据行高');
+const demoSnap = await checklistFromWorkbook(demoBytes, { path: 'demo/事项.xlsx', name: '事项.xlsx' });
+assert.equal(demoSnap.sheets[0].rows.length, 1, '带样式与列宽的生成工作簿仍可被原表解析器无损读取');
 console.log('checklist snapshot checks passed');

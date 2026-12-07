@@ -1,4 +1,8 @@
 /* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */
+:root {
+  --q-top-banner-h: 0px;
+}
+
 :root,
 body,
 .q-root,

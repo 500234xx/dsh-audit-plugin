@@ -82,6 +82,7 @@ export function createAuditProcess(React, { FileTypeIcon, IconChevronRightOutlin
                 h('span', { className: 'ad-process-status' }, status)),
               h('div', { className: 'ad-process-item-body' },
                 points.length ? h('table', { className: 'ad-checkpoints', 'aria-label':row.title+'的核查要点与证据' },
+                  h('colgroup', null, h('col', null), h('col', { className: 'ad-col-source' })),
                   h('thead', { className: 'ad-checkpoints-head' }, h('tr', null, h('th', { scope: 'col' }, '核查解读'), h('th', { scope: 'col' }, '原文'))),
                   ...points.map(point => checkpointView(point, checks.get(point.id), record, row.title, onEvidence, busy)))
                   : record ? h('div', { className: 'ad-process-legacy' }, h('p', { className: 'ad-muted' }, '历史成果未建立逐点对照，以下为已保存的事项引用。'),
