@@ -80,7 +80,7 @@ function normalizeNodeList(rawList) {
     if (!item || typeof item !== 'object') continue;
     const rawPath = String(item.path ?? item.relPath ?? item.rel_path ?? item.name ?? '').trim();
     const cleanSegments = rawPath.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean);
-    const name = String(item.name || cleanSegments.at(-1) || '').trim();
+    const name = String(item.name || cleanSegments[cleanSegments.length - 1] || '').trim();
     if (!rawPath || isHiddenPath(rawPath, name)) continue;
     const kindText = String(item.type ?? item.kind ?? '').toLowerCase();
     const hasInlineChildren = Array.isArray(item.children);

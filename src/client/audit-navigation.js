@@ -53,11 +53,15 @@ export function sessionViewTarget(sessionId, view) {
 export function buildAuditNavigation({workspaces = [], sessions = [], runs = [], liveBySession = {}} = {}) {
   const projects = [], byId = new Map(), byPath = new Map(), byKey = new Map(), membership = new Map();
   function add(project) { projects.push(project); byKey.set(project.key,project); return project; }
+  const lastSegment = raw => {
+    const parts = String(raw || '').replace(/\\/g, '/').split('/').filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : '';
+  };
   for (const workspace of rows(workspaces)) {
     const key = getWorkspaceIdentity(workspace);
     if (!key || byKey.has(key)) continue;
     const path = pathOf(workspace), id = workspaceIdOf(workspace), nativeWorkspace = workspace.nativeWorkspace || workspace;
-    const project = add({key,workspaceId:id || null,path,title:text(nativeWorkspace.name) || text(nativeWorkspace.title) || text(workspace.name) || text(workspace.title) || path.replace(/\\/g,'/').split('/').filter(Boolean).at(-1) || '未命名工作区',nativeWorkspace,sessions:[],runs:[]});
+    const project = add({key,workspaceId:id || null,path,title:text(nativeWorkspace.name) || text(nativeWorkspace.title) || text(workspace.name) || text(workspace.title) || lastSegment(path) || '未命名工作区',nativeWorkspace,sessions:[],runs:[]});
     if (id) byId.set(id,project);
     for (const sessionId of workspace.sessionIds || []) membership.set(sessionId,[...(membership.get(sessionId) || []),project]);
     const normalized = pathKey(path);
@@ -74,7 +78,7 @@ export function buildAuditNavigation({workspaces = [], sessions = [], runs = [],
     if (!id && matches.length === 1) return matches[0];
     const key = id ? `workspace:${id}` : path ? `path:${pathKey(path)}` : `session:${sessionId}`;
     if (byKey.has(key)) return byKey.get(key);
-    return add({key,workspaceId:id || null,path,title:path.replace(/\\/g,'/').split('/').filter(Boolean).at(-1) || '未关联工作区',nativeWorkspace:null,sessions:[],runs:[]});
+    return add({key,workspaceId:id || null,path,title:lastSegment(path) || '未关联工作区',nativeWorkspace:null,sessions:[],runs:[]});
   }
   for (const session of sessionRows) {
     const sessionId = sessionIdOf(session);

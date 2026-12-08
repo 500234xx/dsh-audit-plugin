@@ -8,7 +8,7 @@ import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-previ
 import { createAuditTaskDelete } from './audit-task-delete.js';
 import { createConfirmModal } from './confirm-modal.js';
 import { createAuditTaskActions } from './audit-task-actions.js';
-import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch } from './state.js';
+import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone } from './state.js';
 import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';
 import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
 import { createLibraryPickerModal, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';
@@ -180,14 +180,15 @@ window.__ModuleLoader__.load({
     let requestNumber = 0;
     let lifetime = new AbortController();
     let busySerial = 0;
-    const clone = value => structuredClone(value);
+    const clone = safeClone;
     const describe = describeError;
     function beginBusy(label){const id=++busySerial;commit({busy:label,busyId:id});return id;}
     function endBusy(id){if(state.busyId===id)commit({busy:'',busyId:0});}
     function fileName(path) {
       const normalized = String(path || '').replace(/\\/g, '/');
       const input = state.run?.inputs.find(input => input.path.replace(/\\/g, '/') === normalized);
-      return input?.name || normalized.split('/').filter(Boolean).at(-1) || '未命名文件';
+      const parts = normalized.split('/').filter(Boolean);
+      return input?.name || parts[parts.length - 1] || '未命名文件';
     }
     async function api(action, payload, signal) {
       const url = hostApiUrl('data', location);
@@ -671,7 +672,7 @@ window.__ModuleLoader__.load({
         const title=draft.target==='new' ? draft.name.trim() || stripArchiveExtension(draft.packages[0]?.name) : existing?.title;
         if(!title)throw new Error('请选择审计项目');
         const browserFiles=[draft.library,...draft.packages];
-        const {launch}=await api('launchBegin',{title,target:draft.target,model:draft.model,requestId:crypto.randomUUID(),workspacePath:existing?.path,files:browserFiles.map((file,index)=>({name:file.name,bytes:file.size,role:index?'materials':'items'}))});
+        const {launch}=await api('launchBegin',{title,target:draft.target,model:draft.model,requestId:safeRandomUuid(),workspacePath:existing?.path,files:browserFiles.map((file,index)=>({name:file.name,bytes:file.size,role:index?'materials':'items'}))});
         current={...launch,browserFiles,missingFiles:browserFiles.map((_,index)=>index)};
         updateStart({attempt:current,started:true});
       }
@@ -888,7 +889,7 @@ window.__ModuleLoader__.load({
       return (last.searchOnly ? '最近定位：' : '最近读取：') + fileName(last.path) + locationText;
     }
     function Progress({catalog}){
-      const run=state.run,result=state.result,last=run?.reads.at(-1),status=run?.status||'preparing';
+      const run=state.run,result=state.result,last=run?.reads?.length?run.reads[run.reads.length-1]:undefined,status=run?.status||'preparing';
       const live=nativeExecution(state.sessionId,catalog),execution=auditExecutionState({status,recordCount:result?.records.length||0},live,state.stoppingSession===state.sessionId),label=execution.label;
       const listed=state.list.some(item=>item.sessionId===state.sessionId);
       if (listed && !execution.canStop && !execution.waiting && status!=='failed' && !live?.lastAgentError && !state.nativeSessionError) return null;
@@ -918,7 +919,7 @@ window.__ModuleLoader__.load({
         ...state.checklistWarnings.map((warning,i)=>h('p',{key:'checklist-'+i,className:'ad-error'},warning)),
         ...pending.map(row),run.reads.length || recovered.length ? h('details',{className:'ad-recovered'},h('summary',null,'读取记录'),
           h('p',{className:'ad-muted'},`资料读取 ${run.reads.filter(read=>read.searchOnly!==true).length} 次 · 正文定位 ${run.reads.filter(read=>read.searchOnly===true).length} 次${recovered.length?' · 已恢复 '+recovered.length+' 项异常':''}。读取失败不代表资料缺失。`),
-          run.reads.length ? h('p',{className:'ad-muted'},describeLastRead(run.reads.at(-1))) : null,...recovered.map(row)) : null);
+          run.reads.length ? h('p',{className:'ad-muted'},describeLastRead(run.reads[run.reads.length-1])) : null,...recovered.map(row)) : null);
     }
     const referenceTitles = { policy: '政策依据', classification: '问题分类', checklists: '公共事项库', admins: '审计管理员' };
     const viewGuides = {

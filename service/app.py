@@ -16,6 +16,7 @@ import os
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -23,6 +24,9 @@ from urllib.parse import quote
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
+from starlette.middleware.gzip import GZipMiddleware
+
+_REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 
 CN_TZ = timezone(timedelta(hours=8))
 DEFAULT_MAX_CHECKLIST_BYTES = 20 * 1024 * 1024
@@ -81,6 +85,18 @@ def _idp_timeout_seconds() -> float:
 
 def _idp_cache_ttl_seconds() -> float:
     return _env_float("DSH_IDP_CACHE_TTL_SECONDS", 15.0, minimum=1.0)
+
+
+def _http_max_connections() -> int:
+    return _env_int("DSH_AUDIT_HTTP_MAX_CONNECTIONS", 50, minimum=1)
+
+
+def _http_max_keepalive() -> int:
+    return min(_http_max_connections(), _env_int("DSH_AUDIT_HTTP_MAX_KEEPALIVE", 20, minimum=1))
+
+
+def _gzip_min_size() -> int:
+    return _env_int("DSH_AUDIT_GZIP_MIN_SIZE", 1024, minimum=1)
 
 
 def _format_limit_mb(max_bytes: int) -> str:
@@ -598,7 +614,31 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
             store_holder = SharedAuditStore(resolved_data, resolved_seed)
         return store_holder
 
-    app = FastAPI(title="dsh-audit-shared-service")
+    http_client_holder: dict[str, httpx.AsyncClient | None] = {"client": None}
+
+    def get_shared_http_client() -> httpx.AsyncClient:
+        client = http_client_holder["client"]
+        if client is None or client.is_closed:
+            limits = httpx.Limits(
+                max_connections=_http_max_connections(),
+                max_keepalive_connections=_http_max_keepalive(),
+            )
+            client = _REAL_HTTPX_ASYNC_CLIENT(limits=limits)
+            http_client_holder["client"] = client
+        return client
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            client = http_client_holder["client"]
+            http_client_holder["client"] = None
+            if client is not None and not client.is_closed:
+                await client.aclose()
+
+    app = FastAPI(title="dsh-audit-shared-service", lifespan=lifespan)
+    app.add_middleware(GZipMiddleware, minimum_size=_gzip_min_size())
 
     def resolve_caller(request: Request, *, write: bool = False, platform_admin_only: bool = False) -> dict:
         store = get_store()
@@ -639,37 +679,41 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
                 raise HTTPException(status_code=503, detail=msg)
             return []
         try:
-            async with httpx.AsyncClient(timeout=_idp_timeout_seconds()) as cli:
-                resp = await cli.get(
-                    f"{platform_url}/api/idp/directory",
-                    headers={"Authorization": f"token {svc_token}"},
-                )
-                if resp.status_code != 200:
-                    msg = f"平台人员名录服务暂不可用（HTTP {resp.status_code}），请稍后重试"
-                    print(f"[审计公共素材] 警告: {msg}", flush=True)
-                    if strict:
-                        raise HTTPException(status_code=503, detail=msg)
-                    return []
-                payload = resp.json()
-                users = payload.get("users") if isinstance(payload, dict) else None
-                if not isinstance(users, list):
-                    msg = "平台人员名录返回格式异常，请联系平台管理员核查"
-                    print(f"[审计公共素材] 警告: {msg}", flush=True)
-                    if strict:
-                        raise HTTPException(status_code=503, detail=msg)
-                    return []
-                items = [
-                    {
-                        "username": str(u.get("username") or "").strip(),
-                        "realName": str(u.get("real_name") or u.get("username") or "").strip(),
-                        "deptPath": str(u.get("dept_path") or "").strip(),
-                    }
-                    for u in users
-                    if isinstance(u, dict) and u.get("username") and u.get("enabled", True) is not False
-                ]
-                dir_cache["items"] = items
-                dir_cache["expires"] = now_mono + _idp_cache_ttl_seconds()
-                return items
+            req_url = f"{platform_url}/api/idp/directory"
+            req_headers = {"Authorization": f"token {svc_token}"}
+            req_timeout = _idp_timeout_seconds()
+            if httpx.AsyncClient is not _REAL_HTTPX_ASYNC_CLIENT:
+                async with httpx.AsyncClient(timeout=req_timeout) as cli:
+                    resp = await cli.get(req_url, headers=req_headers)
+            else:
+                cli = get_shared_http_client()
+                resp = await cli.get(req_url, headers=req_headers, timeout=req_timeout)
+            if resp.status_code != 200:
+                msg = f"平台人员名录服务暂不可用（HTTP {resp.status_code}），请稍后重试"
+                print(f"[审计公共素材] 警告: {msg}", flush=True)
+                if strict:
+                    raise HTTPException(status_code=503, detail=msg)
+                return []
+            payload = resp.json()
+            users = payload.get("users") if isinstance(payload, dict) else None
+            if not isinstance(users, list):
+                msg = "平台人员名录返回格式异常，请联系平台管理员核查"
+                print(f"[审计公共素材] 警告: {msg}", flush=True)
+                if strict:
+                    raise HTTPException(status_code=503, detail=msg)
+                return []
+            items = [
+                {
+                    "username": str(u.get("username") or "").strip(),
+                    "realName": str(u.get("real_name") or u.get("username") or "").strip(),
+                    "deptPath": str(u.get("dept_path") or "").strip(),
+                }
+                for u in users
+                if isinstance(u, dict) and u.get("username") and u.get("enabled", True) is not False
+            ]
+            dir_cache["items"] = items
+            dir_cache["expires"] = now_mono + _idp_cache_ttl_seconds()
+            return items
         except HTTPException:
             raise
         except (httpx.HTTPError, ValueError) as exc:

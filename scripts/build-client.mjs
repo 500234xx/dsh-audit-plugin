@@ -23,7 +23,7 @@ const output = await build({
   metafile: true,
   format: 'iife',
   platform: 'browser',
-  target: 'chrome120',
+  target: 'chrome88',
   minify: true,
   legalComments: 'none',
   ...(uiKitAlias ? { alias: uiKitAlias } : {}),

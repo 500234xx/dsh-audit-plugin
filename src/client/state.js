@@ -89,3 +89,44 @@ export function canStartAudit(start) {
 export function startPatch(state, patch) {
   return { start: { ...state.start, ...patch } };
 }
+
+/**
+ * Plain-HTTP & Chromium 88+ safe UUIDv4 generator.
+ * `crypto.randomUUID()` is unavailable on non-HTTPS intranet origins and Chromium < 92.
+ * @returns {string}
+ */
+export function safeRandomUuid() {
+  const c = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (c && typeof c.randomUUID === 'function') {
+    return c.randomUUID();
+  }
+  if (c && typeof c.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    c.getRandomValues(bytes);
+    bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+    bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+    let hex = '';
+    for (let i = 0; i < 16; i += 1) {
+      hex += (bytes[i] ?? 0).toString(16).padStart(2, '0');
+    }
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const r = (Math.random() * 16) | 0;
+    return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+/**
+ * Chromium 88+ safe deep clone (`structuredClone` requires Chromium 98+).
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+export function safeClone(value) {
+  if (value === null || value === undefined || typeof value !== 'object') return value;
+  if (typeof globalThis.structuredClone === 'function') {
+    return globalThis.structuredClone(value);
+  }
+  return JSON.parse(JSON.stringify(value));
+}

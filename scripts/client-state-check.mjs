@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {
   createInitialState, defaultStart, taskOpenPatch, clearTaskPatch,
-  navigatedPatch, canStartAudit, startPatch,
+  navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone,
 } from '../src/client/state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from '../src/client/errors.js';
 import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, userSubpathPrefix } from '../src/client/urls.js';
@@ -182,4 +182,31 @@ assert.equal(flatFallbackTree[0].name, '2026竣工资料');
 assert.equal(flatFallbackTree[0].children[0].name, '票据分册');
 assert.equal(flatFallbackTree[0].children[1].name, '计量事项库.xlsx');
 
-console.log(JSON.stringify({ kind: 'client-state', fields: Object.keys(state).length, checks: 44 }));
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+assert.match(safeRandomUuid(), uuidRe);
+const origCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+const origStructuredCloneDesc = Object.getOwnPropertyDescriptor(globalThis, 'structuredClone');
+try {
+  // Plain HTTP origin: crypto.getRandomValues present, crypto.randomUUID undefined
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: { getRandomValues: arr => { for (let i = 0; i < arr.length; i += 1) arr[i] = (i * 17 + 3) & 0xff; return arr; } },
+  });
+  assert.match(safeRandomUuid(), uuidRe);
+  // Legacy environment without crypto
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+  assert.match(safeRandomUuid(), uuidRe);
+  // Chromium < 98 without structuredClone
+  Object.defineProperty(globalThis, 'structuredClone', { configurable: true, value: undefined });
+  const sample = { id: 'p1', levels: ['一级', '二级', '三级'], nested: { ok: true } };
+  const cloned = safeClone(sample);
+  assert.deepEqual(cloned, sample);
+  assert.notEqual(cloned, sample);
+  assert.notEqual(cloned.nested, sample.nested);
+  assert.equal(safeClone(null), null);
+} finally {
+  if (origCryptoDesc) Object.defineProperty(globalThis, 'crypto', origCryptoDesc);
+  if (origStructuredCloneDesc) Object.defineProperty(globalThis, 'structuredClone', origStructuredCloneDesc);
+}
+
+console.log(JSON.stringify({ kind: 'client-state', fields: Object.keys(state).length, checks: 51 }));

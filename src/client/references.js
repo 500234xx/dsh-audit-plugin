@@ -1,6 +1,7 @@
 import { formatBytes } from '@dsh-web/ui/office-buffer';
 import { createConfirmModal } from './confirm-modal.js';
 import { describeError } from './errors.js';
+import { safeClone } from './state.js';
 import { hostApiUrl } from './urls.js';
 
 /** Reference maintenance stays inside the audit page; existing runs retain their snapshots. */
@@ -48,12 +49,12 @@ export function createReferencePanel(React, {
     const dirty = Boolean(canManage) && snapshot(kind, entry) !== snapshot(kind, original.current);
     editState.current = { dirty, busy: Boolean(busy) || writing.current };
     function select(value) {
-      original.current = value ? structuredClone(value) : null;
-      setEntry(value ? structuredClone(value) : null);
+      original.current = value ? safeClone(value) : null;
+      setEntry(value ? safeClone(value) : null);
     }
     function discard() {
       if (writing.current) return false;
-      setEntry(original.current ? structuredClone(original.current) : null);
+      setEntry(original.current ? safeClone(original.current) : null);
       editState.current = { dirty: false, busy: false };
       setError('');
       return true;

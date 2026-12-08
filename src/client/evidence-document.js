@@ -27,14 +27,17 @@ const bytesOf = value => {
   throw new Error('原生文件服务返回的内容不是文件字节');
 };
 
-const mimeOf = path =>
-  /\.svg$/i.test(path)
-    ? 'image/svg+xml'
-    : /\.jpe?g$/i.test(path)
-      ? 'image/jpeg'
-      : 'image/' + path.split('.').at(-1).toLowerCase();
+const mimeOf = path => {
+  if (/\.svg$/i.test(path)) return 'image/svg+xml';
+  if (/\.jpe?g$/i.test(path)) return 'image/jpeg';
+  const parts = String(path || '').split('.');
+  return 'image/' + (parts[parts.length - 1] || 'png').toLowerCase();
+};
 
-const baseNameOf = path => String(path || '').split(/[\\/]/).at(-1) || '原件';
+const baseNameOf = path => {
+  const parts = String(path || '').split(/[\\/]/);
+  return parts[parts.length - 1] || '原件';
+};
 
 export function resolveEvidencePage(evidence = {}) {
   const posPage = Number(evidence?.position?.page);

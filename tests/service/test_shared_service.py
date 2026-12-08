@@ -339,3 +339,22 @@ def test_checklist_upload_streaming_limit_and_env_urls(
     )
     assert r_big_stream.status_code == 413
     assert "上限" in r_big_stream.json()["error"]["message"]
+
+
+def test_gzip_compression_and_pooled_http_lifespan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DSH_AUDIT_HTTP_MAX_CONNECTIONS", "32")
+    monkeypatch.setenv("DSH_AUDIT_HTTP_MAX_KEEPALIVE", "12")
+    app = create_app(data_dir=tmp_path / "d_gzip", seed_dir=ROOT / "assets" / "reference")
+    inst_headers = {
+        "X-DSH-User": "auditor1",
+        "X-DSH-Source": "instance",
+        "X-DSH-Is-Admin": "0",
+        "Accept-Encoding": "gzip",
+    }
+    with TestClient(app) as local_client:
+        resp = local_client.get("/api/shared/references/bundle", headers=inst_headers)
+        assert resp.status_code == 200
+        assert resp.headers.get("content-encoding") == "gzip"
+        body = resp.json()
+        assert body["status"]["classification"]["count"] > 0
+
