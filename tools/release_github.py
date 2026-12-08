@@ -67,18 +67,19 @@ def extract_changelog_section(changelog_text: str, version: str) -> tuple[str, s
     return release_date, cleaned
 
 
-def build_release_notes(version: str, release_date: str, changelog_body: str, assets: list[Path]) -> str:
+def build_release_notes(version: str, release_date: str, changelog_body: str, assets: list[tuple[Path, str]]) -> str:
     header = f"项目全过程智能审计（Web `dsh-web-audit` + 桌面 `@dsh-audit/desktop-plugin` 双端同源）**v{version}**"
     if release_date:
         header += f"（发布日期：{release_date}）"
 
     asset_rows = []
-    for asset in assets:
+    for asset, label in assets:
         if asset.name == "SHA256SUMS.txt":
             continue
         size_kb = asset.stat().st_size / 1024.0
         size_str = f"{size_kb / 1024.0:.2f} MB" if size_kb >= 1024 else f"{size_kb:.1f} KB"
-        asset_rows.append(f"| `{asset.name}` | {size_str} | `{_sha256(asset)}` |")
+        disp = f"`{asset.name}`（{label}）" if label else f"`{asset.name}`"
+        asset_rows.append(f"| {disp} | {size_str} | `{_sha256(asset)}` |")
 
     table = "\n".join(
         [
@@ -151,19 +152,30 @@ def main(argv: list[str] | None = None) -> int:
         if not tgz_check.is_file():
             _run(["npm", "run", "pack:web"])
 
-    web_tgz = REPO_ROOT / "dist" / "web" / f"dsh-web-audit-{version}.tgz"
-    manual_docx = REPO_ROOT / "docs" / "审计智能体操作手册.docx"
-    quickstart_docx = REPO_ROOT / "docs" / "审计智能体分角色快速上手指南.docx"
-    required_assets = [web_tgz, manual_docx, quickstart_docx]
-    for asset in required_assets:
-        if not asset.is_file():
-            print(f"[ERROR] 缺少发版必需制品文件: {asset}", file=sys.stderr)
+    web_dir = REPO_ROOT / "dist" / "web"
+    web_tgz = web_dir / f"dsh-web-audit-{version}.tgz"
+    manual_src = REPO_ROOT / "docs" / "审计智能体操作手册.docx"
+    quickstart_src = REPO_ROOT / "docs" / "审计智能体分角色快速上手指南.docx"
+    for src_file in (web_tgz, manual_src, quickstart_src):
+        if not src_file.is_file():
+            print(f"[ERROR] 缺少发版必需制品文件: {src_file}", file=sys.stderr)
             return 2
 
-    sums_path = REPO_ROOT / "dist" / "web" / "SHA256SUMS.txt"
-    sums_lines = [f"{_sha256(p)}  {p.name}" for p in required_assets]
+    # GitHub Releases uploads API 要求附件物理文件名为纯 ASCII，通过 `#中文标签` 呈现友好说明
+    manual_ascii = web_dir / f"dsh-audit-manual-{version}.docx"
+    quickstart_ascii = web_dir / f"dsh-audit-quickstart-{version}.docx"
+    shutil.copy2(manual_src, manual_ascii)
+    shutil.copy2(quickstart_src, quickstart_ascii)
+
+    staged_assets: list[tuple[Path, str]] = [
+        (web_tgz, "Web 全栈标准一体包"),
+        (manual_ascii, "审计智能体操作手册"),
+        (quickstart_ascii, "审计智能体分角色快速上手指南"),
+    ]
+    sums_path = web_dir / "SHA256SUMS.txt"
+    sums_lines = [f"{_sha256(p)}  {p.name}" for p, _ in staged_assets]
     sums_path.write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
-    all_assets = [*required_assets, sums_path]
+    all_assets: list[tuple[Path, str]] = [*staged_assets, (sums_path, "SHA-256 校验清单")]
 
     tag_name = f"v{version}"
     is_prerelease = "-" in version
@@ -213,19 +225,19 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         view_res = _run(["gh", "release", "view", tag_name], check=False, capture=True)
-        asset_strs = [str(p) for p in all_assets]
+        asset_specs = [f"{p}#{lbl}" if lbl else str(p) for p, lbl in all_assets]
         if view_res.returncode == 0:
             edit_cmd = ["gh", "release", "edit", tag_name, "--title", title, "--notes-file", str(notes_file)]
             edit_cmd.append("--prerelease" if is_prerelease else "--latest")
             _run(edit_cmd)
-            _run(["gh", "release", "upload", tag_name, *asset_strs, "--clobber"])
+            _run(["gh", "release", "upload", tag_name, *asset_specs, "--clobber"])
         else:
             create_cmd = [
                 "gh",
                 "release",
                 "create",
                 tag_name,
-                *asset_strs,
+                *asset_specs,
                 "--verify-tag",
                 "--title",
                 title,
