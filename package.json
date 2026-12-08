@@ -3,7 +3,7 @@
   "version": "0.7.1",
   "private": true,
   "type": "module",
-  "description": "Independent audit tools, shared standard assets, evidence review and editable Word results for DSH Web and Desktop.",
+  "description": "项目全过程智能审计（DSH Web + 桌面双端同源）：防幻觉读取回执核查、公共标准事项库、全格式与扫描件 OCR 解析、原文定位预览及 Univer 受控版本锁 Word 记录底稿。",
   "engines": {
     "node": ">=22.0.0",
     "dsh": ">=0.2.2-rc.1 <0.3.0-0"

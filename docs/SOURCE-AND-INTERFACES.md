@@ -7,7 +7,7 @@
 | 接缝 | 当前使用方式 |
 |---|---|
 | 插件bundle/preset | `cordis.patch.yml` 正式附加审计插件；原生 `llm-pi-ai` entry 不替换，审计作用域只增加自己的能力 |
-| `sidebar.panellist`、layout/main | 新增唯一“审计”入口及Panel，内部发起/历史/参考库；不覆盖brand、workspaces或conversation渲染 |
+| `sidebar.panellist`、layout/main | 新增唯一“项目全过程智能审计”入口及Panel，内部含发起审计/审计历史/审计过程/审计成果/公共参考库；不覆盖brand、workspaces或conversation渲染 |
 | `uiWorkspace`、sessions、fileUpload | 页面和聊天共用原生Workspace/Session、附件收据、prompt、状态、取消和归档；单工作空间环境自动绑定默认工作空间 |
 | 原生 `fileActions` | Word及CSV通过公开文件保存服务导出（桌面端弹出系统保存框并反馈实际路径，Web 端触发浏览器下载） |
 | `skills.register` | 在审计scope注册`audit-project`，content直接复用`AUDIT_PROMPT`，不维护第二份方法文本 |
@@ -43,13 +43,15 @@ POST /api/audit-desktop/data {action:'save',sessionId,revision,result}
 POST /api/audit-desktop/data {action:'export',sessionId,revision}
 POST /api/audit-desktop/data {action:'createWordVersion',sessionId,revision,kind,digest}
 POST /api/audit-desktop/data {action:'previewOFD',sessionId,path,page:1}
+POST /api/audit-desktop/demo-project
+POST /api/audit-desktop/preview {sessionId,path,page,sheet,range}
 GET /api/audit-desktop/download?session=...&kind=record|workpaper&version=<optional-version-id>
 GET /api/audit-desktop/document?session=...&kind=record|workpaper&version=<optional-version-id>
 POST /api/audit-desktop/document?session=...&kind=record|workpaper
     If-Match: <opened digest>; body: actual DOCX bytes
 ```
 
-错误返回结构化code/message及状态码。事项人工save检查revision及冻结事项、核查点、证据回执，允许补建原事项记录和人工问题；参考维护检查digest，DOCX保存检查If-Match，409保留编辑并要求核对。document GET返回ETag及人工修订/来源分析信息；download读取同一DOCX字节。历史version由本任务元数据定位并校验摘要，只读；生成新版同时核对revision与当前DOCX摘要，保留旧稿原始字节后生成新稿。任务状态为已完成且原生会话未在执行或等待时，页内当前文稿同样以查看模式打开且不提供保存；会话重新执行或仍有待执行消息时，当前文稿恢复可编辑。
+错误返回结构化code/message及状态码。事项人工save检查revision及冻结事项、核查点、证据回执，允许补建原事项记录和人工问题；参考维护检查digest，DOCX保存检查If-Match，409保留编辑并要求核对。document GET返回ETag及人工修订/来源分析信息；download读取同一DOCX字节。当前《审计记录》《审计底稿》（含已完成轮次）在页内通过 `Univer` 打开即进入可编辑态并支持版本锁保存（仅管理员跨实例巡检态 `inspectActive` 强制只读）；历史 `version` 由本任务元数据定位并校验摘要，始终只读；生成新版同时核对revision与当前DOCX摘要，先将当前人工稿原始字节归档至历史版本后再生成新稿。
 
 ## 事项登记与证据契约
 

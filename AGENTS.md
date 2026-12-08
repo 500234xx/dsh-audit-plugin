@@ -22,6 +22,7 @@
 
 ## 唯一事实文档索引
 
+- [docs/scenario-overview.md](docs/scenario-overview.md) — **项目全过程智能审计场景全景详解（业务闭环、10 工具防伪机制与双端架构总览）**
 - [docs/specs/audit.md](docs/specs/audit.md) — **审计场景双端同源架构、公共素材契约与十条红线合规规格**
 - [docs/architecture.md](docs/architecture.md) — 五维架构视图（业务、双端应用、数据隔离、挂载门禁、全链路时序）
 - [GLOSSARY.md](GLOSSARY.md) — 标准术语表（双端与公共素材统一口径）

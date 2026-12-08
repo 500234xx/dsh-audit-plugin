@@ -1,32 +1,33 @@
-# 审计插件维护
+# 审计场景源码维护与验证分层
 
-GitHub 私有仓库是唯一远端；Windows 开发目录为工作副本。官方 DSH 保持原样，模型由原生面板管理，不再维护自定义模型配置插件。
+本仓库（`dsh-audit-plugin`）是 **「项目全过程智能审计」** 的唯一权威源码仓，一套源码同时产出 **DSH 内网多用户平台全栈一体包（`dsh-web-audit`）** 与 **DSH Desktop 桌面离线插件包（`@dsh-audit/desktop-plugin`）**，统一对齐 `@deepseek-ai/dsh@0.2.2-rc.2`（当前版本 `0.7.1`）。完整场景介绍见 [docs/scenario-overview.md](scenario-overview.md)，权威行为契约见 [docs/specs/audit.md](specs/audit.md)。
 
-## 源码与操作
+## 源码模块地图
 
-| 修改内容 | 文件 |
+| 变更领域 | 对应源码路径 |
 | --- | --- |
-| 页面、任务导航与原文弹窗 | `src/client/` |
-| 提示词、审计预设与 Skill | `src/skill.ts`、`src/scope.ts`、`presets/` |
-| 原事项、证据、记录及删除 | `src/core/`、`src/plugin.ts` |
-| 文档读取、转换与 Word | `src/io/`、`src/core/exporter.ts`、`assets/templates/` |
-| 构建、资源选择及验证 | `scripts/`、`desktop/BUILD-WINDOWS.ps1` |
+| 工作台界面、资料库选件、原文弹窗与 Univer Word 改稿 | `src/client/`（`client.js`、`urls.js`、`library-picker.js`、`evidence-preview.js`、`word-editor.js`、`references.js`、`audit-ui.css`） |
+| 审计提示词、「项目审计专员」原生预设与内置技能 | `src/skill.ts`、`src/scope.ts`、`presets/audit-desktop/cordis.patch.yml` |
+| 宿主路由、事项范围冻结、回执强校验、示范项目与自愈恢复 | `src/plugin.ts`、`src/core/`（`service.ts`、`runs.ts`、`launches.ts`、`checklists.ts`、`references.ts`、`shared-client.ts`） |
+| 多格式文档解析、开放网关扫描件 OCR 联动与 Word 母版成稿 | `src/io/`（`archive.ts`、`excel.ts`、`office.ts`、`pdf.ts`、`ofd.ts`、`open-gateway.ts`、`process.ts`）、`src/core/exporter.ts`、`assets/templates/` |
+| Web 公共素材托管微后端（标准事项库、政策库、问题分类与审计管理员） | `service/app.py`、`tests/service/` |
+| 跨平台纯 Java 17 OFD 签章版式渲染器 | `components/ofdrw-renderer/` → `assets/ofd/ofdrw-renderer.jar` |
+| 自动化门禁、同源手册生成与双端打包脚本 | `tools/`（`verify.py`、`repo-check.py`、`ui-lint.mjs`、`build_manual.py`、`build_quickstart.py`）、`scripts/`、`desktop/BUILD-WINDOWS.ps1` |
 
-修改前执行 `git status`、`git pull --ff-only`；保留无关未提交改动。建立工作分支，针对用户路径验证后提交、推送并提 PR。Windows 首次访问私有仓库需登录具有访问权限的 GitHub 账户，不把访问令牌写入脚本或仓库。
+## 验证分层与交付门禁
 
-## 验证层次
+1. **统一严格门禁（每次提交与发版必跑）**：
+   执行 `python tools/verify.py fast --strict`，一次性完成：
+   - Python 与 79 项 TS/JS 模块语法检查；
+   - 青衡 2.0 UI 规范静态门禁（`node tools/ui-lint.mjs src/client`：零 Emoji、零硬编码色值、零虚线框、浅/深双主题令牌完备）；
+   - 仓库防漂移与安全红线巡检（`python tools/repo-check.py --strict`：`R1~R6` 路径脱敏、相对链接连通、无废弃接口、ADR 元数据、`P-CHECK-1~6` 结构契约及 `.md/.docx` 同源手册同步校验）；
+   - 公共素材服务 `pytest` RBAC / 乐观锁 / 实名日志测试；
+   - 44 项宿主与前端双端契约回归测试（`npm run verify`）及 Web `.tgz` 打包体积与兼容性校验。
+2. **真栈浏览器走查**：
+   在多租户 Docker 真栈导入 `dist/web/dsh-web-audit-<version>.tgz`，验证平台管理员上架授权、审计管理员公共素材维护、普通审计员示范项目/真实发审、`Univer` 页内改稿保存导出、浅/深双主题切换及未获权用户 `403` 物理隔离。
+3. **现场盲测与 Windows 物理机复核**：
+   真实复杂工程/财务案卷的模型核查召回质量以客户现场独立盲测评估（工程回归通过不替代业务准确率承诺）；Windows 离线捆绑目录在 Windows 物理构建机按 [desktop/OFFLINE-PAYLOAD.md](../desktop/OFFLINE-PAYLOAD.md) 完成发布前安装复核。
 
-- GitHub CI：JavaScript 语法、8项资源/安装事务测试、5项存储恢复测试；均不调用真实模型。
-- 完整源码：在 Windows 准备同版官方源码和依赖后，执行 `npm.cmd run verify`。
-- 安装与界面：实际安装 TGZ，核查上传、过程、强相关原文、Word 保存/导出、续聊和删除；保护其他任务和人工稿。
-- 真实审计：明确输入与独立答案，执行模型不接收答案。工程测试、覆盖率和标签一致率不称为准确率。
+## 发布原则
 
-## 当前来源与限制
-
-2026-11-14 核对时，原 Windows 开发目录已为空；本仓库从最后经 SHA 校验的交付源码恢复。原始对应源码包 SHA-256：`ac1a0bcffc8925c9ee0ad1a86fdd9e2c7c5e8adfd70362a8ff56c527467da1d6`，业务基线 `0.4.0-rc.8`。
-
-本轮删除模型插件的构建参数、安装步骤、初始化脚本及专属验证，保留审计源码。实际执行的语法及13项独立测试不替代完整 Windows 回归；当前官方检出和开发依赖已不在原路径，完整构建与内网模型 E2E 尚未重跑。历史安装包的业务代码未因仓库整理自动升级。
-
-## 发布
-
-按 `desktop/BUILD-WINDOWS.ps1` 的参数准备运行组件和对应源码，验证后生成审计 TGZ；官方客户端单独使用官方发行原件。上传 Releases 前核对版本、SHA、许可及实际安装结果。源码和用户数据分开维护，更新不覆盖工作区、凭据、会话或人工 Word。
+源码与用户业务数据严格分离：升级插件包或重启容器绝不覆盖用户工作空间（`项目审计专员/` 目录）、历史会话或已保存的人工修订 Word 文稿；真实被审资料、模型密钥与构建产物（`dist/`、`*.tgz`）严禁提交入库。
