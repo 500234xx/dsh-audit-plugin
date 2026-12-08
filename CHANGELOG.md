@@ -4,6 +4,16 @@
 
 ---
 
+## [0.7.2] - 2026-12-09
+
+### 缺陷修复 (Fixed)
+- **纯 HTTP 与老内核浏览器兼容加固**：替换发起审计中裸调的 `crypto.randomUUID()` 为纯 HTTP 安全的 `safeRandomUuid()`；替换 `structuredClone` 为 `safeClone()`、清理 8 处 `.at(-1)` 与 3 处 `color-mix()`，将前端打包目标降至 `chrome88`，全面兼容 Win7 Chrome/Edge 109 与国产信创 Chromium 88+。
+
+### 优化变更 (Changed)
+- **公共素材服务提速与连接复用**：`service/app.py` 挂载 `GZipMiddleware` 并复用进程级 `httpx.AsyncClient` 连接池，加速大体积政策库/三级分类库与目录同步响应。
+
+---
+
 ## [0.7.1] - 2026-12-08
 
 ### 优化变更 (Changed)

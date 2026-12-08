@@ -125,8 +125,9 @@ try {
     encoding: 'utf8',
   });
   const summary = JSON.parse(packStdout.trim());
+  const expectedVersion = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
   assert.equal(summary.name, 'dsh-web-audit');
-  assert.equal(summary.version, '0.7.1');
+  assert.equal(summary.version, expectedVersion);
   assert.ok(summary.bytes <= 5 * 1024 * 1024, `slim Web tgz (${summary.bytes}) must stay <= 5MB`);
   assert.ok(summary.uncompressedBytes <= 15 * 1024 * 1024, 'uncompressed <= 15MB');
 
