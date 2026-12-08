@@ -1,6 +1,6 @@
 # DSH 项目全过程智能审计（Web + 桌面双端同源）
 
-> **当前版本**：`v0.7.1` ｜ **宿主基线**：`@deepseek-ai/dsh@0.2.2-rc.2` ｜ **场景全景详解**：[docs/scenario-overview.md](docs/scenario-overview.md)
+> **当前版本**：`v0.7.1` ｜ **更新日志**：[CHANGELOG.md](CHANGELOG.md) ｜ **宿主基线**：`@deepseek-ai/dsh@0.2.2-rc.2` ｜ **场景全景详解**：[docs/scenario-overview.md](docs/scenario-overview.md)
 
 面向工程竣工结算、物资采购合规、合同履约与财务专项核查的**防幻觉确定性资料审计工作台与原生数字员工**。一套 TypeScript / Python 同源源码同时产出 **DSH 内网多用户平台（「渝电小信」）全栈标准一体包 `dsh-web-audit`** 与 **DSH Desktop 桌面离线插件包 `@dsh-audit/desktop-plugin`**。
 
@@ -34,6 +34,7 @@
 | 文档 | 内容与适用读者 |
 | --- | --- |
 | **[docs/scenario-overview.md](docs/scenario-overview.md)** | **《项目全过程智能审计场景全景详解》（首选阅读）**：完整介绍业务痛点、角色分工、六步核查闭环、10 项宿主工具契约、全格式与 OCR 解析链、Word 版本锁机制、资料库目录结构及当前实际能力边界 |
+| [CHANGELOG.md](CHANGELOG.md) | 语义化版本演进账本（每次发版自动提取生成 GitHub Release Notes） |
 | [docs/specs/audit.md](docs/specs/audit.md) | 权威工程规格书：双端自适应契约、公共素材微后端接口、`P-CHECK-1~6` 准入自检、十条安全红线与版本演进记录 |
 | [docs/architecture.md](docs/architecture.md) | 五维 Mermaid 架构视图：业务架构、双端应用架构、数据物理隔离架构、技术挂载门禁与全链路调用时序 |
 | [GLOSSARY.md](GLOSSARY.md) | 标准业务与工程术语表 |
@@ -60,6 +61,10 @@ npm run pack:web
 # 3. 同源重生成用户操作手册与分角色快速上手指南（.md + .docx）
 python tools/build_manual.py
 python tools/build_quickstart.py
+
+# 4. 规范化发版：自动执行严格门禁 → 提取 CHANGELOG → 打 v<version> 标签 → 发布带 .tgz 与手册附件的 GitHub Release
+python tools/release_github.py --dry-run   # 发版前预演
+python tools/release_github.py             # 正式发布当前版本（或加 --bump X.Y.Z 升版发布）
 ```
 
 ---

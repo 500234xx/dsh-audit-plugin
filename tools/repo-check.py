@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -42,7 +43,9 @@ MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 LIVE_DOCS: tuple[str, ...] = (
     "AGENTS.md",
     "README.md",
+    "CHANGELOG.md",
     "GLOSSARY.md",
+    "docs/scenario-overview.md",
     "docs/specs/audit.md",
     "docs/architecture.md",
     "docs/manual.md",
@@ -94,7 +97,7 @@ def _rel(path: Path, root: Path) -> str:
 
 def iter_markdown_files(root: Path) -> list[Path]:
     files: list[Path] = []
-    for name in ("AGENTS.md", "README.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md"):
+    for name in ("AGENTS.md", "README.md", "CHANGELOG.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md"):
         candidate = root / name
         if candidate.is_file():
             files.append(candidate)
@@ -280,6 +283,14 @@ def check_r4_agents_and_adr(root: Path) -> list[str]:
         spec_text = spec_path.read_text(encoding="utf-8")
         if "## 修订记录" not in spec_text:
             errors.append("docs/specs/audit.md 缺少 `## 修订记录` 章节")
+
+    pkg_path = root / "package.json"
+    changelog_path = root / "CHANGELOG.md"
+    if pkg_path.is_file() and changelog_path.is_file():
+        pkg_ver = str(json.loads(pkg_path.read_text(encoding="utf-8")).get("version") or "").strip()
+        cl_text = changelog_path.read_text(encoding="utf-8")
+        if pkg_ver and not re.search(rf"^##\s+\[{re.escape(pkg_ver)}\]", cl_text, re.MULTILINE):
+            errors.append(f"CHANGELOG.md 缺少当前 package.json 版本对应的章节 `## [{pkg_ver}]`")
 
     adr_dir = root / "docs" / "adr"
     adr_files = sorted(adr_dir.glob("00*.md")) if adr_dir.is_dir() else []
