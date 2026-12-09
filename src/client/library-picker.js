@@ -217,7 +217,22 @@ function inferMimeType(fileName) {
   return 'application/octet-stream';
 }
 
-export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetchFn = fetch, getLocation = () => globalThis.location }) {
+export async function fetchLibraryFile(entry, { libraryApiUrl, fetchFn = fetch, getLocation = () => globalThis.location, signal } = {}) {
+  const url = libraryApiUrl('download', getLocation()) + '?' + new URLSearchParams({ path: entry.path });
+  const response = await fetchFn(url, { method: 'GET', credentials: 'same-origin', ...(signal ? { signal } : {}) });
+  const rawMime = response.headers?.get?.('content-type') || '';
+  if (!response.ok || isHtmlPayload(rawMime, '')) {
+    const parsed = await readSafeJsonResponse(response, `下载资料库文件失败：${entry.name}`);
+    throw new Error(parsed.message);
+  }
+  const buffer = await response.arrayBuffer();
+  const mime = rawMime && rawMime !== 'application/octet-stream' ? rawMime : inferMimeType(entry.name);
+  return typeof File === 'function'
+    ? new File([buffer], entry.name, { type: mime })
+    : { name: entry.name, size: buffer.byteLength, type: mime, arrayBuffer: async () => buffer };
+}
+
+export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, hostApiUrl, fetchFn = fetch, getLocation = () => globalThis.location }) {
   const h = React.createElement;
   const closeGlyph = () => h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
     h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round' }));
@@ -319,21 +334,48 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, fetc
       setDownloading(true);
       setError('');
       try {
+        if (typeof hostApiUrl === 'function') {
+          const importUrl = hostApiUrl('data', getLocation()) + '?action=import-library';
+          const probe = await fetchFn(importUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'import-library',
+              dryRun: true,
+              paths: entriesToLoad.map(entry => entry.path),
+            }),
+          });
+          const parsedProbe = await readSafeJsonResponse(probe, '校验个人资料库文件路径失败');
+          if (parsedProbe.ok && Array.isArray(parsedProbe.data?.files)) {
+            const stagedLocal = parsedProbe.data.files.map((item, idx) => {
+              const fallback = entriesToLoad[idx];
+              const name = String(item?.name || fallback?.name || '');
+              const size = Number(item?.bytes ?? fallback?.size ?? 0);
+              const libraryPath = String(item?.path || fallback?.path || '');
+              return {
+                name,
+                size: Number.isFinite(size) && size >= 0 ? size : 0,
+                type: inferMimeType(name),
+                libraryPath,
+                source: 'library',
+              };
+            });
+            onSelect(stagedLocal);
+            onClose();
+            return;
+          }
+          const fallbackToDownload =
+            parsedProbe.status === 404
+            || parsedProbe.code === 'UNKNOWN_ACTION'
+            || parsedProbe.code === 'LIBRARY_UNAVAILABLE';
+          if (!fallbackToDownload) {
+            throw new Error(parsedProbe.message);
+          }
+        }
         const staged = [];
         for (const entry of entriesToLoad) {
-          const url = libraryApiUrl('download', getLocation()) + '?' + new URLSearchParams({ path: entry.path });
-          const response = await fetchFn(url, { method: 'GET', credentials: 'same-origin' });
-          const rawMime = response.headers?.get?.('content-type') || '';
-          if (!response.ok || isHtmlPayload(rawMime, '')) {
-            const parsed = await readSafeJsonResponse(response, `下载资料库文件失败：${entry.name}`);
-            throw new Error(parsed.message);
-          }
-          const buffer = await response.arrayBuffer();
-          const mime = rawMime && rawMime !== 'application/octet-stream' ? rawMime : inferMimeType(entry.name);
-          const fileObj = typeof File === 'function'
-            ? new File([buffer], entry.name, { type: mime })
-            : { name: entry.name, size: buffer.byteLength, type: mime, arrayBuffer: async () => buffer };
-          staged.push(fileObj);
+          staged.push(await fetchLibraryFile(entry, { libraryApiUrl, fetchFn, getLocation }));
         }
         onSelect(staged);
         onClose();

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
-import { readFile, writeFile, mkdtemp, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, mkdir, rm, readdir, symlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import JSZip from 'jszip';
@@ -20,6 +21,7 @@ function requireText(url) { return readFileSync(new URL(url), 'utf8'); }
 import { readFileSync, existsSync } from 'node:fs';
 const { extractArchive } = await import(process.argv.includes('--source') ? '../src/io/archives.ts' : '../lib/io/archives.js');
 const { run } = await import(process.argv.includes('--source') ? '../src/io/process.ts' : '../lib/io/process.js');
+const { sweepStaleAuditTempDirs } = await import(process.argv.includes('--source') ? '../src/io/reader.ts' : '../lib/io/reader.js');
 const dir = await mkdtemp(join(tmpdir(), 'audit-archive-limits-'));
 try {
   const normal = new JSZip().file('中文/记录.txt', '真实原文').file('small.txt', 'abc');
@@ -61,5 +63,82 @@ try {
   await assert.rejects(pending,e=>e.code==='CANCELLED');
   assert.throws(()=>process.kill(Number(readFileSync(pidFile,'utf8')),0),e=>e.code==='ESRCH','cancellation must wait for the producer process to exit');
   await rm(stopped,{force:true});
-  console.log(JSON.stringify({ checks: 12, failures: 0, sourceOnly: process.argv.includes('--source') }));
+
+  // P1-7: Streaming large-ZIP extraction via CLI (when size > DSH_AUDIT_JSZIP_MAX_BYTES) + .7z + .tar.gz/.tgz + symlink rejection
+  const sevenZipCandidates = ['/usr/bin/7z', '/usr/bin/7zz', '/usr/local/bin/7z', '/opt/homebrew/bin/7z', '/opt/homebrew/bin/7zz'];
+  const sevenZipBin = sevenZipCandidates.find(p => existsSync(p));
+  if (sevenZipBin) {
+    const prevMax = process.env.DSH_AUDIT_JSZIP_MAX_BYTES;
+    process.env.DSH_AUDIT_JSZIP_MAX_BYTES = '1';
+    try {
+      const streamed = await extractArchive(good, join(dir, 'streamed-zip'), { sevenZip: sevenZipBin });
+      assert.equal(streamed.length, 2);
+      assert.equal(await readFile(join(dir, 'streamed-zip', '中文', '记录.txt'), 'utf8'), '真实原文');
+    } finally {
+      if (prevMax === undefined) delete process.env.DSH_AUDIT_JSZIP_MAX_BYTES;
+      else process.env.DSH_AUDIT_JSZIP_MAX_BYTES = prevMax;
+    }
+    const src7z = join(dir, 'src7z');
+    await mkdir(join(src7z, '子目录'), { recursive: true });
+    await writeFile(join(src7z, '子目录', '审计说明.txt'), '7z原文');
+    const arc7z = join(dir, 'pack.7z');
+    execFileSync(sevenZipBin, ['a', arc7z, '子目录'], { cwd: src7z, stdio: 'pipe' });
+    const out7z = await extractArchive(arc7z, join(dir, 'out7z'), { sevenZip: sevenZipBin });
+    assert.equal(out7z.length, 1);
+    assert.equal(await readFile(join(dir, 'out7z', '子目录', '审计说明.txt'), 'utf8'), '7z原文');
+
+    const linkSrc = join(dir, 'linksrc');
+    await mkdir(linkSrc, { recursive: true });
+    await symlink(good, join(linkSrc, 'evil-link'));
+    const bad7z = join(dir, 'bad-link.7z');
+    execFileSync(sevenZipBin, ['a', '-snl', bad7z, 'linksrc'], { cwd: dir, stdio: 'pipe' });
+    await assert.rejects(extractArchive(bad7z, join(dir, 'bad7z-out'), { sevenZip: sevenZipBin }), e => e.code === 'ARCHIVE_LINK');
+  }
+
+  const tarBin = process.platform === 'win32' ? 'C:/Windows/System32/tar.exe' : ['/usr/bin/tar', '/bin/tar', '/usr/local/bin/tar'].find(p => existsSync(p));
+  if (tarBin) {
+    const tarSrc = join(dir, 'tarsrc');
+    await mkdir(join(tarSrc, '合同分册'), { recursive: true });
+    await writeFile(join(tarSrc, '合同分册', '正文.txt'), 'tar原文');
+    const tgzPath = join(dir, 'bundle.tar.gz');
+    execFileSync(tarBin, ['-czf', tgzPath, '-C', tarSrc, '合同分册'], { stdio: 'pipe', env: { ...process.env, COPYFILE_DISABLE: '1' } });
+    const outTgz = await extractArchive(tgzPath, join(dir, 'out-tgz'), {});
+    assert.equal(outTgz.length, 1);
+    assert.equal(await readFile(join(dir, 'out-tgz', '合同分册', '正文.txt'), 'utf8'), 'tar原文');
+
+    const linkTarSrc = join(dir, 'link-tar-src');
+    await mkdir(linkTarSrc, { recursive: true });
+    await symlink(good, join(linkTarSrc, 'escape.txt'));
+    const badTgz = join(dir, 'bad-link.tgz');
+    execFileSync(tarBin, ['-czf', badTgz, '-C', linkTarSrc, 'escape.txt'], { stdio: 'pipe', env: { ...process.env, COPYFILE_DISABLE: '1' } });
+    await assert.rejects(extractArchive(badTgz, join(dir, 'bad-tgz-out'), {}), e => e.code === 'ARCHIVE_LINK');
+  }
+
+  // P1-8: Stale .audit-temp-* sweeper removes >24h dirs while preserving fresh, current-PID, and normal dirs
+  const sweepWs = join(dir, 'sweep-ws');
+  const staleTop = join(sweepWs, '.audit-temp-999991');
+  const freshTop = join(sweepWs, '.audit-temp-999992');
+  const selfPidTop = join(sweepWs, `.audit-temp-${process.pid}`);
+  const nestedRun = join(sweepWs, '项目审计专员', '审计资料', 'run-01');
+  const staleNested = join(nestedRun, '.audit-temp-999993');
+  const normalDir = join(sweepWs, '正常业务目录');
+  for (const d of [staleTop, freshTop, selfPidTop, staleNested, normalDir]) {
+    await mkdir(d, { recursive: true });
+    await writeFile(join(d, 'page.png'), 'x');
+  }
+  const oldDate = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  for (const d of [staleTop, selfPidTop, staleNested]) {
+    await utimes(join(d, 'page.png'), oldDate, oldDate);
+    await utimes(d, oldDate, oldDate);
+  }
+  const swept = await sweepStaleAuditTempDirs([sweepWs]);
+  assert.equal(swept.errors.length, 0);
+  assert.equal(swept.removed.length, 2, 'Sweeps both stale top-level and stale nested .audit-temp-* dirs');
+  assert.equal(existsSync(staleTop), false);
+  assert.equal(existsSync(staleNested), false);
+  assert.equal(existsSync(freshTop), true, 'Fresh .audit-temp-* dir (<24h) is preserved');
+  assert.equal(existsSync(selfPidTop), true, 'Active process PID .audit-temp-* dir is preserved');
+  assert.equal(existsSync(normalDir), true, 'Normal user directories are never touched');
+
+  console.log(JSON.stringify({ checks: 18, failures: 0, sourceOnly: process.argv.includes('--source') }));
 } finally { await rm(dir, { recursive: true, force: true }); }

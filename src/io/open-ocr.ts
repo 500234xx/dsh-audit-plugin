@@ -57,16 +57,16 @@ export function resolveOpenGatewayEndpoint(): OpenGatewayEndpoint | null {
     };
 }
 
-function buildAuthHeaders(): Record<string, string> {
-    const token = (
-        process.env.DSH_OPEN_API_KEY
-        || process.env.DSH_API_KEY
-        || readHostHubToken()
-        || ''
-    ).trim();
+export function buildOpenGatewayAuthHeaders(): Record<string, string> {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (token) {
-        headers.authorization = `Bearer ${token}`;
+    const explicitKey = (process.env.DSH_OPEN_API_KEY || '').trim();
+    if (explicitKey) {
+        headers.authorization = `Bearer ${explicitKey}`;
+        return headers;
+    }
+    const hubToken = (readHostHubToken() || '').trim();
+    if (hubToken) {
+        headers.authorization = `token ${hubToken}`;
     }
     return headers;
 }
@@ -148,7 +148,7 @@ export async function ocrPageViaOpenGateway(
     if (!endpoint) return null;
 
     signal?.throwIfAborted();
-    const headers = buildAuthHeaders();
+    const headers = buildOpenGatewayAuthHeaders();
     let pagePngBase64 = '';
 
     // 1. Prefer local single-page PNG render (PDF.js canvas / OFD renderer) to avoid full-file upload per page.
@@ -292,7 +292,7 @@ export async function renderOfdPageViaOpenGateway(
     const endpoint = resolveOpenGatewayEndpoint();
     if (!endpoint) return null;
     signal?.throwIfAborted();
-    const headers = buildAuthHeaders();
+    const headers = buildOpenGatewayAuthHeaders();
     const fileBytes = await readFile(filePath);
     const convTimeout = AbortSignal.timeout(envTimeoutMs('DSH_OPEN_CONVERT_TIMEOUT_MS', 90_000));
     const convSignal = signal ? AbortSignal.any([signal, convTimeout]) : convTimeout;
@@ -353,7 +353,7 @@ export async function convertDocViaOpenGateway(
     const endpoint = resolveOpenGatewayEndpoint();
     if (!endpoint) return null;
     signal?.throwIfAborted();
-    const headers = buildAuthHeaders();
+    const headers = buildOpenGatewayAuthHeaders();
     const fileBytes = await readFile(filePath);
     const convTimeout = AbortSignal.timeout(envTimeoutMs('DSH_OPEN_CONVERT_TIMEOUT_MS', 90_000));
     const convSignal = signal ? AbortSignal.any([signal, convTimeout]) : convTimeout;

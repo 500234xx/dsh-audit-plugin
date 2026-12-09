@@ -9,7 +9,8 @@
  * @typedef {{ provider:string, model:string, reasoningEffort?:string }} ModelSelection
  * @typedef {'policy'|'classification'|'checklists'|'admins'} ReferenceViewKind
  * @typedef {'checklist'|'materials'} LibraryPickerMode
- * @typedef {{ target:string, name:string, library:File|null, sharedChecklistId:string, packages:File[], model:ModelSelection|null,
+ * @typedef {File | { name:string, size:number, type?:string, libraryPath?:string, source?:'library' }} StagedAuditFile
+ * @typedef {{ target:string, name:string, library:StagedAuditFile|null, sharedChecklistId:string, packages:StagedAuditFile[], model:ModelSelection|null,
  *   attempt:any|null, started:boolean, progress:string }} StartState
  * @typedef {{ page:'start'|'results'|'references', view:'review'|'word', wordKind:'record'|'workpaper',
  *   wordVersion:string, wordGeneration:number, sessionId:string|null, run:any|null, live:any|null,

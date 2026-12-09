@@ -25,30 +25,105 @@ export interface Run {
     scope?: ChecklistScope;
     deleting?: boolean;
 }
+export interface RunSummary {
+    schemaVersion: 1; sessionId: string; workspace: string; name: string; createdAt: string; updatedAt: string;
+    status: RunStatus; directory: string; inputDirectory: string; errorCount: number; deleting?: boolean;
+}
 export interface RunContext { sessionId: string; workspace: string; }
 interface Pointer { sessionId: string; directory: string; deletion?: Run; }
+interface FileStamp { mtimeMs: number; ctimeMs: number; size: number; ino: number; }
+function sameStamp(a: FileStamp, b: FileStamp): boolean {
+    return a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.size === b.size && a.ino === b.ino;
+}
+async function statStamp(filePath: string): Promise<FileStamp | null> {
+    try {
+        const info = await stat(filePath);
+        return { mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, ino: info.ino };
+    } catch (e) {
+        if (isMissing(e)) return null;
+        throw e;
+    }
+}
+function toRunSummary(run: Run, deleting = false): RunSummary {
+    return {
+        schemaVersion: 1,
+        sessionId: run.sessionId,
+        workspace: run.workspace,
+        name: run.name,
+        createdAt: run.createdAt,
+        updatedAt: run.updatedAt,
+        status: deleting ? 'failed' : run.status,
+        directory: run.directory,
+        inputDirectory: run.inputDirectory,
+        errorCount: deleting ? 1 : run.errors.filter(e => !e.resolved).length,
+        ...(deleting ? { deleting: true } : {}),
+    };
+}
 const statuses = new Set<RunStatus>(['preparing', 'running', 'paused', 'failed', 'completed', 'cancelled']);
 /** Local run metadata only. Native DSH owns workspace/session execution and history. */
 export class RunStore {
     private directories = new Map<string, string>();
     private deletions = new Map<string, Run>();
+    private pointerCache = new Map<string, { stamp: FileStamp; pointer: Pointer }>();
+    private summaryCache = new Map<string, { directory: string; stamp: FileStamp; summary: RunSummary }>();
     private writes = new KeyedWrites();
     warnings: string[] = [];
     constructor(readonly root: string, private removeTree: typeof rm = rm) {}
     private pointerPath(sessionId: string) { return join(this.root, 'runs', hash(text(sessionId, 'sessionId', true)) + '.json'); }
     directory(sessionId: string): string | undefined { return this.directories.get(sessionId); }
+    private async readPointerCached(filePath: string): Promise<Pointer> {
+        const stamp = await statStamp(filePath);
+        const cached = this.pointerCache.get(filePath);
+        if (stamp && cached && sameStamp(cached.stamp, stamp)) return cached.pointer;
+        const pointer = await jsonFile<Pointer>(filePath);
+        const postStamp = await statStamp(filePath);
+        if (postStamp) this.pointerCache.set(filePath, { stamp: postStamp, pointer });
+        else this.pointerCache.delete(filePath);
+        return pointer;
+    }
+    private async readSummaryAt(sessionId: string, directory: string): Promise<RunSummary> {
+        const runPath = join(directory, 'run.json');
+        const stamp = await statStamp(runPath);
+        const cached = this.summaryCache.get(sessionId);
+        if (stamp && cached && resolve(cached.directory) === resolve(directory) && sameStamp(cached.stamp, stamp)) {
+            return { ...cached.summary };
+        }
+        const run = await this.readAt(sessionId, directory);
+        const summary = toRunSummary(run);
+        const postStamp = await statStamp(runPath);
+        if (postStamp) this.summaryCache.set(sessionId, { directory: run.directory, stamp: postStamp, summary });
+        else this.summaryCache.delete(sessionId);
+        return { ...summary };
+    }
+    private async cacheRunSummary(run: Run): Promise<void> {
+        const postStamp = await statStamp(join(run.directory, 'run.json'));
+        if (postStamp) this.summaryCache.set(run.sessionId, { directory: run.directory, stamp: postStamp, summary: toRunSummary(run) });
+        else this.summaryCache.delete(run.sessionId);
+    }
     async load(workspaces: readonly string[] = []): Promise<void> {
         const names = await readdir(join(this.root, 'runs')).catch(e => { if (isMissing(e)) return []; throw e; });
         const directories = new Map<string, string>(), deletions = new Map<string, Run>(); const warnings: string[] = [];
+        const seenPointerFiles = new Set<string>(), seenSessions = new Set<string>();
         for (const name of names.filter(n => /^[a-f0-9]{64}\.json$/.test(n))) {
+            const pointerPath = join(this.root, 'runs', name);
+            seenPointerFiles.add(pointerPath);
             try {
-                const pointer = await jsonFile<Pointer>(join(this.root, 'runs', name));
+                const pointer = await this.readPointerCached(pointerPath);
                 if (name !== hash(text(pointer.sessionId, 'sessionId', true)) + '.json') throw new AuditError('BAD_RUN', '发现指针与会话不匹配');
-                const run = pointer.deletion ? this.validateRun(pointer.deletion, pointer.sessionId, pointer.directory) : await this.readAt(pointer.sessionId, pointer.directory);
-                if (pointer.deletion) deletions.set(run.sessionId, run);
-                directories.set(run.sessionId, run.directory);
+                if (pointer.deletion) {
+                    const run = this.validateRun(pointer.deletion, pointer.sessionId, pointer.directory);
+                    deletions.set(run.sessionId, run);
+                    directories.set(run.sessionId, run.directory);
+                    seenSessions.add(run.sessionId);
+                } else {
+                    const summary = await this.readSummaryAt(pointer.sessionId, pointer.directory);
+                    directories.set(summary.sessionId, summary.directory);
+                    seenSessions.add(summary.sessionId);
+                }
             } catch (e) { warnings.push(`有一次审计无法读取（${name}）：${e instanceof Error ? e.message : String(e)}`); }
         }
+        for (const key of this.pointerCache.keys()) if (!seenPointerFiles.has(key)) this.pointerCache.delete(key);
+        for (const key of this.summaryCache.keys()) if (!seenSessions.has(key)) this.summaryCache.delete(key);
         // Recovery warnings describe durable history, not this particular pointer read.
         // `list()` reloads pointers frequently, so retain them across reloads.
         const recovered = this.warnings.filter(warning => warning.startsWith('工作区 ') || warning.startsWith('成果目录 '));
@@ -139,13 +214,18 @@ export class RunStore {
         this.directories.set(sessionId, run.directory);
         return structuredClone(run);
     }
-    async list(): Promise<Run[]> {
+    async list(): Promise<RunSummary[]> {
         await this.load();
-        const runs: Run[] = [];
-        for (const id of this.directories.keys()) {
+        const runs: RunSummary[] = [];
+        for (const [id, directory] of this.directories.entries()) {
             const pending = this.deletions.get(id);
-            if (pending) { runs.push({ ...structuredClone(pending), deleting: true, status: 'failed' }); continue; }
-            try { runs.push(await this.read(id)); }
+            if (pending) { runs.push(toRunSummary(pending, true)); continue; }
+            const cached = this.summaryCache.get(id);
+            if (cached && resolve(cached.directory) === resolve(directory)) {
+                runs.push({ ...cached.summary });
+                continue;
+            }
+            try { runs.push(await this.readSummaryAt(id, directory)); }
             catch (e) { this.warnings.push(`审计 ${id} 暂时无法读取：${e instanceof Error ? e.message : String(e)}`); }
         }
         return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.sessionId.localeCompare(b.sessionId));
@@ -189,6 +269,8 @@ export class RunStore {
             await removeJsonFile(this.pointerPath(sessionId), this.removeTree);
             this.directories.delete(sessionId);
             this.deletions.delete(sessionId);
+            this.summaryCache.delete(sessionId);
+            this.pointerCache.delete(this.pointerPath(sessionId));
         });
     }
     /** Mirror visual tool failures only for an existing audit run; replay is byte-stable when unchanged. */
@@ -227,10 +309,11 @@ export class RunStore {
             await atomicJson(join(directory, 'run.json'), run);
             await atomicJson(this.pointerPath(ctx.sessionId), { sessionId: ctx.sessionId, directory });
             this.directories.set(ctx.sessionId, directory);
+            await this.cacheRunSummary(run);
             return structuredClone(run);
         });
     }
-    private async persist(run: Run): Promise<void> { run.updatedAt = new Date().toISOString(); await atomicJson(join(run.directory, 'run.json'), run); }
+    private async persist(run: Run): Promise<void> { run.updatedAt = new Date().toISOString(); await atomicJson(join(run.directory, 'run.json'), run); await this.cacheRunSummary(run); }
     async update(sessionId: string, value: { name?: string; status?: RunStatus } | ((run: Readonly<Run>) => { name?: string; status?: RunStatus }), guard?: (run: Readonly<Run>) => boolean): Promise<Run> {
         return this.writes.run(sessionId, async () => {
             if (typeof value !== 'function' && (!value || Object.keys(value).some(k => k !== 'name' && k !== 'status'))) throw new AuditError('INVALID_RUN_PATCH', '仅可更新运行状态和项目显示名');

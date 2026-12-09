@@ -11,7 +11,7 @@ import { createAuditTaskActions } from './audit-task-actions.js';
 import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone } from './state.js';
 import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';
 import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
-import { createLibraryPickerModal, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';
+import { createLibraryPickerModal, fetchLibraryFile, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 import './audit-ui.css';
 /** One audit page. DSH owns native workspaces, sessions, uploads, execution and original previews. */
@@ -36,7 +36,7 @@ window.__ModuleLoader__.load({
     const AuditTaskDelete=createAuditTaskDelete(React,{Modal});
     const ConfirmModal=createConfirmModal(React,{Modal});
     const AuditTaskActions=createAuditTaskActions(React,ui);
-    const LibraryPickerModal=createLibraryPickerModal(React,{Modal,ui,libraryApiUrl,fetchFn:fetch,getLocation:()=>location});
+    const LibraryPickerModal=createLibraryPickerModal(React,{Modal,ui,libraryApiUrl,hostApiUrl,fetchFn:fetch,getLocation:()=>location});
     const stripArchiveExtension=value=>String(value||'').replace(/\.(?:tar\.gz|tgz|zip|rar|7z|pdf|ofd|docx?|xlsx?)$/i,'').trim();
     function settleConfirm(value){
       const resolve=confirmResolver;
@@ -68,7 +68,7 @@ window.__ModuleLoader__.load({
         if(deleted.deleted!==true)throw new Error('删除未完成，请重新核对任务状态。');
         if(/^#audit-desktop(?:\?|$)/.test(location.hash)){
           const route=new URLSearchParams(location.hash.split('?')[1]||'');
-          if(route.get('session')===task.sessionId){route.delete('session');window.history.replaceState(null,'','#audit-desktop'+(route.size?'?'+route:''));}
+          if(route.get('session')===task.sessionId){route.delete('session');const qs=route.toString();window.history.replaceState(null,'','#audit-desktop'+(qs?'?'+qs:''));}
         }
         if(selected)clearHistorySelection(state.page);
         viewContexts.delete(task.sessionId);
@@ -93,12 +93,13 @@ window.__ModuleLoader__.load({
       if(!/^#audit-desktop(?:\?|$)/.test(location.hash))return;
       const route=new URLSearchParams(location.hash.split('?')[1]||'');
       if(sessionId)route.set('session',sessionId);else route.delete('session');
-      window.history.replaceState(null,'','#audit-desktop'+(route.size?'?'+route:''));
+      const qs=route.toString();
+      window.history.replaceState(null,'','#audit-desktop'+(qs?'?'+qs:''));
     }
     const startDefaults=()=>defaultStart(state);
     // Editing a field is a new attempt; a previous action error must not survive it.
     function updateStart(patch){commit({...startPatch(state,patch),error:''});}
-    const canReviseStart=attempt=>!attempt||!(attempt.workspacePath||attempt.workspaceId||attempt.prepared||attempt.sent||attempt.files.some(file=>file.receiptId||file.attachmentId));
+    const canReviseStart=attempt=>!attempt||!(attempt.workspacePath||attempt.workspaceId||attempt.prepared||attempt.sent||attempt.files.some(file=>file.receiptId||file.attachmentId||file.importedPath));
     const modelKey=selection=>selection?JSON.stringify([selection.provider,selection.model]):'';
     const isVisionModelChoice=choice=>Boolean(choice&&(choice.id==='dsh-vl'||/(?:^|[\s·(（])dsh-vl(?:$|[\s)）])|多模态视觉池|视觉理解池/i.test(`${choice.id||''} ${choice.name||''}`)));
     const formatModelChoiceLabel=(choice,inWeb=isWebSubpathMode(location))=>{
@@ -648,6 +649,37 @@ window.__ModuleLoader__.load({
         updateStart({library:file,sharedChecklistId:checklistId});
       });
     }
+    async function importLibraryFileOnHost(current, fileIndex, libraryPath, name, role) {
+      const url = hostApiUrl('data', location) + '?action=import-library';
+      const response = await fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'import-library',
+          sessionId: current.sessionId,
+          requestId: current.requestId,
+          revision: current.revision,
+          workspaceId: current.workspaceId,
+          fileIndex,
+          path: libraryPath,
+          name,
+          role,
+        }),
+        signal: lifetime.signal,
+      });
+      const parsed = await readSafeJsonResponse(response, `本地导入资料库文件失败：${name}`);
+      if (parsed.ok && !parsed.data?.error) {
+        return { supported: true, data: parsed.data };
+      }
+      if (parsed.status === 404 || parsed.code === 'UNKNOWN_ACTION' || parsed.code === 'LIBRARY_UNAVAILABLE') {
+        return { supported: false };
+      }
+      const error = new Error(parsed.message);
+      error.code = parsed.code;
+      error.status = parsed.status;
+      throw error;
+    }
     async function startAudit(){return action('准备审计',async()=>{
       const draft=state.start;
       let current=draft.attempt;
@@ -672,7 +704,7 @@ window.__ModuleLoader__.load({
         const title=draft.target==='new' ? draft.name.trim() || stripArchiveExtension(draft.packages[0]?.name) : existing?.title;
         if(!title)throw new Error('请选择审计项目');
         const browserFiles=[draft.library,...draft.packages];
-        const {launch}=await api('launchBegin',{title,target:draft.target,model:draft.model,requestId:safeRandomUuid(),workspacePath:existing?.path,files:browserFiles.map((file,index)=>({name:file.name,bytes:file.size,role:index?'materials':'items'}))});
+        const {launch}=await api('launchBegin',{title,target:draft.target,model:draft.model,requestId:safeRandomUuid(),workspacePath:existing?.path,files:browserFiles.map((file,index)=>({name:file.name,bytes:file.size,role:index?'materials':'items',...(file.libraryPath?{libraryPath:file.libraryPath}:{})}))});
         current={...launch,browserFiles,missingFiles:browserFiles.map((_,index)=>index)};
         updateStart({attempt:current,started:true});
       }
@@ -712,15 +744,29 @@ window.__ModuleLoader__.load({
       rememberView();
       commit({sessionId:current.sessionId,view:'review',result:null,run:null,live:null});await retainSession(current.sessionId);
       for(let i=0;!current.sent&&i<current.files.length;i++){
-        if(current.files[i].receiptId)continue;
-        const file=current.browserFiles[i];
+        if(current.files[i].receiptId||current.files[i].importedPath)continue;
+        let file=current.browserFiles[i];
+        const libPath=file?.libraryPath||current.files[i].libraryPath;
+        if(libPath){
+          updateStart({progress:'本地导入 '+current.files[i].name+'…'});
+          const localRes=await importLibraryFileOnHost(current,i,libPath,current.files[i].name,current.files[i].role);
+          if(localRes.supported&&localRes.data?.launch){
+            keep(localRes.data.launch);
+            continue;
+          }
+          // Host does not support direct container-local library import (404); fall back to download + upload.
+          file=await fetchLibraryFile({path:libPath,name:current.files[i].name},{libraryApiUrl,fetchFn:fetch,getLocation:()=>location,signal:lifetime.signal});
+        }
         if(!file)throw new Error('请补选原附件：'+current.files[i].name+'。已入队的任务不会重复提交。');
         const uploaded=remoteValue(await ctx.fileUpload.upload(current.sessionId,file,file.name,lifetime.signal,p=>updateStart({progress:'上传 '+file.name+' · '+Math.round(p.loaded/(p.total||file.size||1)*100)+'%'})));
         keep((await api('launchSave',{requestId:current.requestId,revision:current.revision,workspaceId:current.workspaceId,fileIndex:i,receiptId:uploaded.receiptId})).launch);
       }
       if(!current.sent){
         updateStart({progress:'资料上传完成，开始审计'});
-        remoteValue(await ctx.remote.session.prompt({sessionId:current.sessionId,requestId:current.requestId,mode:'queue',content:[...current.files.map(file=>({type:'file',receiptId:file.receiptId})),{type:'text',text:'请按本次上传的事项库Excel审计资料包。导入本轮附件、逐项登记和核查实际文件内容及签章，逐项保存记录，实际问题形成独立底稿。技术读取失败请明确记录，不当作资料未提供。使用审计预设和本轮冻结参考库，完成后保存全部审计成果。'}],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}));
+        const uploadedBlocks=current.files.filter(file=>file.receiptId&&!file.importedPath).map(file=>({type:'file',receiptId:file.receiptId}));
+        const localFiles=current.files.filter(file=>file.importedPath);
+        const localNote=localFiles.length?`（已从个人资料库本地导入 ${localFiles.length} 份资料：${localFiles.map(file=>file.name).join('、')}）`:'';
+        remoteValue(await ctx.remote.session.prompt({sessionId:current.sessionId,requestId:current.requestId,mode:'queue',content:[...uploadedBlocks,{type:'text',text:'请按本次上传的事项库Excel审计资料包。导入本轮附件、逐项登记和核查实际文件内容及签章，逐项保存记录，实际问题形成独立底稿。技术读取失败请明确记录，不当作资料未提供。使用审计预设和本轮冻结参考库，完成后保存全部审计成果。'+localNote}],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}));
         keep((await api('launchSave',{requestId:current.requestId,revision:current.revision,workspaceId:current.workspaceId})).launch);
       }
       commit({page:'results',view:'review',start:startDefaults(),notice:'上传完成，审计任务已提交。'});await refresh();await pollSelected();
@@ -763,7 +809,7 @@ window.__ModuleLoader__.load({
       return h('section',{className:'ad-stage ad-start'},
         attempt ? h('div',{className:'ad-resume',role:'status'}, h('strong',null,'待继续：'+attempt.title),
           h('p',null,attempt.sessionAvailable===false?'原对话记录已不存在；继续后将创建新的对话记录，并需重新选择原附件。'
-            :editable?'项目尚未创建，可修改名称或选择已有项目后继续。':'已上传 '+attempt.files.filter(file=>file.receiptId).length+'/'+attempt.files.length+' 个文件，继续使用原任务。')) : null,
+            :editable?'项目尚未创建，可修改名称或选择已有项目后继续。':'已上传 '+attempt.files.filter(file=>file.receiptId||file.importedPath).length+'/'+attempt.files.length+' 个文件，继续使用原任务。')) : null,
         h('div',{className:'ad-start-fields'},
           state.singleWorkspace
             ? h('label',{className:'ad-field'},h('span',null,'项目名称'),
@@ -799,8 +845,8 @@ window.__ModuleLoader__.load({
         !modelLoading&&(!selectableGroups().length||modelCatalog?.failures?.length||modelError)?h(Button,{onClick:loadModels},'刷新模型列表'):null,
         h('div',{className:'ad-file-pickers'},...(attempt?attempt.files.map((file,index)=>h(FilePicker,{
           key:index,label:file.role==='items'?'审计事项库':'送审资料包',inputLabel:'补选 '+file.name,artwork:file.role==='items'?h(ui.FileTypeIcon,{kind:'excel',size:26}):h(ui.IconArchiveOutlineRegular,{size:23}),
-          accept:file.role==='items'?'.xlsx,.xls':MATERIALS_EXTENSIONS.join(','),disabled:Boolean(state.busy||file.receiptId),
-          files:[attempt.browserFiles[index]||file],status:file.receiptId?'已上传':attempt.browserFiles[index]?'已选择':'请补选原文件',
+          accept:file.role==='items'?'.xlsx,.xls':MATERIALS_EXTENSIONS.join(','),disabled:Boolean(state.busy||file.receiptId||file.importedPath),
+          files:[attempt.browserFiles[index]||file],status:file.importedPath?'已本地导入':file.receiptId?'已上传':(attempt.browserFiles[index]||file.libraryPath)?'已选择':'请补选原文件',
           onFiles:files=>{const selected=files[0];if(!selected)return;
             if(selected.name!==file.name||selected.size!==file.bytes){commit({error:'请选择原文件：'+file.name});return;}
             const browserFiles=[...attempt.browserFiles];browserFiles[index]=selected;
@@ -815,7 +861,7 @@ window.__ModuleLoader__.load({
             libraryDisabled,libraryTooltip,
             onRemoveFile:()=>updateStart({library:null,sharedChecklistId:''})}),
           h(FilePicker,{label:'送审资料包',artwork:h(ui.IconArchiveOutlineRegular,{size:23}),accept:MATERIALS_EXTENSIONS.join(','),multiple:true,disabled:locked,
-            files:packages,hint:'支持 .zip / .rar / .7z / .pdf / .ofd / .docx / .xlsx，可多选累加',
+            files:packages,hint:'支持 .zip / .rar / .7z / .tar.gz / .tgz / .pdf / .ofd / .docx / .xlsx，可多选累加',
             onFiles:stageMaterialFiles,
             onOpenLibrary:()=>commit({libraryPicker:{mode:'materials'}}),
             libraryDisabled,libraryTooltip,
@@ -824,7 +870,7 @@ window.__ModuleLoader__.load({
         !attempt?h('div',{className:'ad-actions'},
           h(Button,{onClick:startAudit,primary:true,disabled:Boolean(state.busy)||!canStartAudit(state.start)||!catalogModel(model)},'开始智能取证核查'),
           library||packages.length?h(Button,{onClick:()=>updateStart({library:null,sharedChecklistId:'',packages:[]}),disabled:Boolean(state.busy)},'清空选择'):null):null,
-        attempt&&!attempt.sent?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:attempt.files.some((file,index)=>!file.receiptId&&!attempt.browserFiles[index])},'继续上传并开始'),h(Button,{onClick:abandonStart},'放弃本次准备')):null);
+        attempt&&!attempt.sent?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:attempt.files.some((file,index)=>!file.receiptId&&!file.importedPath&&!file.libraryPath&&!attempt.browserFiles[index])},'继续上传并开始'),h(Button,{onClick:abandonStart},'放弃本次准备')):null);
     }
     function WordEditor({sessionId,kind}){
       const container=React.useRef(null),loadedRevision=React.useRef(state.result?.revision),failedRevision=React.useRef(undefined);
@@ -1013,10 +1059,63 @@ window.__ModuleLoader__.load({
     function styles(){
       const node=document.createElement('style');node.textContent=__AUDIT_WORD_CSS__;document.head.append(node);return()=>node.remove();
     }
+    let auditPanelActive = false;
+    let pollLoopActive = false;
+    let pollTimer = null;
+    let bootstrapped = false;
+    const pollingRef = { current: false };
+    function isDocumentHidden() {
+      return typeof document !== 'undefined' && document.hidden === true;
+    }
+    function shouldPoll() {
+      return pollLoopActive && auditPanelActive && !isDocumentHidden();
+    }
+    function stopPollingTimer() {
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+    async function runPollCycle() {
+      if (!shouldPoll() || pollingRef.current || lifetime.signal.aborted) return;
+      pollingRef.current = true;
+      try {
+        await refresh();
+        try { await pollSelected(); }
+        catch (error) { commit({ syncError: displayError(error) }); }
+      } finally {
+        pollingRef.current = false;
+      }
+    }
+    function syncPolling(immediate = false) {
+      if (shouldPoll()) {
+        if (!bootstrapped) {
+          bootstrapped = true;
+          void ctx.sessions.refresh().catch(error => commit({ notice: '对话记录状态暂不可读：' + describe(error) }));
+          void recoverStart().catch(error => commit({ syncError: '准备状态暂不可读，请先核对审计历史：' + describe(error) }));
+        }
+        if (pollTimer === null) {
+          pollTimer = setInterval(() => { void runPollCycle(); }, 6000);
+        }
+        if (immediate) void runPollCycle();
+      } else {
+        stopPollingTimer();
+      }
+    }
     /** The native main slot may unmount; the stable portal keeps unsaved audit editors alive. */
     function AuditMount(){
       const outlet=React.useRef(null);
-      React.useLayoutEffect(()=>{outlet.current.appendChild(panelContainer);return()=>{panelParking.appendChild(panelContainer);if(state.preview)commit({preview:null});};},[]);
+      React.useLayoutEffect(()=>{
+        outlet.current.appendChild(panelContainer);
+        auditPanelActive=true;
+        syncPolling(true);
+        return()=>{
+          auditPanelActive=false;
+          syncPolling(false);
+          panelParking.appendChild(panelContainer);
+          if(state.preview)commit({preview:null});
+        };
+      },[]);
       return h('div',{className:'ad-panel-outlet',ref:outlet});
     }
     function AuditHost({SessionProvider,renderSlot}){
@@ -1086,14 +1185,18 @@ window.__ModuleLoader__.load({
       const protect=event=>{if(state.wordDirty||referenceState().dirty){event.preventDefault();event.returnValue='';}};
       const follow=()=>{if(!/^#audit-desktop(?:\?|$)/.test(location.hash))return;ctx.layout.selectPanel(PANEL);const id=new URLSearchParams(location.hash.split('?')[1]||'').get('session');if(id&&state.result?.sessionId!==id)void open(id);};
       window.addEventListener('beforeunload',protect);window.addEventListener('hashchange',follow);window.addEventListener('popstate',follow);
-      ctx.effect(()=>{void ctx.sessions.refresh().catch(error=>commit({notice:'对话记录状态暂不可读：'+describe(error)}));void refresh();void recoverStart().catch(error=>commit({syncError:'准备状态暂不可读，请先核对审计历史：'+describe(error)}));
-        const timer=setInterval(()=>{void (async()=>{
-          await refresh();
-          try{await pollSelected();}
-          catch(error){commit({syncError:displayError(error)});}
-        })();},6000);
-        return()=>clearInterval(timer);},'audit-desktop: project snapshots');
-      ctx.effect(()=>()=>{requestNumber++;lifetime.abort();if(confirmResolver)settleConfirm(false);word?.destroy();stopEvents?.();retained?.release();panelContainer.remove();panelParking.remove();window.removeEventListener('beforeunload',protect);window.removeEventListener('hashchange',follow);window.removeEventListener('popstate',follow);},'audit-desktop: navigation');
+      ctx.effect(()=>{
+        pollLoopActive=true;
+        const onVisibilityChange=()=>syncPolling(!isDocumentHidden());
+        document.addEventListener?.('visibilitychange',onVisibilityChange);
+        syncPolling(true);
+        return()=>{
+          pollLoopActive=false;
+          stopPollingTimer();
+          document.removeEventListener?.('visibilitychange',onVisibilityChange);
+        };
+      },'audit-desktop: project snapshots');
+      ctx.effect(()=>()=>{auditPanelActive=false;pollLoopActive=false;stopPollingTimer();requestNumber++;lifetime.abort();if(confirmResolver)settleConfirm(false);word?.destroy();stopEvents?.();retained?.release();panelContainer.remove();panelParking.remove();window.removeEventListener('beforeunload',protect);window.removeEventListener('hashchange',follow);window.removeEventListener('popstate',follow);},'audit-desktop: navigation');
       queueMicrotask(follow);
     }};
   },

@@ -61,7 +61,7 @@ export default class AuditScope extends Service {
         }, async (a, e) => {
             return runtime.list(ctxOf(e), { directory: a.directory, query: a.query, offset: a.offset, limit: a.limit });
         });
-        register('audit_unpack', '解开本轮指定ZIP/RAR一层；原件快照不变。嵌套压缩包按需再次解开；只有原包摘要相同的已有目录可复用，摘要不同或旧无标记目录需新目录。', { path: { type: 'string', required: true }, directory: { type: 'string' } }, async (a, e) => runtime.unpack(ctxOf(e), a.path, a.directory, e.signal), false);
+        register('audit_unpack', '解开本轮指定ZIP/RAR/7Z/TAR.GZ/TGZ一层；原件快照不变。嵌套压缩包按需再次解开；只有原包摘要相同的已有目录可复用，摘要不同或旧无标记目录需新目录。', { path: { type: 'string', required: true }, directory: { type: 'string' } }, async (a, e) => runtime.unpack(ctxOf(e), a.path, a.directory, e.signal), false);
         register('audit_read', '按需读取原始Office、PDF、OFD、图片、文本或事项Excel。page从1起；image模式仍只生成指定页图，请立即read_image。Excel query定位原始单元格命中行；PDF/OFD仅text+query定位原生文字物理页，此时page是范围起始物理页，offset是该范围已扫描页数，length是本批页数（默认20/最多100）；nextOffset继续未扫描页，不重扫前段。返回scannedRange、rangeFinished和emptyTextPages；零命中及无文字层不证明资料缺失。searchOnly片段仅定位，随后按命中page省略query普通读取，才能登记原文证据。其他读取offset/length保持原有字符或单元格分页，不建索引/OCR。读取失败不能写成证据缺失；确认缺少附件前实际覆盖其可能页段或全部页。', {
             path: { type: 'string', required: true }, mode: { type: 'string', enum: ['text', 'image'] }, page: { type: 'integer' }, sheet: { type: 'string' }, query: { type: 'string' }, offset: { type: 'integer' }, length: { type: 'integer' }
         }, async (a, e) => {

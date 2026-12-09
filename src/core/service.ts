@@ -1,9 +1,9 @@
-import { mkdir, readdir, readFile, rm, lstat, realpath } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, lstat, realpath, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { array, atomicJson, AuditError, existingInside, hash, inside, int, isMissing, jsonFile, KeyedWrites, now, object, strings, text } from './util.js';
 import { References } from './references.js';
 import { validateChecklistScope } from './checklist.js';
-import type { Run, RunRead, RunStore } from './runs.js';
+import type { Run, RunRead, RunStore, RunSummary } from './runs.js';
 import type { AuditRecord, CheckpointDefinition, CheckpointResult, Evidence, Finding, Item, Result, SessionContext, Summary, Workpaper } from './types.js';
 const sourceText = (v: string) => v.normalize('NFC').replace(/\s+/gu, '');
 function quoteInSource(quote: string, values: string[]): boolean {
@@ -182,14 +182,77 @@ function normalizeFinding(f: Record<string, unknown>, id: string, evidence: Evid
         classificationId:cid || null, classification:classification?.levels ?? null, evidence, missingEvidence, policyIds:policies.map(p=>p.id), policies,
         applicability:text(f.applicability,'政策适用说明'), suggestion:text(f.suggestion,'审计建议') };
 }
+interface ResultSummaryCacheEntry {
+    path: string;
+    mtimeMs: number;
+    ctimeMs: number;
+    size: number;
+    ino: number;
+    summary: {
+        sessionId: string;
+        projectName: string;
+        auditee: string;
+        workspace: string;
+        createdAt: string;
+        updatedAt: string;
+        recordCount: number;
+        workpaperCount: number;
+        itemCount: number;
+        revision: number;
+        completedAt: string | null;
+    };
+}
+function toResultSummary(r: Result): ResultSummaryCacheEntry['summary'] {
+    return {
+        sessionId: r.sessionId,
+        projectName: r.project.name || '',
+        auditee: r.project.auditee,
+        workspace: r.workspace,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+        recordCount: r.records.length,
+        workpaperCount: r.workpapers.length,
+        itemCount: r.items.length,
+        revision: r.revision,
+        completedAt: r.completedAt,
+    };
+}
 /** Directory-backed business state. No auth, database, session copy or background worker. */
 export class AuditService {
     private writes = new KeyedWrites();
     private legacyResults = new Set<string>();
+    private resultSummaryCache = new Map<string, ResultSummaryCacheEntry>();
     constructor(readonly root: string, readonly references: References, readonly runs?: RunStore) { }
     private legacyDirectory(sessionId: string): string { return join(this.root, '成果', hash(text(sessionId, 'sessionId', true)).slice(0, 32)); }
     directory(sessionId: string): string { return (!this.legacyResults.has(sessionId) && this.runs?.directory(sessionId)) || this.legacyDirectory(sessionId); }
     resultPath(sessionId: string): string { return join(this.directory(sessionId), 'result.json'); }
+    private async cacheResultSummary(sessionId: string, filePath: string, r: Result): Promise<ResultSummaryCacheEntry['summary']> {
+        const summary = toResultSummary(r);
+        try {
+            const info = await stat(filePath);
+            this.resultSummaryCache.set(sessionId, { path: filePath, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, ino: info.ino, summary });
+        } catch {
+            this.resultSummaryCache.delete(sessionId);
+        }
+        return summary;
+    }
+    private async getSummary(sessionId: string): Promise<ResultSummaryCacheEntry['summary']> {
+        const primary = this.resultPath(sessionId);
+        const cached = this.resultSummaryCache.get(sessionId);
+        for (const candidate of primary === join(this.legacyDirectory(sessionId), 'result.json') ? [primary] : [primary, join(this.legacyDirectory(sessionId), 'result.json')]) {
+            try {
+                const info = await stat(candidate);
+                if (cached && cached.path === candidate && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs && cached.size === info.size && cached.ino === info.ino) {
+                    return cached.summary;
+                }
+                break;
+            } catch (e) {
+                if (!isMissing(e)) throw e;
+            }
+        }
+        const r = await this.get(sessionId);
+        return this.cacheResultSummary(sessionId, this.resultPath(sessionId), r);
+    }
     /** The Word writer uses the same item lock while deriving a deliberate new version. */
     async withSavedResult<T>(sessionId: string, operation: (result: Result) => Promise<T>): Promise<T> {
         return this.writes.run(sessionId, async () => operation(await this.get(sessionId)));
@@ -231,33 +294,67 @@ export class AuditService {
             return []; throw e; });
         const out: Summary[] = [];
         const warnings: string[] = [...(this.runs?.warnings ?? [])];
-        const summary = (r: Result, run?: Run): Summary => ({ sessionId: r.sessionId, projectName: r.project.name || run?.name || basename(r.workspace) || '未命名审计', auditee: r.project.auditee, workspace: r.workspace, createdAt: run?.createdAt ?? r.createdAt, updatedAt: r.updatedAt, recordCount: r.records.length, workpaperCount: r.workpapers.length, itemCount: r.items.length, revision: r.revision, status: run?.status ?? (r.completedAt ? 'completed' : 'paused'), errorCount: run?.errors.filter(e => !e.resolved).length ?? 0 });
+        const seenSessions = new Set<string>();
+        const summaryFrom = (r: ResultSummaryCacheEntry['summary'], run?: RunSummary): Summary => ({
+            sessionId: r.sessionId,
+            projectName: r.projectName || run?.name || basename(r.workspace) || '未命名审计',
+            auditee: r.auditee,
+            workspace: r.workspace,
+            createdAt: run?.createdAt ?? r.createdAt,
+            updatedAt: r.updatedAt,
+            recordCount: r.recordCount,
+            workpaperCount: r.workpaperCount,
+            itemCount: r.itemCount,
+            revision: r.revision,
+            status: run?.status ?? (r.completedAt ? 'completed' : 'paused'),
+            errorCount: run?.errorCount ?? 0,
+        });
         for (const run of runs) {
+            seenSessions.add(run.sessionId);
             if (run.deleting) {
                 out.push({ sessionId: run.sessionId, projectName: run.name || basename(run.workspace), workspace: run.workspace,
                     auditee: '', createdAt: run.createdAt, updatedAt: run.updatedAt, itemCount: 0, recordCount: 0,
                     workpaperCount: 0, revision: 0, status: 'failed', errorCount: 1 });
                 continue;
             }
-            try { out.push(summary(await this.get(run.sessionId), run)); }
+            try { out.push(summaryFrom(await this.getSummary(run.sessionId), run)); }
             catch (e) {
-                if (e instanceof AuditError && e.code === 'NOT_FOUND') out.push({sessionId: run.sessionId, projectName: run.name || basename(run.workspace), workspace: run.workspace, auditee: '', createdAt: run.createdAt, updatedAt: run.updatedAt, itemCount: 0, recordCount: 0, workpaperCount: 0, revision: 0, status: run.status, errorCount: run.errors.filter(e => !e.resolved).length });
+                if (e instanceof AuditError && e.code === 'NOT_FOUND') out.push({ sessionId: run.sessionId, projectName: run.name || basename(run.workspace), workspace: run.workspace, auditee: '', createdAt: run.createdAt, updatedAt: run.updatedAt, itemCount: 0, recordCount: 0, workpaperCount: 0, revision: 0, status: run.status, errorCount: run.errorCount });
                 else warnings.push(`审计 ${run.name || run.sessionId} 成果无法读取：${e instanceof Error ? e.message : String(e)}`);
             }
         }
         for (const entry of entries.filter(e => e.isDirectory())) {
             // One damaged result must not hide the others; surface it instead of failing the list.
             try {
-                const r = await jsonFile<Result>(join(this.root, '成果', entry.name, 'result.json'));
-                if (r.schemaVersion !== 1 || !r.sessionId || !Array.isArray(r.records) || !Array.isArray(r.workpapers))
-                    throw new AuditError('BAD_RESULT', '成果字段不完整');
-                if (out.some(row => row.sessionId === r.sessionId)) continue;
-                this.legacyResults.add(r.sessionId);
-                out.push(summary(r));
+                const filePath = join(this.root, '成果', entry.name, 'result.json');
+                const cacheKey = 'legacy:' + entry.name;
+                const cached = this.resultSummaryCache.get(cacheKey);
+                let parsedSummary: ResultSummaryCacheEntry['summary'] | null = null;
+                try {
+                    const info = await stat(filePath);
+                    if (cached && cached.path === filePath && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs && cached.size === info.size && cached.ino === info.ino) {
+                        parsedSummary = cached.summary;
+                    }
+                } catch (e) {
+                    if (!isMissing(e)) throw e;
+                }
+                if (!parsedSummary) {
+                    const r = await jsonFile<Result>(filePath);
+                    if (r.schemaVersion !== 1 || !r.sessionId || !Array.isArray(r.records) || !Array.isArray(r.workpapers))
+                        throw new AuditError('BAD_RESULT', '成果字段不完整');
+                    parsedSummary = await this.cacheResultSummary(cacheKey, filePath, r);
+                }
+                seenSessions.add(cacheKey);
+                if (out.some(row => row.sessionId === parsedSummary.sessionId)) continue;
+                this.legacyResults.add(parsedSummary.sessionId);
+                out.push(summaryFrom(parsedSummary));
             }
             catch (e) {
                 warnings.push(`有一份本机成果无法读取（${entry.name}）：${e instanceof Error ? e.message : String(e)}；其余成果不受影响。`);
             }
+        }
+        for (const key of this.resultSummaryCache.keys()) {
+            if (!seenSessions.has(key)) this.resultSummaryCache.delete(key);
         }
         return { items: out.sort((a, b) => (b.createdAt ?? b.updatedAt).localeCompare(a.createdAt ?? a.updatedAt)), warnings };
     }
@@ -282,6 +379,8 @@ export class AuditService {
                 await cleanup?.(run);
             });
             this.legacyResults.delete(sessionId);
+            this.resultSummaryCache.delete(sessionId);
+            this.resultSummaryCache.delete('legacy:' + hash(text(sessionId, 'sessionId', true)).slice(0, 32));
         });
     }
     async begin(ctx: SessionContext, value: unknown, originalItems?: readonly Item[]): Promise<Result> {
@@ -317,6 +416,7 @@ export class AuditService {
                 project: { ...incoming.project, preparer: '', reviewer: '' },
                 items: incoming.items, ...(run?.scope ? {scope: structuredClone(run.scope)} : {}), records: [], workpapers: [], referenceDigest: snapshot.digest, referenceSnapshot: snapshot, createdAt: run?.createdAt ?? now(), updatedAt: now(), completedAt: null, revision: 1, humanEdited: false, humanEditedItemIds: [] };
             await atomicJson(this.resultPath(ctx.sessionId), result);
+            await this.cacheResultSummary(ctx.sessionId, this.resultPath(ctx.sessionId), result);
             await this.runs?.update(ctx.sessionId, {name: incoming.project.name || run?.name, status: 'running'});
             return result;
         });
@@ -440,6 +540,7 @@ export class AuditService {
             r.updatedAt = now();
             r.revision++;
             await atomicJson(this.resultPath(ctx.sessionId), r);
+            await this.cacheResultSummary(ctx.sessionId, this.resultPath(ctx.sessionId), r);
             return record;
         });
     }
@@ -460,6 +561,7 @@ export class AuditService {
                 r.updatedAt = now();
                 r.revision++;
                 await atomicJson(this.resultPath(ctx.sessionId), r);
+                await this.cacheResultSummary(ctx.sessionId, this.resultPath(ctx.sessionId), r);
             }
             return { result: r, warnings: qualityWarnings(r), directory: this.directory(ctx.sessionId) };
         });
@@ -580,6 +682,7 @@ export class AuditService {
             r.revision++;
             r.updatedAt = now();
             await atomicJson(this.resultPath(sessionId), r);
+            await this.cacheResultSummary(sessionId, this.resultPath(sessionId), r);
             if (reviewIncomplete) await this.runs?.update(sessionId, { status: 'paused' }, run => run.status === 'completed');
             return r;
         });

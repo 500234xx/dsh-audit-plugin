@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -30,10 +31,39 @@ _REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 
 CN_TZ = timezone(timedelta(hours=8))
 DEFAULT_MAX_CHECKLIST_BYTES = 20 * 1024 * 1024
+DEFAULT_MAX_JSON_BYTES = 20 * 1024 * 1024
 MAX_CSV_CHARS = 10_000_000
 OLE2_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 ZIP_MAGIC = b"PK\x03\x04"
 SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,120}$")
+_SKIP_GZIP_EXTS = (
+    ".xlsx",
+    ".zip",
+    ".rar",
+    ".7z",
+    ".gz",
+    ".tgz",
+    ".pdf",
+    ".ofd",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".docx",
+    ".pptx",
+)
+_EXTRA_GZIP_EXCLUDED_TYPES = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/pdf",
+    "application/zip",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+)
 
 
 def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
@@ -60,6 +90,68 @@ def _env_float(name: str, default: float, *, minimum: float = 0.5) -> float:
 
 def _max_checklist_bytes() -> int:
     return _env_int("DSH_AUDIT_MAX_CHECKLIST_BYTES", DEFAULT_MAX_CHECKLIST_BYTES, minimum=1024)
+
+
+def _max_json_bytes() -> int:
+    return _env_int("DSH_AUDIT_MAX_JSON_BYTES", DEFAULT_MAX_JSON_BYTES, minimum=1024)
+
+
+class _SafeGZipMiddleware:
+    """Wrap Starlette GZipMiddleware while skipping already-compressed downloads (.xlsx/.zip/.pdf/.png)."""
+
+    def __init__(self, app, minimum_size: int = 1024) -> None:
+        self.app = app
+        init_params = inspect.signature(GZipMiddleware.__init__).parameters
+        if "exclude_content_types" in init_params:
+            default_excluded = init_params["exclude_content_types"].default
+            base = tuple(default_excluded) if isinstance(default_excluded, tuple) else ()
+            merged = tuple(dict.fromkeys((*base, *_EXTRA_GZIP_EXCLUDED_TYPES)))
+            self._gzip = GZipMiddleware(app, minimum_size=minimum_size, exclude_content_types=merged)
+        else:
+            self._gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path_lower = str(scope.get("path") or "").lower()
+        if path_lower.endswith("/bytes") or path_lower.endswith(_SKIP_GZIP_EXTS):
+            await self.app(scope, receive, send)
+            return
+        await self._gzip(scope, receive, send)
+
+
+async def _read_json_body(request: Request, *, max_bytes: int | None = None) -> dict:
+    limit = _max_json_bytes() if max_bytes is None else max_bytes
+    limit_label = _format_limit_mb(limit)
+    raw_len = (request.headers.get("content-length") or "").strip()
+    if raw_len:
+        try:
+            declared_len = int(raw_len)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="无效的 Content-Length 请求头") from exc
+        if declared_len < 0:
+            raise HTTPException(status_code=400, detail="无效的 Content-Length 请求头")
+        if declared_len > limit:
+            raise HTTPException(status_code=413, detail=f"请求体超过 {limit_label} 上限")
+    buf = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > limit:
+            raise HTTPException(status_code=413, detail=f"请求体超过 {limit_label} 上限")
+        buf.extend(chunk)
+    try:
+        decoded = buf.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="请求体不是有效的 UTF-8 编码") from exc
+    try:
+        parsed = json.loads(decoded)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="请求体不是合法的 JSON 格式") from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="请求体须为JSON对象")
+    return parsed
 
 
 def _platform_url() -> str:
@@ -340,6 +432,8 @@ class SharedAuditStore:
         self.refs_dir = data_dir / "references"
         self.checklists_dir = data_dir / "checklists"
         self.checklists_index = self.checklists_dir / "index.json"
+        self._ref_cache_key: tuple[tuple[int, int, int], tuple[int, int, int]] | None = None
+        self._ref_cache: dict | None = None
         self._ensure_initialized()
 
     def _seed_file(self, filename: str) -> Path:
@@ -395,9 +489,23 @@ class SharedAuditStore:
         )
         return cleaned
 
+    @staticmethod
+    def _file_stat_key(path: Path) -> tuple[int, int, int]:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    def _invalidate_ref_cache(self) -> None:
+        self._ref_cache_key = None
+        self._ref_cache = None
+
     def load_references(self) -> dict:
-        p_raw = (self.refs_dir / "policies.csv").read_text("utf-8")
-        c_raw = (self.refs_dir / "classifications.csv").read_text("utf-8")
+        p_path = self.refs_dir / "policies.csv"
+        c_path = self.refs_dir / "classifications.csv"
+        stat_key = (self._file_stat_key(p_path), self._file_stat_key(c_path))
+        if self._ref_cache is not None and self._ref_cache_key == stat_key:
+            return self._ref_cache
+        p_raw = p_path.read_text("utf-8")
+        c_raw = c_path.read_text("utf-8")
         c_items = parse_classifications(c_raw)
         p_error = ""
         try:
@@ -412,26 +520,35 @@ class SharedAuditStore:
             "policy": {"count": len(p_items), "valid": not p_error, "error": p_error, "source": "shared"},
             "classification": {"count": len(c_items), "valid": True, "error": "", "source": "shared"},
         }
-        return {
+        snapshot = {
             "digest": digest,
             "policyRaw": p_raw,
             "classificationRaw": c_raw,
             "policies": p_items,
             "classifications": c_items,
+            "policySearch": [json.dumps(e, ensure_ascii=False).lower() for e in p_items],
+            "classificationSearch": [json.dumps(e, ensure_ascii=False).lower() for e in c_items],
             "status": status,
         }
+        self._ref_cache_key = stat_key
+        self._ref_cache = snapshot
+        return snapshot
 
     def search_references(self, kind: str, query: str = "", offset: int = 0, limit: int = 12) -> dict:
         if kind not in ("policy", "classification"):
             raise HTTPException(status_code=400, detail="参考库类型须为policy或classification")
         snap = self.load_references()
         entries = snap["policies"] if kind == "policy" else snap["classifications"]
+        haystacks = snap["policySearch"] if kind == "policy" else snap["classificationSearch"]
         words = [w for w in query.strip().lower().split() if w]
-        matched = [
-            e
-            for e in entries
-            if all(w in json.dumps(e, ensure_ascii=False).lower() for w in words)
-        ]
+        if not words:
+            matched = entries
+        else:
+            matched = [
+                entry
+                for entry, hay in zip(entries, haystacks, strict=True)
+                if all(w in hay for w in words)
+            ]
         page = matched[offset : offset + limit]
         next_offset = offset + limit if offset + limit < len(matched) else None
         return {
@@ -476,6 +593,7 @@ class SharedAuditStore:
                 atomic_write_text(self.refs_dir / "classifications.csv", raw_csv)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        self._invalidate_ref_cache()
         return self.load_references()["status"]
 
     def upsert_reference(self, kind: str, raw_entry: dict, expected_digest: str) -> dict:
@@ -510,6 +628,7 @@ class SharedAuditStore:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         target = self.refs_dir / ("policies.csv" if kind == "policy" else "classifications.csv")
         atomic_write_text(target, csv_text)
+        self._invalidate_ref_cache()
         return {"entry": normalized, "status": self.load_references()["status"]}
 
     def remove_reference(self, kind: str, entry_id: str, expected_digest: str) -> dict:
@@ -529,6 +648,7 @@ class SharedAuditStore:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         target = self.refs_dir / ("policies.csv" if kind == "policy" else "classifications.csv")
         atomic_write_text(target, csv_text)
+        self._invalidate_ref_cache()
         return self.load_references()["status"]
 
     def list_checklists(self) -> list[dict]:
@@ -638,7 +758,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
                 await client.aclose()
 
     app = FastAPI(title="dsh-audit-shared-service", lifespan=lifespan)
-    app.add_middleware(GZipMiddleware, minimum_size=_gzip_min_size())
+    app.add_middleware(_SafeGZipMiddleware, minimum_size=_gzip_min_size())
 
     def resolve_caller(request: Request, *, write: bool = False, platform_admin_only: bool = False) -> dict:
         store = get_store()
@@ -846,8 +966,8 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
     async def put_admins(request: Request) -> dict:
         store = get_store()
         caller = resolve_caller(request, write=True, platform_admin_only=True)
-        body = await request.json()
-        if not isinstance(body, dict) or not isinstance(body.get("usernames"), list):
+        body = await _read_json_body(request)
+        if not isinstance(body.get("usernames"), list):
             raise HTTPException(status_code=400, detail="请提交有效的 usernames 数组")
         async with store.lock:
             saved = store.set_admins([str(u) for u in body["usernames"]], caller["username"])
@@ -890,9 +1010,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
     async def import_references(request: Request) -> dict:
         store = get_store()
         caller = resolve_caller(request, write=True)
-        body = await request.json()
-        if not isinstance(body, dict):
-            raise HTTPException(status_code=400, detail="请求体须为JSON对象")
+        body = await _read_json_body(request)
         kind = str(body.get("kind") or "")
         csv_text = str(body.get("csv") or "")
         digest = str(body.get("digest") or "")
@@ -905,9 +1023,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
     async def upsert_reference(request: Request) -> dict:
         store = get_store()
         caller = resolve_caller(request, write=True)
-        body = await request.json()
-        if not isinstance(body, dict):
-            raise HTTPException(status_code=400, detail="请求体须为JSON对象")
+        body = await _read_json_body(request)
         kind = str(body.get("kind") or "")
         entry = body.get("entry")
         digest = str(body.get("digest") or "")
@@ -920,9 +1036,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
     async def remove_reference(request: Request) -> dict:
         store = get_store()
         caller = resolve_caller(request, write=True)
-        body = await request.json()
-        if not isinstance(body, dict):
-            raise HTTPException(status_code=400, detail="请求体须为JSON对象")
+        body = await _read_json_body(request)
         kind = str(body.get("kind") or "")
         entry_id = str(body.get("id") or "").strip()
         digest = str(body.get("digest") or "")

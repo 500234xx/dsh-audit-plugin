@@ -1,14 +1,84 @@
-import { readFile, mkdir, readdir, stat, writeFile, rm } from 'node:fs/promises';
+import { readFile, mkdir, readdir, stat, lstat, writeFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { AuditError, existingInside, int, text } from '../core/util.js';
+import { AuditError, existingInside, int, isMissing, text } from '../core/util.js';
 import { csvRows } from '../core/references.js';
 import { officeConvert, run, scratch, type RuntimePaths } from './process.js';
 import { slides, wordText, workbook } from './ooxml.js';
 import { convertDocViaOpenGateway, ocrPageViaOpenGateway, renderOfdPageViaOpenGateway } from './open-ocr.js';
-export const SUPPORTED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.gif', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.ofd', '.txt', '.md', '.markdown', '.csv', '.zip', '.rar'] as const;
+import { detectArchiveKind } from './archives.js';
+import { AUDIT_EMPLOYEE_DIR, AUDIT_INPUTS_SUBDIR } from '../core/runs.js';
+export const SUPPORTED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.gif', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.ofd', '.txt', '.md', '.markdown', '.csv', '.zip', '.rar', '.7z', '.tgz', '.tar.gz'] as const;
+const DEFAULT_STALE_TEMP_TTL_MS = 24 * 60 * 60 * 1000;
+function isSupportedFilename(name: string): boolean {
+    const lower = name.toLowerCase();
+    return SUPPORTED_EXTENSIONS.some(ext => lower.endsWith(ext));
+}
+function configuredTempTtlMs(): number {
+    const raw = (process.env.DSH_AUDIT_TEMP_TTL_MS || '').trim();
+    if (!raw) return DEFAULT_STALE_TEMP_TTL_MS;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 1000 ? Math.floor(parsed) : DEFAULT_STALE_TEMP_TTL_MS;
+}
+async function latestDirMtimeMs(dirPath: string, fallbackMs: number): Promise<number> {
+    let latest = fallbackMs;
+    const entries = await readdir(dirPath, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+        const childInfo = await lstat(join(dirPath, entry.name)).catch(() => null);
+        if (childInfo && childInfo.mtimeMs > latest) latest = childInfo.mtimeMs;
+    }
+    return latest;
+}
+/** Sweep stale `.audit-temp-*` directories older than 24h on startup without touching active PID or symlinks. */
+export async function sweepStaleAuditTempDirs(
+    roots: readonly string[],
+    options: { maxAgeMs?: number; nowMs?: number; currentPid?: number } = {},
+): Promise<{ removed: string[]; errors: string[] }> {
+    const maxAgeMs = options.maxAgeMs ?? configuredTempTtlMs();
+    const nowMs = options.nowMs ?? Date.now();
+    const currentName = `.audit-temp-${options.currentPid ?? process.pid}`;
+    const removed: string[] = [];
+    const errors: string[] = [];
+    const scanDirs = new Set<string>();
+    for (const root of roots) {
+        if (!root) continue;
+        scanDirs.add(root);
+        const inputsRoot = join(root, AUDIT_EMPLOYEE_DIR, AUDIT_INPUTS_SUBDIR);
+        const runFolders = await readdir(inputsRoot, { withFileTypes: true }).catch(err => (isMissing(err) ? [] : []));
+        for (const folder of runFolders) {
+            if (folder.isDirectory() && !folder.isSymbolicLink()) {
+                scanDirs.add(join(inputsRoot, folder.name));
+            }
+        }
+    }
+    for (const dir of scanDirs) {
+        let entries;
+        try {
+            entries = await readdir(dir, { withFileTypes: true });
+        } catch (err) {
+            if (!isMissing(err)) errors.push(`${dir}: ${err instanceof Error ? err.message : String(err)}`);
+            continue;
+        }
+        for (const entry of entries) {
+            if (!entry.name.startsWith('.audit-temp-') || entry.name === currentName) continue;
+            const fullPath = join(dir, entry.name);
+            try {
+                const info = await lstat(fullPath);
+                if (info.isSymbolicLink() || !info.isDirectory()) continue;
+                const latestMtime = await latestDirMtimeMs(fullPath, info.mtimeMs);
+                if (nowMs - latestMtime >= maxAgeMs) {
+                    await rm(fullPath, { recursive: true, force: true });
+                    removed.push(fullPath);
+                }
+            } catch (err) {
+                if (!isMissing(err)) errors.push(`${fullPath}: ${err instanceof Error ? err.message : String(err)}`);
+            }
+        }
+    }
+    return { removed, errors };
+}
 export interface ReadOptions {
     mode?: 'text' | 'image';
     page?: number;
@@ -98,7 +168,7 @@ export class DocumentReader {
                         await visit(await existingInside(workspace, relative(workspace, path)));
                     } else if (entry.isFile() && matches(relative(base, path))) {
                         await existingInside(workspace, relative(workspace, path));
-                        items.push({ name: entry.name, path: relative(workspace, path), kind: 'file', supported: SUPPORTED_EXTENSIONS.includes(extname(entry.name).toLowerCase() as never) });
+                        items.push({ name: entry.name, path: relative(workspace, path), kind: 'file', supported: isSupportedFilename(entry.name) });
                     }
                 }
             };
@@ -113,7 +183,7 @@ export class DocumentReader {
             if (e.name.startsWith('.audit-temp-') || e.name === '.git' || e.name === 'node_modules')
                 continue;
             const path = join(base, e.name);
-            items.push({ name: e.name, path: relative(workspace, path), kind: e.isDirectory() ? 'directory' : e.isSymbolicLink() ? 'link' : 'file', supported: SUPPORTED_EXTENSIONS.includes(extname(e.name).toLowerCase() as never) });
+            items.push({ name: e.name, path: relative(workspace, path), kind: e.isDirectory() ? 'directory' : e.isSymbolicLink() ? 'link' : 'file', supported: isSupportedFilename(e.name) });
         }
         items.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, 'zh-CN'));
         return { workspace, directory, total: items.length, items: items.slice(offset, offset + limit), nextOffset: offset + limit < items.length ? offset + limit : null };
@@ -165,7 +235,7 @@ export class DocumentReader {
             }
             return { ...result, ...windowText(raw, o, '文本字符') };
         }
-        if (extension === '.zip' || extension === '.rar')
+        if (detectArchiveKind(absolute))
             throw new AuditError('ARCHIVE_NOT_DOCUMENT', '资料包请先调用audit_unpack解包，再读取其中的原文');
         throw new AuditError('FORMAT_UNSUPPORTED', '不支持该格式：' + extension);
     }
@@ -393,6 +463,12 @@ export class DocumentReader {
     }
     private async saveTemporary(owner: string, bytes: Uint8Array, extension: '.png' | '.pdf'): Promise<string> { const root = join(owner, `.audit-temp-${process.pid}`); await mkdir(root, { recursive: true }); this.temporaryRoots.add(root); const path = join(root, randomUUID() + extension); await writeFile(path, bytes); return path; }
     private async saveImage(workspace: string, bytes: Uint8Array): Promise<string> { return this.saveTemporary(workspace, bytes, '.png'); }
+    async sweepStaleTemporaryDirs(
+        roots: readonly string[],
+        options?: { maxAgeMs?: number; nowMs?: number; currentPid?: number },
+    ): Promise<{ removed: string[]; errors: string[] }> {
+        return sweepStaleAuditTempDirs(roots, options);
+    }
     async dispose(): Promise<void> { for (const root of this.temporaryRoots)
         await rm(root, { recursive: true, force: true }).catch(() => undefined); this.temporaryRoots.clear(); }
 }

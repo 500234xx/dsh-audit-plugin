@@ -351,10 +351,117 @@ def test_gzip_compression_and_pooled_http_lifespan(tmp_path: Path, monkeypatch: 
         "X-DSH-Is-Admin": "0",
         "Accept-Encoding": "gzip",
     }
+    adm_headers = {
+        "X-DSH-User": "plat_adm",
+        "X-DSH-Source": "browser",
+        "X-DSH-Is-Admin": "1",
+    }
     with TestClient(app) as local_client:
         resp = local_client.get("/api/shared/references/bundle", headers=inst_headers)
         assert resp.status_code == 200
         assert resp.headers.get("content-encoding") == "gzip"
         body = resp.json()
         assert body["status"]["classification"]["count"] > 0
+
+        # _SafeGZipMiddleware must skip gzip on already-compressed .xlsx downloads (>1KB)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+            zf.writestr("[Content_Types].xml", "<Types/>")
+            zf.writestr("xl/workbook.xml", "<workbook>" + ("X" * 3000) + "</workbook>")
+        big_xlsx = buf.getvalue()
+        assert len(big_xlsx) > 2000
+        up = local_client.post(
+            "/api/shared/checklists",
+            params={"fileName": "大数据量标准事项库.xlsx", "name": "大数据量事项库"},
+            headers=adm_headers,
+            content=big_xlsx,
+        )
+        assert up.status_code == 200
+        chk_id = up.json()["checklist"]["id"]
+        dl = local_client.get(f"/api/shared/checklists/{chk_id}/bytes", headers=inst_headers)
+        assert dl.status_code == 200
+        assert "content-encoding" not in dl.headers
+        assert dl.content == big_xlsx
+
+
+def test_references_csv_mtime_cache_and_precomputed_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import service.app as svc_mod
+
+    parse_calls = {"classifications": 0}
+    orig_parse = svc_mod.parse_classifications
+
+    def counting_parse(raw: str) -> list[dict]:
+        parse_calls["classifications"] += 1
+        return orig_parse(raw)
+
+    monkeypatch.setattr(svc_mod, "parse_classifications", counting_parse)
+    store = svc_mod.SharedAuditStore(tmp_path / "d_cache", ROOT / "assets" / "reference")
+
+    snap1 = store.load_references()
+    snap2 = store.load_references()
+    assert snap1 is snap2
+    assert parse_calls["classifications"] == 1
+    assert len(snap1["classificationSearch"]) == len(snap1["classifications"])
+
+    # Repeated search keystrokes reuse cached snapshot & precomputed lowercase text without re-parsing CSV
+    res1 = store.search_references("classification", "合同")
+    res2 = store.search_references("classification", "招标")
+    assert res1["total"] >= 0 and res2["total"] >= 0
+    assert parse_calls["classifications"] == 1
+
+    # Mutating references invalidates cache and reloads cleanly
+    updated = store.upsert_reference(
+        "policy",
+        {
+            "documentNumber": "国网审〔2026〕99号",
+            "name": "缓存失效校验制度",
+            "article": "第一条",
+            "text": "写入后缓存应立即刷新。",
+        },
+        snap1["digest"],
+    )
+    assert updated["status"]["digest"] != snap1["digest"]
+    found = store.search_references("policy", "缓存失效校验制度")
+    assert found["total"] == 1
+    assert parse_calls["classifications"] == 2
+
+
+def test_json_decode_error_returns_400_and_oversized_json_returns_413(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DSH_AUDIT_MAX_JSON_BYTES", "2048")
+    app = create_app(data_dir=tmp_path / "d_json_guard", seed_dir=ROOT / "assets" / "reference")
+    local_client = TestClient(app)
+    adm_headers = {
+        "X-DSH-User": "plat_adm",
+        "X-DSH-Source": "browser",
+        "X-DSH-Is-Admin": "1",
+        "Content-Type": "application/json",
+    }
+
+    endpoints = [
+        ("PUT", "/api/shared/admins"),
+        ("POST", "/api/shared/references/import"),
+        ("POST", "/api/shared/references/upsert"),
+        ("POST", "/api/shared/references/remove"),
+    ]
+    for method, url in endpoints:
+        r_bad = local_client.request(method, url, headers=adm_headers, content=b"{invalid-json")
+        assert r_bad.status_code == 400, f"{method} {url} malformed JSON must return 400, got {r_bad.status_code}"
+        assert "JSON" in r_bad.json()["error"]["message"]
+
+        r_arr = local_client.request(method, url, headers=adm_headers, content=b"[1,2,3]")
+        assert r_arr.status_code == 400
+
+        r_big = local_client.request(
+            method,
+            url,
+            headers=adm_headers,
+            content=b'{"pad":"' + b"a" * 3000 + b'"}',
+        )
+        assert r_big.status_code == 413, f"{method} {url} oversized JSON must return 413, got {r_big.status_code}"
+        assert "上限" in r_big.json()["error"]["message"]
+
 

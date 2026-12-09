@@ -4,6 +4,26 @@
 
 ---
 
+## [0.7.3] - 2026-12-09
+
+### 缺陷修复 (Fixed)
+- **32 位 Chrome 109 深度链接路由兼容修复**：将 `src/client/client.js` 中依赖 Chrome 113+ 的 `URLSearchParams.prototype.size` 替换为标准 `route.toString()`，确保 Win7 国网安全浏览器（Chrome 109）下任务深链切换与删除任务路由清理 100% 稳定。
+- **开放网关 OCR 鉴权头协议修正**：修正 `src/io/open-ocr.ts` 中回退使用个人实例 Hub Token 时的鉴权格式——仅显式配置 `DSH_OPEN_API_KEY` 时发送 `Authorization: Bearer <key>`，回退 `readHostHubToken()` 时按平台契约发送 `Authorization: token <hubToken>`。
+- **公共素材服务畸形 JSON 异常与大请求体防护**：`service/app.py` 统一收敛 `_read_json_body()` 捕获 `JSONDecodeError` 返回 `400` 并按 `DSH_AUDIT_MAX_JSON_BYTES`（默认 `20MB`）流式拦截超大请求体返回 `413`。
+
+### 优化变更 (Changed)
+- **低内存后台轮询与宿主摘要缓存体系**：
+  - `src/core/runs.ts` 与 `src/core/service.ts` 建立按文件 `mtime/size/inode` 键控的历史轮次与成果摘要缓存，消除 `list()` 轮询时对所有历史 `run.json` / `result.json` 的重复全量读盘与深度克隆；
+  - `GET /api/audit-desktop/data?action=session` 默认返回轻量化 UI 投影（剔除 `reads[].text/cells/rows/matches` 超大正文与 `referenceSnapshot` 全量政策/分类数组，仅保留摘要计数与版本号；需完整数据时通过 `full=1` 显式获取）；
+  - 前端 6 秒轮询在审计面板关闭/切换或页面 `document.hidden === true` 时自动暂停并释放定时器，附带并发互斥锁防止请求堆积，重新打开或切回可见页时即时恢复刷新。
+- **个人资料库容器本地直导（防 32 位浏览器大文件 OOM）**：新增宿主动作 `POST /api/audit-desktop/data?action=import-library`（严格校验工作空间相对路径与防软链接逃逸），在 Web 容器内选用个人资料库大体积资料包时直接在本地磁盘流式快照导入，零浏览器 `ArrayBuffer` 内存占用与重复上传；旧宿主返回 `404` 时自动平滑回退原下载上传链路。
+- **大包流式解包、全格式对齐与过期临时目录自动清理**：
+  - `src/io/archives.ts` 对超过阈值（默认 `50 MiB`，可通过 `DSH_AUDIT_JSZIP_MAX_BYTES` 配置）的大型 `.zip` 切换为 `7z` / `unzip` 流式解包，避免 Node V8 堆 OOM，并补齐 `.7z` 与 `.tar.gz` / `.tgz` 原生安全解包，与资料库选择器接受后缀 100% 对齐；
+  - `src/io/reader.ts` 在宿主启动阶段自动清理工作区及本轮资料目录下超过 24 小时（`DSH_AUDIT_TEMP_TTL_MS` 可配）的遗留 `.audit-temp-*` 临时页图目录，防止容器重启后磁盘空间持续泄漏。
+- **公共素材服务参考库缓存与智能压缩跳过**：`service/app.py` 按 CSV 文件元数据缓存 `load_references()` 并预计算小写检索索引文本，大幅降低搜索按键延迟；使用 `_SafeGZipMiddleware` 跳过 `.xlsx` / `.zip` / `.pdf` / `.png` 等已压缩二进制下载的重复 GZip 压缩。
+
+---
+
 ## [0.7.2] - 2026-12-09
 
 ### 缺陷修复 (Fixed)

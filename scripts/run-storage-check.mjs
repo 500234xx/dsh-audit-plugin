@@ -83,5 +83,24 @@ try {
     assert.deepEqual(await auditWorkspaceRoots(base), [join(base, '项目甲')]);
     assert.deepEqual(await auditWorkspaceRoots(join(root, 'missing-root')), []);
   });
+  await check('list() uses mtime-keyed summary cache and detects run.json updates without double-reading', async () => {
+    const cachedStore = new RunStore(join(root, 'app'));
+    const firstList = await cachedStore.list();
+    assert.equal(firstList.length, 2);
+    const firstItem = firstList.find(r => r.sessionId === ctx.sessionId);
+    assert.ok(firstItem && typeof firstItem.errorCount === 'number');
+    assert.equal('reads' in firstItem, false, 'list() returns compact RunSummary without multi-MB reads');
+    assert.equal('referenceSnapshot' in firstItem, false, 'list() returns compact RunSummary without referenceSnapshot');
+    let readAtCalls = 0;
+    const origReadAt = cachedStore.readAt.bind(cachedStore);
+    cachedStore.readAt = async (...args) => { readAtCalls++; return origReadAt(...args); };
+    const secondList = await cachedStore.list();
+    assert.equal(secondList.length, 2);
+    assert.equal(readAtCalls, 0, 'Unchanged historical run.json files must hit mtime summary cache with zero disk reads');
+    await store.update(ctx.sessionId, { name: '更新后项目名' });
+    const thirdList = await cachedStore.list();
+    assert.equal(readAtCalls, 1, 'Changed run.json is read exactly once (never double-read)');
+    assert.equal(thirdList.find(r => r.sessionId === ctx.sessionId).name, '更新后项目名');
+  });
   console.log(JSON.stringify({ checks, failures: 0 }));
 } finally { await rm(root, { recursive: true, force: true }); }

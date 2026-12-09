@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
-import { mkdtemp, mkdir, readFile, writeFile, rm, readdir, stat, realpath, copyFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, readdir, stat, lstat, realpath, copyFile, symlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, basename, extname, relative, resolve, isAbsolute } from 'node:path';
@@ -24,7 +24,7 @@ try {
   class Service { static init = Symbol('init'); constructor(ctx) { this.ctx = ctx; } }
   const raw = await readFile(process.env.AUDIT_RUNTIME_SOURCE || new URL('../src/plugin.ts', import.meta.url), 'utf8');
   const code = stripTypeScriptTypes(raw, { mode: 'transform' }).replace(/^import[^\n]*\n/gm, '').replaceAll('import.meta.url', 'moduleUrl').replaceAll('export class ', 'class ').replaceAll('export const ', 'const ').replace('export default AuditDesktop;', '');
-  const bindings = { Service, homedir, join, basename, extname, relative, resolve, isAbsolute, fileURLToPath, mkdir, stat, readFile, realpath, readdir, copyFile, constants,
+  const bindings = { Service, homedir, join, basename, extname, relative, resolve, isAbsolute, fileURLToPath, mkdir, stat, lstat, readFile, realpath, readdir, copyFile, constants,
     References, RunStore, AuditService, normalizeRegistrationItems, WordExporter, extractArchive, ...util, ...checklist, ...launches, moduleUrl: new URL('../src/plugin.ts', import.meta.url).href };
   const AuditDesktop = Function(...Object.keys(bindings), code + '\nreturn AuditDesktop;')(...Object.values(bindings));
   const rawWorkspace = join(root, 'workspace'); await mkdir(rawWorkspace); const workspace = await realpath(rawWorkspace);
@@ -113,6 +113,112 @@ try {
     assert.equal((await files.json()).items.length, 2);
     const forbidden = await runtime.route(new Request('http://native/api/audit-desktop/data?action=files&session=one&directory=' + encodeURIComponent('..')));
     assert.equal(forbidden.status, 400);
+  });
+  await check('session polling returns slim UI projection by default and full payload only when full=1', async () => {
+    const runObj = await runtime.runs.read('one');
+    const receipt = await runtime.runs.recordRead('one', { path: prepared.files[0].path, operation: 'audit_read', mode: 'text', offset: 0, locator: '第1页', page: 1, stage: 'text_read' });
+    await runtime.runs.captureReadResult('one', {
+      path: prepared.files[0].path,
+      locator: '第1页',
+      page: 1,
+      text: '超大正文内容'.repeat(500),
+      cells: [{ sheet: 'S1', ref: 'A1', value: 'v1' }],
+      rows: [{ row: 1, cells: ['a', 'b'] }],
+      matches: [{ page: 1, snippet: 'hit' }],
+      headerCells: [{ sheet: 'S1', ref: 'A1', value: 'h1' }],
+    }, { receiptId: receipt.id });
+    runtime.checklistsForRun = async () => ({ checklists: [], warnings: [] });
+    const slimRes = await runtime.route(new Request('http://native/api/audit-desktop/data?action=session&session=one'));
+    assert.equal(slimRes.status, 200);
+    const slimBody = await slimRes.json();
+    const slimRead = slimBody.run.reads.find(r => r.id === receipt.id);
+    assert.ok(slimRead, 'Slim projection retains read summary entry');
+    assert.equal(slimRead.path, prepared.files[0].path);
+    assert.equal(slimRead.page, 1);
+    assert.equal(slimRead.locator, '第1页');
+    assert.equal(slimRead.stage, 'text_read');
+    assert.equal('text' in slimRead, false, 'Slim projection strips reads[].text');
+    assert.equal('cells' in slimRead, false, 'Slim projection strips reads[].cells');
+    assert.equal('rows' in slimRead, false, 'Slim projection strips reads[].rows');
+    assert.equal('matches' in slimRead, false, 'Slim projection strips reads[].matches');
+    assert.equal('headerCells' in slimRead, false, 'Slim projection strips reads[].headerCells');
+    assert.equal(slimBody.run.referenceSnapshot.digest, runObj.referenceSnapshot.digest);
+    assert.equal(slimBody.run.referenceSnapshot.policyCount, runObj.referenceSnapshot.policies.length);
+    assert.equal(slimBody.run.referenceSnapshot.classificationCount, runObj.referenceSnapshot.classifications.length);
+    assert.equal('policies' in slimBody.run.referenceSnapshot, false, 'Slim projection omits referenceSnapshot.policies');
+    assert.equal('classifications' in slimBody.run.referenceSnapshot, false, 'Slim projection omits referenceSnapshot.classifications');
+
+    const fullRes = await runtime.route(new Request('http://native/api/audit-desktop/data?action=session&session=one&full=1'));
+    assert.equal(fullRes.status, 200);
+    const fullBody = await fullRes.json();
+    const fullRead = fullBody.run.reads.find(r => r.id === receipt.id);
+    assert.ok(fullRead.text.startsWith('超大正文内容'), 'full=1 preserves reads[].text');
+    assert.equal(fullBody.run.referenceSnapshot.policies.length, runObj.referenceSnapshot.policies.length);
+  });
+  await check('import-library validates workspace boundaries rejects traversal/symlinks and imports locally on disk', async () => {
+    const libRoot = join(root, 'personal-library');
+    await mkdir(join(libRoot, '2026竣工资料'), { recursive: true });
+    await mkdir(join(libRoot, '.trash'), { recursive: true });
+    const outsideSecret = join(root, 'outside-secret.txt');
+    await writeFile(outsideSecret, 'forbidden');
+    await writeFile(join(libRoot, '.trash', 'deleted.zip'), 'trash');
+    await symlink(outsideSecret, join(libRoot, '2026竣工资料', 'escape-link.txt'));
+    const book = new JSZip(), cell = (ref, value) => `<c r="${ref}" t="inlineStr"><is><t>${value}</t></is></c>`;
+    book.file('xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="事项" r:id="r1"/></sheets></workbook>');
+    book.file('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>');
+    book.file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1">' + cell('A1', '审计事项') + cell('B1', '核查要求') + '</row><row r="2">' + cell('A2', '本地导入核查') + cell('B2', '核对签章') + '</row></sheetData></worksheet>');
+    await writeFile(join(libRoot, '2026竣工资料', '事项库.xlsx'), await book.generateAsync({ type: 'nodebuffer' }));
+    await writeFile(join(libRoot, '2026竣工资料', '大型资料包.zip'), 'synthetic large archive bytes');
+    runtime.config = { libraryRoot: libRoot };
+    const dryRes = await runtime.route(new Request('http://native/api/audit-desktop/data?action=import-library', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ dryRun: true, paths: ['2026竣工资料/事项库.xlsx', '2026竣工资料/大型资料包.zip'] }),
+    }));
+    assert.equal(dryRes.status, 200);
+    const dryBody = await dryRes.json();
+    assert.equal(dryBody.mode, 'local');
+    assert.equal(dryBody.files.length, 2);
+
+    for (const badPath of ['../outside-secret.txt', '/etc/passwd', '.trash/deleted.zip', '2026竣工资料/escape-link.txt']) {
+      const badRes = await runtime.route(new Request('http://native/api/audit-desktop/data?action=import-library', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ dryRun: true, paths: [badPath] }),
+      }));
+      assert.equal(badRes.status, 403, `path must be rejected with 403: ${badPath}`);
+    }
+
+    const launch = await runtime.launches.begin({
+      requestId: 'req-local-lib', title: '本地资料库测试', target: 'new',
+      files: [
+        { name: '事项库.xlsx', bytes: 1, role: 'items', libraryPath: '2026竣工资料/事项库.xlsx' },
+        { name: '大型资料包.zip', bytes: 29, role: 'materials', libraryPath: '2026竣工资料/大型资料包.zip' },
+      ],
+    });
+    const localSession = { header: { cwd: workspace }, snapshotEvents: () => [] };
+    nativeSessions.set(launch.sessionId, localSession);
+    let rev = launch.revision;
+    for (let i = 0; i < launch.files.length; i++) {
+      const impRes = await runtime.route(new Request('http://native/api/audit-desktop/data?action=import-library', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: launch.sessionId, requestId: launch.requestId, revision: rev, fileIndex: i, path: launch.files[i].libraryPath, name: launch.files[i].name, role: launch.files[i].role }),
+      }));
+      assert.equal(impRes.status, 200);
+      const impBody = await impRes.json();
+      assert.ok(impBody.launch.files[i].importedPath, 'Local import records importedPath on launch');
+      rev = impBody.launch.revision;
+    }
+    const recovered = await runtime.launchRecovery();
+    assert.deepEqual(recovered.missingFiles, [], 'Locally imported files are verified present without native upload receipts');
+    const origChecklists = runtime.checklistsForRun;
+    runtime.checklistsForRun = AuditDesktop.prototype.checklistsForRun;
+    runtime.checklistCache = new Map();
+    try {
+      const prep = await runtime.prepareUploads(localSession, { sessionId: launch.sessionId, workspace });
+      assert.equal(prep.files.length, 2, 'prepareUploads exposes both locally imported library files');
+      assert.equal(prep.scope.rows.length, 1, 'Locally imported checklist automatically freezes trusted audit scope');
+    } finally {
+      runtime.checklistsForRun = origChecklists;
+    }
   });
   await check('zero filename matches retain all truncated and unread candidates with explicit pagination', async () => {
     const run = await runtime.runs.read('one'), directory = join(run.inputDirectory, '合成候选');

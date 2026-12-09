@@ -24,7 +24,7 @@ const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
 for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
-for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';","import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';","import { createLibraryPickerModal, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';","import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';","import { createLibraryPickerModal, fetchLibraryFile, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';","import { createConfirmModal } from './confirm-modal.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
   {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
@@ -45,7 +45,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   let result=structuredClone(base),live={running:false,pendingSubmissions:[],awaitingFirstTurn:false},nativeSubscriber;
   let nativeList={phase:'ready',ids:[base.sessionId],byId:{[base.sessionId]:{id:base.sessionId,running:false}},projectionsBySession:{}};
   let auditRows=options.auditRows,selectModelFailures=0,projectFailures=0;
-  let libraryFail=Boolean(options.libraryFail),libraryTree=options.libraryTree??{items:[{name:'2026竣工资料',path:'2026竣工资料',type:'directory',children:[{name:'计量事项库.xlsx',path:'2026竣工资料/计量事项库.xlsx',type:'file',size:128},{name:'尾款数电发票.ofd',path:'2026竣工资料/尾款数电发票.ofd',type:'file',size:256},{name:'竣工结算送审包.tar.gz',path:'2026竣工资料/竣工结算送审包.tar.gz',type:'file',size:512},{name:'现场录像.mp4',path:'2026竣工资料/现场录像.mp4',type:'file',size:64}]}]};
+  let libraryFail=Boolean(options.libraryFail),localLibraryImport=Boolean(options.localLibraryImport),libraryTree=options.libraryTree??{items:[{name:'2026竣工资料',path:'2026竣工资料',type:'directory',children:[{name:'计量事项库.xlsx',path:'2026竣工资料/计量事项库.xlsx',type:'file',size:128},{name:'尾款数电发票.ofd',path:'2026竣工资料/尾款数电发票.ofd',type:'file',size:256},{name:'竣工结算送审包.tar.gz',path:'2026竣工资料/竣工结算送审包.tar.gz',type:'file',size:512},{name:'现场录像.mp4',path:'2026竣工资料/现场录像.mp4',type:'file',size:64}]}]};
   let singleWorkspace=Boolean(options.singleWorkspace),sharedServiceEnabled=Boolean(options.sharedServiceEnabled),sharedBootstrap=options.sharedBootstrap??null,overlayBootstrap=options.overlayBootstrap??null,sharedHtmlError=Boolean(options.sharedHtmlError);
   let deleteError='',holdDelete,listError='',nativeArchivePanelSwitch=false,activePanel='audit-desktop';
   let modelCatalog=options.modelCatalog??{default:{provider:'audit-intranet',model:'qwen36-27b'},groups:[{id:'audit-intranet',name:'内网',models:[{id:'qwen36-27b',name:'qwen36-27b'}]},{id:'volces',name:'火山引擎',models:[{id:'ark-code-latest',name:'ark-code-latest',reasoning:{defaultEffort:'high',efforts:[{id:'high',name:'高'}]}}]}],failures:[]};
@@ -106,7 +106,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     requests.push({action:action||u.pathname,body:body?plain(body):undefined,method:options.method||'GET',url:u.href,headers:options.headers,credentials:options.credentials,bytes:options.body instanceof Uint8Array?Array.from(options.body):undefined});
     const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
     if(u.pathname==='/services/platform/api/instance/restart')return json({ok:true,spawn_url:'/hub/spawn/zhangsan'});
-    const recover=()=>{if(!storage.launch)return null;const launch=plain(storage.launch);launch.sent=storage.accepted.has(launch.requestId);launch.missingFiles=[];if(storage.sessionAvailable!==undefined)launch.sessionAvailable=storage.sessionAvailable;if(!launch.sent)launch.files.forEach((file,index)=>{if(!storage.receipts.has(file.receiptId)){delete file.receiptId;launch.missingFiles.push(index);}});return launch;};
+    const recover=()=>{if(!storage.launch)return null;const launch=plain(storage.launch);launch.sent=storage.accepted.has(launch.requestId);launch.missingFiles=[];if(storage.sessionAvailable!==undefined)launch.sessionAvailable=storage.sessionAvailable;if(!launch.sent)launch.files.forEach((file,index)=>{if(file.importedPath)return;if(!storage.receipts.has(file.receiptId)){delete file.receiptId;launch.missingFiles.push(index);}});return launch;};
     if(action==='launchRecover')return json({launch:recover()});
     if(action==='launchBegin'){
       if(beginFailures-->0)return json({error:{code:'LAUNCH_PENDING',message:'合成准备冲突'}},409);
@@ -148,7 +148,19 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     if((u.pathname.startsWith('/services/platform/apps/audit/api/shared/checklists/')||u.pathname.startsWith('/services/audit/api/shared/checklists/'))&&u.pathname.endsWith('/bytes')){
       return new Response(new Uint8Array([80,75,3,4,1,2,3,4]),{status:200,headers:{'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
     }
-    if(action==='environment')return json({singleWorkspace,sharedServiceEnabled});
+    if(action==='import-library'){
+      if(!localLibraryImport)return json({error:{code:'UNKNOWN_ACTION',message:'未知操作'}},404);
+      if(body?.dryRun){
+        const files=(body.paths||[]).map(p=>({path:p,name:String(p).split('/').pop(),bytes:4096}));
+        return json({ok:true,mode:'local',files});
+      }
+      assert.equal(body.requestId,storage.launch.requestId);assert.equal(body.revision,storage.launch.revision);
+      const importedPath='项目审计专员/审计资料/run-local/'+body.name;
+      storage.launch.files[body.fileIndex]={...storage.launch.files[body.fileIndex],libraryPath:body.path,importedPath,digest:'sha-local-'+body.fileIndex,attachmentId:'library:local-'+body.fileIndex};
+      storage.launch={...storage.launch,...recover(),workspacePath:'C:/synthetic',workspaceId:body.workspaceId,prepared:true,revision:storage.launch.revision+1};
+      return json({ok:true,imported:[{path:importedPath,name:body.name,bytes:4096,role:body.role}],launch:storage.launch});
+    }
+    if(action==='environment')return json({singleWorkspace,sharedServiceEnabled,libraryLocalImport:localLibraryImport});
     if(action==='list')return listError?json({error:{message:listError}},500):json({items:auditRows??[{sessionId:result.sessionId,workspace:result.workspace,projectName:result.project.name,recordCount:1,workpaperCount:1,createdAt:'2026-01-01',updatedAt:'2026-05-01',status:'running'}],warnings:[]});
     if(action==='deleteRun'){
       if(holdDelete)await holdDelete;
@@ -169,8 +181,11 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     throw new Error('Unexpected request '+action);
   }
   function element(type){return {type,className:'',hidden:false,inert:false,ariaHidden:null,textContent:'',parentNode:null,children:[],setAttribute(name,value){if(name==='hidden')this.hidden=value!=='false';else if(name==='aria-hidden')this.ariaHidden=value;else this[name]=value;},appendChild(child){child.remove();this.children.push(child);child.parentNode=this;return child;},append(...nodes){for(const node of nodes)this.appendChild(node);},remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;},click(){if(type==='a')downloads.push(this.download);if(type==='input')requests.push({action:'nativeFileDialog'});}};}
-  const document={createElement:element,head:{append(){}},body:element('body')};
+  const docEvents=new Map();
+  const document={createElement:element,head:{append(){}},body:element('body'),hidden:false,addEventListener:(name,fn)=>docEvents.set(name,fn),removeEventListener:name=>docEvents.delete(name)};
   const location={hash:'',pathname:options.pathname||'',href:'http://synthetic'+(options.pathname||'/')};const window={__ModuleLoader__:{load:value=>{captured=value;}},location,confirm:()=>confirm,history:{replaceState(_state,_title,url){location.hash=String(url).slice(String(url).indexOf('#'));}},addEventListener:(name,fn)=>windowEvents.set(name,fn),removeEventListener:name=>windowEvents.delete(name)};
+  class Chrome109URLSearchParams extends URLSearchParams { get size() { return undefined; } }
+  const ParamsCtor = options.chrome109Params ? Chrome109URLSearchParams : URLSearchParams;
   class TestURL extends URL{static createObjectURL(){return 'blob:synthetic';}static revokeObjectURL(){}}
   async function mountWord(_container,options){let dirty=false;const editor={destroyed:false,options,get dirty(){return dirty;},change(){dirty=true;options.onDirty(true);},async save(){await options.onSave(new Uint8Array([80,75,9,9]));dirty=false;options.onDirty(false);},destroy(){this.destroyed=true;}};editors.push(editor);return editor;}
   function createEvidencePreview(R,{ctx,Modal,fileName}){
@@ -186,7 +201,7 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
   const resolvedLibraryPicker=typeof libraryPickerModule!=='undefined'?libraryPickerModule:await import('../src/client/library-picker.js');
   const resolvedConfirmModal=typeof confirmModalModule!=='undefined'?confirmModalModule:await import('../src/client/confirm-modal.js');
   const referencePanelCapture={deps:null,props:null};
-  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createConfirmModal:resolvedConfirmModal.createConfirmModal,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:(_R,deps)=>{referencePanelCapture.deps=deps;return props=>{referencePanelCapture.props=props;return React.createElement('p',{},'参考库模块独立测试');};},__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,...resolvedLibraryPicker,File:typeof File==='function'?File:undefined,fetch:fetchStub,URL:TestURL,URLSearchParams,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
+  vm.runInNewContext(source,{window,document,location,React,mountWord,registerAuditEntry,auditExecutionState,buildAuditNavigation,createAuditSidebar,createAuditProcess,createAuditTaskDelete,createConfirmModal:resolvedConfirmModal.createConfirmModal,createAuditTaskActions,workspaceDisplayTitle,createEvidencePreview,EVIDENCE_PREVIEW_INJECT,createPortal,createReferencePanel:(_R,deps)=>{referencePanelCapture.deps=deps;return props=>{referencePanelCapture.props=props;return React.createElement('p',{},'参考库模块独立测试');};},__AUDIT_WORD_CSS__:'',...stateModule,...errorModule,...resolvedUrls,...resolvedLibraryPicker,File:typeof File==='function'?File:undefined,fetch:fetchStub,URL:TestURL,URLSearchParams:ParamsCtor,structuredClone,AbortController,Uint8Array,crypto:{randomUUID},setTimeout:(fn,ms)=>ms>=10000?0:setTimeout(fn,ms),clearTimeout,setInterval:fn=>(intervals.add(fn),fn),clearInterval:fn=>intervals.delete(fn),queueMicrotask,console});
   context.sessions.binding=id=>nativeBindings.get(id);
   const plugin=captured.factory(name=>{
     if(name==='react')return React;
@@ -211,6 +226,8 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     failModelSelection(){selectModelFailures++;},
     failProjectCreation(){projectFailures++;},
     selectNativePanel(active){auditVisible=active;},
+    setDocumentHidden(hidden){document.hidden=hidden;docEvents.get('visibilitychange')?.();},
+    intervalCount:()=>intervals.size,
     workspaceSnapshot,nativeBindings,
     historyActions(){tree();return {...navigationProps,hooks:{audit:{getSnapshot:()=>{tree();return navigationProps.useAudit(value=>value);}}}};},
     async setAuditRows(value){auditRows=value;for(const fn of intervals)fn();await settle();},
@@ -1149,6 +1166,82 @@ if(!selectedCheck||selectedCheck==='shared mode falls back to Mode B /services/a
     assert.ok(!rendered.includes('Unexpected token'),'HTML 门户响应绝不能暴露 JSON SyntaxError');
     checks++;console.log('PASS shared mode sanitizes HTML portal error responses without leaking <!DOCTYPE html>');
   }finally{hHtmlErr.cleanup();}
+}
+if(!selectedCheck||selectedCheck==='chrome 109 without URLSearchParams.prototype.size preserves deep links and clears hash cleanly'){
+  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{chrome109Params:true});
+  try{
+    await h.open();
+    assert.equal(h.route(),'#audit-desktop?session='+encodeURIComponent(base.sessionId),'Chrome 109 route.toString() writes session query cleanly without .size');
+    await h.click('审计历史');
+    assert.equal(h.route(),'#audit-desktop','Clearing the only query param removes trailing ? cleanly without .size');
+    await h.open();
+    h.setRoute(h.route()+'&source=review');
+    h.button('删除任务').props.onClick();await h.settle();
+    await deleteButton(deleteDialog(h),'删除审计任务').props.onClick();await h.settle();
+    assert.equal(h.route(),'#audit-desktop?source=review','Chrome 109 deletion keeps unrelated query params');
+    checks++;console.log('PASS chrome 109 without URLSearchParams.prototype.size preserves deep links and clears hash cleanly');
+  }finally{h.cleanup();}
+}
+if(!selectedCheck||selectedCheck==='background polling pauses when panel closes or tab hides and enforces in-flight mutex'){
+  const h=await harness();
+  try{
+    assert.equal(h.intervalCount(),1,'Active visible audit panel arms 6s poll interval');
+    h.selectNativePanel(false);await h.settle();
+    assert.equal(h.intervalCount(),0,'Closing/leaving audit panel pauses 6s poll interval');
+    const reqsWhileClosed=h.requests.length;
+    await h.poll();
+    assert.equal(h.requests.length,reqsWhileClosed,'No polling requests fire while audit panel is inactive');
+    h.selectNativePanel(true);await h.settle();
+    assert.equal(h.intervalCount(),1,'Reopening audit panel immediately resumes polling');
+    assert.ok(h.requests.length>reqsWhileClosed,'Reopening triggers an immediate refresh cycle');
+
+    h.setDocumentHidden(true);await h.settle();
+    assert.equal(h.intervalCount(),0,'document.hidden === true pauses 6s poll interval');
+    const reqsWhileHidden=h.requests.length;
+    await h.poll();
+    assert.equal(h.requests.length,reqsWhileHidden,'No polling requests fire while tab is hidden');
+    h.setDocumentHidden(false);await h.settle();
+    assert.equal(h.intervalCount(),1,'Returning to visible tab resumes 6s poll interval');
+    assert.ok(h.requests.length>reqsWhileHidden,'Returning to visible tab triggers immediate refresh');
+
+    await h.open();
+    let release;
+    h.set({holdGet:new Promise(resolve=>{release=resolve;})});
+    const listCountBefore=h.requests.filter(r=>r.action==='list').length;
+    const firstPoll=h.poll();
+    await sleep(5);
+    await h.poll();
+    assert.equal(h.requests.filter(r=>r.action==='list').length,listCountBefore+1,'In-flight pollingRef mutex prevents overlapping poll cycles');
+    release();
+    await firstPoll;
+    await h.settle();
+    await h.poll();
+    assert.equal(h.requests.filter(r=>r.action==='list').length,listCountBefore+2,'Polling resumes normally once prior cycle settles');
+    checks++;console.log('PASS background polling pauses when panel closes or tab hides and enforces in-flight mutex');
+  }finally{h.cleanup();}
+}
+if(!selectedCheck||selectedCheck==='container-local library import stages and imports without browser ArrayBuffer download'){
+  const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',singleWorkspace:true,localLibraryImport:true});
+  try{
+    await h.click('审计事项库，从个人资料库选择');
+    await h.click('2026竣工资料');
+    await h.click('计量事项库.xlsx');
+    await h.click('确认选择');
+    await h.click('送审资料包，从个人资料库选择');
+    await h.click('2026竣工资料');
+    await h.click('竣工结算送审包.tar.gz');
+    await h.click('确认选择');
+    assert.equal(h.requests.filter(r=>String(r.url||'').includes('/api/dsh-web-library/download')).length,0,'Local import must never download large files into browser RAM');
+    await h.click('开始智能取证核查');
+    assert.equal(h.requests.filter(r=>String(r.url||'').includes('/api/dsh-web-library/download')).length,0,'Start flow must not download library files to browser RAM');
+    assert.equal(h.requests.filter(r=>r.action==='nativeUpload').length,0,'Locally imported library files bypass HTTP multipart upload');
+    const localImports=h.requests.filter(r=>r.action==='import-library'&&!r.body?.dryRun);
+    assert.equal(localImports.length,2,'Host receives direct container-local import-library for checklist + materials');
+    const prompt=h.requests.find(r=>r.action==='nativePrompt');
+    assert.ok(prompt,'Audit prompt still queues after local import');
+    assert.equal(prompt.body.content.filter(b=>b.type==='file').length,0,'Locally imported files do not send fake receiptId blocks');
+    checks++;console.log('PASS container-local library import stages and imports without browser ArrayBuffer download');
+  }finally{h.cleanup();}
 }
 assert.ok(checks>0,'At least one requested behavior check must execute.');
 console.log(`client-check: ${checks} passed (VM handlers; not DOM/native E2E)`);

@@ -10,7 +10,7 @@ import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection';
 import { homedir } from 'node:os';
 import { join, basename, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, stat, realpath, readdir } from 'node:fs/promises';
+import { mkdir, stat, lstat, realpath, readdir } from 'node:fs/promises';
 import { AuditService, normalizeRegistrationItems, qualityWarnings } from './core/service.js';
 import { References } from './core/references.js';
 import { SharedAssetsClient } from './core/shared-client.js';
@@ -29,6 +29,8 @@ export interface Config {
     runtimeRoot?: string;
     /** Project root scanned once at startup to restore runs whose index was lost. */
     workspaceRoot?: string;
+    /** Optional personal library root override for container-local file import. */
+    libraryRoot?: string;
 }
 declare module '@deepseek-ai/cordis' {
     interface Context {
@@ -57,6 +59,61 @@ export class AuditDesktop extends Service {
         } catch {
             return null;
         }
+    }
+    private async resolveLibraryRoot(): Promise<string | null> {
+        const explicit = (this.config?.libraryRoot || process.env.DSH_LIBRARY_ROOT || '').trim();
+        if (explicit) {
+            try {
+                const info = await stat(explicit);
+                return info.isDirectory() ? await realpath(explicit) : null;
+            } catch {
+                return null;
+            }
+        }
+        return this.singleContainerWorkspace();
+    }
+    private async resolveLibraryFile(libraryRoot: string, rawPath: unknown): Promise<{ fullPath: string; relPath: string; name: string; bytes: number }> {
+        const raw = text(rawPath, '资料库文件路径', true, 2000);
+        if (raw.includes('\0') || /[\x00-\x1f\x7f]/.test(raw)) {
+            throw new AuditError('INVALID_PATH', '资料库路径包含非法控制字符', 400);
+        }
+        if (raw.startsWith('/') || raw.startsWith('\\') || /^[A-Za-z]:/.test(raw)) {
+            throw new AuditError('INVALID_PATH', '个人资料库仅接受工作空间内的相对路径', 403);
+        }
+        const normalized = raw.replace(/\\/g, '/').replace(/\/+$/, '');
+        const segments = normalized.split('/').filter(Boolean);
+        const hiddenSegments = new Set(['.trash', '.Trash', '回收站', '__MACOSX', '.ipynb_checkpoints', 'node_modules', '__pycache__', '资料库引用']);
+        if (!segments.length) throw new AuditError('INVALID_PATH', '资料库文件路径不能为空', 400);
+        for (const seg of segments) {
+            if (seg === '.' || seg === '..' || seg.startsWith('.') || hiddenSegments.has(seg)) {
+                throw new AuditError('INVALID_PATH', '禁止访问隐藏、回收站或越界路径', 403);
+            }
+        }
+        const realRoot = await realpath(libraryRoot);
+        const candidate = inside(realRoot, segments.join('/'));
+        let probe = realRoot;
+        for (const seg of segments) {
+            probe = join(probe, seg);
+            let entry;
+            try { entry = await lstat(probe); }
+            catch (error) {
+                if (isMissing(error)) throw new AuditError('NOT_FOUND', `个人资料库中未找到文件：${normalized}`, 404);
+                throw error;
+            }
+            if (entry.isSymbolicLink()) {
+                throw new AuditError('INVALID_PATH', '禁止通过符号链接访问资料库外部路径', 403);
+            }
+        }
+        const fullPath = await realpath(candidate);
+        inside(realRoot, fullPath);
+        const info = await stat(fullPath);
+        if (!info.isFile()) throw new AuditError('UPLOAD_NOT_FILE', '只能导入个人资料库中的具体文件', 400);
+        return {
+            fullPath,
+            relPath: relative(realRoot, fullPath).replace(/\\/g, '/'),
+            name: basename(fullPath),
+            bytes: info.size,
+        };
     }
     protected async [Service.init](): Promise<void> {
         const assetRoot = fileURLToPath(new URL('../assets/', import.meta.url));
@@ -91,6 +148,16 @@ export class AuditDesktop extends Service {
         this.service = new AuditService(root, this.refs, this.runs);
         this.registerRunLifecycle();
         this.reader = new DocumentReader(runtimePaths(runtime, fallbackOfd));
+        void this.reader.sweepStaleTemporaryDirs(allWorkspaces).then(({ removed, errors }) => {
+            if (removed.length) {
+                this.ctx.logger.info(`启动清理过期临时页图目录 ${removed.length} 个`);
+            }
+            for (const err of errors) {
+                this.ctx.logger.warn(`启动清理临时目录跳过异常：${err}`);
+            }
+        }).catch(error => {
+            this.ctx.logger.warn(`启动清理过期临时目录失败：${error instanceof Error ? error.message : String(error)}`);
+        });
         this.exporter = new WordExporter(join(assetRoot, 'templates'), this.service);
         const connection = this.ctx.get('connection') as HostConnectionHandle | undefined;
         if (!connection?.fetch?.register)
@@ -169,17 +236,29 @@ export class AuditDesktop extends Service {
         }
         for (const path of mentions)
             await addSource(path, basename(path), false);
-        const files = [],trustedItemPaths:string[]=[];
+        const files = [],trustedItemPaths:string[]=[],seenInputPaths=new Set<string>();
         const launch=await this.launches.forSession(ctx.sessionId);
         const pageLibrary=launch?.files.find(file=>file.role==='items');
+        const launchImportedPaths=new Set((launch?.files??[]).map(file=>file.importedPath).filter((p):p is string=>Boolean(p)));
         for (const { source, originalName, image, identity } of sources.values()) {
             const role = /\.(xlsx?|csv)$/i.test(originalName) ? 'items' : 'materials';
             const input = await this.runs.importFile(ctx, source, originalName, role);
             const { sourcePaths: _sourcePaths, ...snapshot } = input;
+            seenInputPaths.add(input.path);
             files.push({ ...snapshot, kind: image ? 'image' : 'file', note: image ? '本轮DSH规范化图片快照' : '本轮字节不变的原始文件快照' });
             if(pageLibrary?.attachmentId===identity)trustedItemPaths.push(input.path);
         }
         const run=await this.runs.read(ctx.sessionId);
+        for (const input of run.inputs) {
+            if (seenInputPaths.has(input.path) || !launchImportedPaths.has(input.path)) continue;
+            await this.runs.snapshotPath(ctx.sessionId, input.path);
+            const { sourcePaths: _sourcePaths, ...snapshot } = input;
+            seenInputPaths.add(input.path);
+            files.push({ ...snapshot, kind: 'file', note: '本轮字节不变的原始文件快照' });
+            if (pageLibrary && (pageLibrary.importedPath === input.path || pageLibrary.attachmentId === 'library:' + input.id)) {
+                trustedItemPaths.push(input.path);
+            }
+        }
         let originalItems = await this.checklistsForRun(run);
         const prior=await this.service.get(ctx.sessionId).catch(error=>{if(error instanceof AuditError&&error.code==='NOT_FOUND')return null;throw error;});
         if(!run.scope&&!prior){
@@ -365,12 +444,19 @@ export class AuditDesktop extends Service {
         // native receipt checks retain Agent scope without requiring its preset to inject fileUploads.
         return agent?.ctx.get('fileUploads')?.resolve(agent,receiptId as never);
     }
+    private async verifyLaunchImported(sessionId: string, importedPath: string): Promise<boolean> {
+        try {
+            return Boolean(await this.runs?.snapshotPath(sessionId, importedPath));
+        } catch {
+            return false;
+        }
+    }
     private async launchRecovery():Promise<(Launch&{missingFiles:number[];sessionAvailable?:boolean})|null> {
         const launch=await this.launches.read();if(!launch)return null;
         const events=await this.launchEvents(launch.sessionId);
         // Before preparation no Session is expected; only a lost prepared Session is news.
         const state=launch.prepared?await this.sessionState(launch.sessionId):'unknown';
-        const recovered=await recoverLaunch(launch,{events,resolveReceipt:receiptId=>this.resolveLaunchReceipt(launch.sessionId,receiptId)});
+        const recovered=await recoverLaunch(launch,{events,resolveReceipt:receiptId=>this.resolveLaunchReceipt(launch.sessionId,receiptId),verifyImported:file=>file.importedPath?this.verifyLaunchImported(launch.sessionId,file.importedPath):false});
         return {...recovered, ...(state==='unknown'?{}:{sessionAvailable:state==='present'})};
     }
     /**
@@ -490,7 +576,7 @@ export class AuditDesktop extends Service {
             const run = await this.ensureRun(ctx); local = await this.sourceSnapshot(ctx, path);
             request.path = local;
             const original = await existingInside(run.workspace, local);
-            const defaultName = basename(original, extname(original)).replace(/^[a-f0-9]{16,64}_/, '');
+            const defaultName = basename(original).replace(/\.(?:tar\.gz|tgz|zip|rar|7z)$/i, '').replace(/^[a-f0-9]{16,64}_/, '') || basename(original, extname(original)).replace(/^[a-f0-9]{16,64}_/, '');
             const destination = directory ? inside(run.inputDirectory, resolve(run.workspace, directory)) : join(run.inputDirectory, '解压', safeName(defaultName) + '-' + hash(local).slice(0, 12));
             request.directory = relative(run.workspace, destination);
             const previous = (await this.runs.read(ctx.sessionId)).errors.filter(error => !error.resolved && error.operation === 'audit_unpack');
@@ -579,9 +665,11 @@ export class AuditDesktop extends Service {
             if (request.method === 'GET') {
                 if (url.searchParams.get('action') === 'environment') {
                     const containerWs = await this.singleContainerWorkspace();
+                    const libRoot = await this.resolveLibraryRoot();
                     return json({
                         singleWorkspace: Boolean(containerWs),
                         sharedServiceEnabled: Boolean(this.shared?.enabled),
+                        libraryLocalImport: Boolean(libRoot),
                     });
                 }
                 if(url.searchParams.get('action')==='launchRecover')return json({launch:await this.launchRecovery()});
@@ -618,7 +706,8 @@ export class AuditDesktop extends Service {
                         }
                         const result = await this.service.get(sid).catch(error => { if (error instanceof AuditError && error.code === 'NOT_FOUND') return null; throw error; });
                         const originalItems = await this.checklistsForRun(run, result?.items || [], request.signal);
-                        return json({ run, checklists: originalItems.checklists, checklistWarnings: originalItems.warnings });
+                        const full = url.searchParams.get('full') === '1';
+                        return json({ run: full ? run : projectSlimRun(run), checklists: originalItems.checklists, checklistWarnings: originalItems.warnings });
                     }
                     catch (e) { if (e instanceof AuditError && e.code === 'RUN_NOT_FOUND') return json({ run: null }); throw e; }
                 }
@@ -638,7 +727,86 @@ export class AuditDesktop extends Service {
                 throw new AuditError('UNKNOWN_ACTION', '未知读取操作');
             }
             const v = object(await request.json());
-            const action = text(v.action, 'action', true);
+            const action = text(v.action ?? url.searchParams.get('action'), 'action', true);
+            if (action === 'import-library') {
+                const libraryRoot = await this.resolveLibraryRoot();
+                if (!libraryRoot) {
+                    throw new AuditError('LIBRARY_UNAVAILABLE', '当前环境未启用个人资料库本地目录，请改用浏览器上传。', 404);
+                }
+                if (v.dryRun === true || (!v.sessionId && !v.requestId && Array.isArray(v.paths))) {
+                    const rawPaths = Array.isArray(v.paths) ? array(v.paths, '资料库文件列表', 100) : [v.path];
+                    if (!rawPaths.length) throw new AuditError('INVALID_INPUT', '请至少选择一个个人资料库文件');
+                    const validated = [];
+                    for (const rawPath of rawPaths) {
+                        const resolved = await this.resolveLibraryFile(libraryRoot, rawPath);
+                        validated.push({ path: resolved.relPath, name: resolved.name, bytes: resolved.bytes });
+                    }
+                    return json({ ok: true, mode: 'local', files: validated });
+                }
+                if (v.requestId !== undefined) {
+                    const launch = await this.launches.read();
+                    if (!launch || launch.requestId !== v.requestId) {
+                        throw new AuditError('LAUNCH_NOT_FOUND', '待继续任务已变更', 404);
+                    }
+                    const ctx = await this.nativeContext(launch.sessionId, request.signal);
+                    const run = await this.ensureRun(ctx, launch.title);
+                    const files = structuredClone(launch.files);
+                    const index = int(v.fileIndex, 0, files.length - 1);
+                    const resolved = await this.resolveLibraryFile(libraryRoot, v.path ?? files[index]!.libraryPath);
+                    const displayName = v.name !== undefined ? text(v.name, '文件名', true, 500) : resolved.name;
+                    const role = files[index]!.role;
+                    const imported = await this.runs.importFile(ctx, resolved.fullPath, displayName, role);
+                    files[index]!.libraryPath = resolved.relPath;
+                    files[index]!.importedPath = imported.path;
+                    files[index]!.digest = imported.digest;
+                    files[index]!.bytes = imported.bytes;
+                    files[index]!.attachmentId = 'library:' + imported.id;
+                    await this.ctx.get('sessionPersistence')?.flush();
+                    const recovery = await recoverLaunch(
+                        { ...launch, files },
+                        {
+                            events: await this.launchEvents(launch.sessionId),
+                            resolveReceipt: id => this.resolveLaunchReceipt(launch.sessionId, id),
+                            verifyImported: file => file.importedPath ? this.verifyLaunchImported(launch.sessionId, file.importedPath) : false,
+                        },
+                    );
+                    const saved = await this.launches.update(
+                        launch.requestId,
+                        int(v.revision, 0, Number.MAX_SAFE_INTEGER),
+                        {
+                            files: recovery.files,
+                            sent: recovery.sent,
+                            prepared: Boolean(run),
+                            workspaceId: text(v.workspaceId ?? launch.workspaceId, 'workspaceId', false, 300),
+                            workspacePath: ctx.workspace,
+                        },
+                    );
+                    const { sourcePaths: _sourcePaths, ...snapshot } = imported;
+                    return json({ ok: true, imported: [snapshot], launch: { ...saved, missingFiles: recovery.missingFiles } });
+                }
+                const targetSession = text(v.sessionId ?? v.session, 'sessionId', true);
+                const ctx = await this.nativeContext(targetSession, request.signal);
+                await this.ensureRun(ctx);
+                const rawEntries = Array.isArray(v.files)
+                    ? array(v.files, '资料库文件列表', 100)
+                    : Array.isArray(v.paths)
+                        ? array(v.paths, '资料库文件路径列表', 100).map(p => ({ path: p }))
+                        : [{ path: v.path, name: v.name, role: v.role }];
+                if (!rawEntries.length) throw new AuditError('INVALID_INPUT', '请至少选择一个个人资料库文件');
+                const importedList = [];
+                for (const rawEntry of rawEntries) {
+                    const entry = object(rawEntry, '资料库文件');
+                    const resolved = await this.resolveLibraryFile(libraryRoot, entry.path);
+                    const displayName = entry.name !== undefined ? text(entry.name, '文件名', true, 500) : resolved.name;
+                    const role = entry.role !== undefined
+                        ? text(entry.role, '资料类型', false, 64)
+                        : (/\.(xlsx?|csv)$/i.test(displayName) ? 'items' : 'materials');
+                    const imported = await this.runs.importFile(ctx, resolved.fullPath, displayName, role);
+                    const { sourcePaths: _sourcePaths, ...snapshot } = imported;
+                    importedList.push(snapshot);
+                }
+                return json({ ok: true, imported: importedList });
+            }
             if (action === 'seedDemo') return json(await this.seedDemoProject());
             if (action === 'deleteRun') return json(await this.deleteRun(text(v.sessionId, 'sessionId', true), text(v.createdAt, 'createdAt', true)));
             if(action==='launchBegin') {
@@ -664,7 +832,7 @@ export class AuditDesktop extends Service {
                 }
                 // Flush the native log before persisting acknowledgement of its admission.
                 await this.ctx.get('sessionPersistence')?.flush();
-                const recovery=await recoverLaunch({...launch,files},{events:await this.launchEvents(launch.sessionId),resolveReceipt:id=>this.resolveLaunchReceipt(launch.sessionId,id)});
+                const recovery=await recoverLaunch({...launch,files},{events:await this.launchEvents(launch.sessionId),resolveReceipt:id=>this.resolveLaunchReceipt(launch.sessionId,id),verifyImported:file=>file.importedPath?this.verifyLaunchImported(launch.sessionId,file.importedPath):false});
                 const saved=await this.launches.update(launch.requestId,int(v.revision,0,Number.MAX_SAFE_INTEGER),{files:recovery.files,sent:recovery.sent,prepared:Boolean(run),workspaceId:text(v.workspaceId??launch.workspaceId,'workspaceId',false,300),workspacePath:ctx.workspace,...(v.model===undefined?{}:{model:v.model as Launch['model']})});
                 return json({launch:{...saved,missingFiles:recovery.missingFiles}});
             }
@@ -801,6 +969,36 @@ function referenceKind(value: unknown): 'policy' | 'classification' {
 function numericParam(value: string | null, fallback: number, max: number, min = 0): number {
     return value === null ? fallback : int(Number(value), fallback, max, min);
 }
+/** Slim UI projection for polling `action=session`: strip giant read payloads & full reference arrays. */
+export const projectSlimRun = (run: Run): Record<string, unknown> => {
+    const slimReads = run.reads.map(read => {
+        const {
+            text: _text,
+            cells: _cells,
+            rows: _rows,
+            matches: _matches,
+            headerCells: _headerCells,
+            emptyTextPages: _emptyTextPages,
+            recoveryCandidates: _recoveryCandidates,
+            ...summary
+        } = read as Record<string, unknown>;
+        return summary;
+    });
+    const slimSnapshot = run.referenceSnapshot
+        ? {
+            digest: run.referenceSnapshot.digest,
+            policyCount: Array.isArray(run.referenceSnapshot.policies) ? run.referenceSnapshot.policies.length : 0,
+            classificationCount: Array.isArray(run.referenceSnapshot.classifications) ? run.referenceSnapshot.classifications.length : 0,
+            ...(run.referenceSnapshot.status ? { status: run.referenceSnapshot.status } : {}),
+        }
+        : undefined;
+    const { referenceSnapshot: _fullSnapshot, ...rest } = run;
+    return {
+        ...rest,
+        reads: slimReads,
+        ...(slimSnapshot ? { referenceSnapshot: slimSnapshot } : {}),
+    };
+};
 function json(value: unknown, status = 200): Response { return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } }); }
 export const name = 'audit-desktop';
 export const inject = AuditDesktop.inject;

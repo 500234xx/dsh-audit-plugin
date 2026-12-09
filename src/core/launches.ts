@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { atomicJson, AuditError, isMissing, jsonFile, KeyedWrites, object, text, int, array, hash, removeJsonFile } from './util.js';
 
-export interface LaunchFile { name:string; bytes:number; role:'items'|'materials'; receiptId?:string; attachmentId?:string; }
+export interface LaunchFile { name:string; bytes:number; role:'items'|'materials'; receiptId?:string; attachmentId?:string; libraryPath?:string; importedPath?:string; digest?:string; }
 export interface LaunchModel { provider:string; model:string; reasoningEffort?:string; }
 function launchModel(value:unknown):LaunchModel{
     const v=object(value),selection:LaunchModel={provider:text(v.provider,'模型提供方',true,300),model:text(v.model,'模型名称',true,300)};
@@ -31,7 +31,7 @@ export class LaunchStore {
     async begin(input:unknown):Promise<Launch>{return this.writes.run('pending',async()=>{
         const v=object(input),requestId=text(v.requestId,'requestId',true,200),current=await this.read();
         if(current&&!current.sent){if(current.requestId===requestId)return current;throw new AuditError('LAUNCH_PENDING','已有待继续的任务，请先恢复原任务',409);}
-        const files=array(v.files,'附件',100).map(entry=>{const f=object(entry);if(f.role!=='items'&&f.role!=='materials')throw new AuditError('INVALID_INPUT','附件用途无效');return {name:text(f.name,'附件名',true,500),bytes:int(f.bytes,0,Number.MAX_SAFE_INTEGER),role:f.role} as LaunchFile;});
+        const files=array(v.files,'附件',100).map(entry=>{const f=object(entry);if(f.role!=='items'&&f.role!=='materials')throw new AuditError('INVALID_INPUT','附件用途无效');const libraryPath=f.libraryPath===undefined?undefined:text(f.libraryPath,'资料库路径',true,2000);return {name:text(f.name,'附件名',true,500),bytes:int(f.bytes,0,Number.MAX_SAFE_INTEGER),role:f.role,...(libraryPath?{libraryPath}:{}) } as LaunchFile;});
         if(files.filter(f=>f.role==='items').length!==1||!files.some(f=>f.role==='materials'))throw new AuditError('INVALID_INPUT','请选择一个事项库及资料包');
         const launch:Launch={version:1,revision:1,requestId,sessionId:'session-'+randomUUID(),title:text(v.title,'项目名称',true,500),target:text(v.target,'项目选择',true,300),files,prepared:false,sent:false};
         if(v.workspacePath)launch.workspacePath=text(v.workspacePath,'工作区路径',true);
@@ -53,7 +53,7 @@ export class LaunchStore {
     async revise(requestId:string,revision:number,input:unknown):Promise<Launch>{return this.writes.run('pending',async()=>{
         const current=await this.read();
         if(!current||current.requestId!==requestId||current.revision!==revision)throw new AuditError('LAUNCH_CONFLICT','待继续任务已更新，请重新读取',409);
-        if(current.workspacePath||current.workspaceId||current.prepared||current.sent||current.files.some(file=>file.receiptId||file.attachmentId))throw new AuditError('LAUNCH_BOUND','本次任务已绑定工作区或附件，请继续原任务；更换项目请另起任务',409);
+        if(current.workspacePath||current.workspaceId||current.prepared||current.sent||current.files.some(file=>file.receiptId||file.attachmentId||file.importedPath))throw new AuditError('LAUNCH_BOUND','本次任务已绑定工作区或附件，请继续原任务；更换项目请另起任务',409);
         const v=object(input),target=text(v.target,'项目选择',true,300);
         const next:Launch={...current,title:text(v.title,'项目名称',true,500),target,model:launchModel(v.model),revision:current.revision+1};
         if(target!=='new')next.workspacePath=text(v.workspacePath,'工作区路径',true);
@@ -82,10 +82,16 @@ export function requestWasAccepted(requestId:string,events:readonly unknown[]):b
         return event.type==='user/message'?matches(event.data):event.type==='agent/inbox/spliced'&&Array.isArray(event.data?.inserted)&&event.data.inserted.some(matches);
     });
 }
-export async function recoverLaunch(launch:Launch,facts:{events:readonly unknown[];resolveReceipt:(receiptId:string)=>unknown|Promise<unknown>}):Promise<Launch&{missingFiles:number[]}>{
+export async function recoverLaunch(launch:Launch,facts:{events:readonly unknown[];resolveReceipt:(receiptId:string)=>unknown|Promise<unknown>;verifyImported?:(file:LaunchFile)=>boolean|Promise<boolean>}):Promise<Launch&{missingFiles:number[]}>{
     const sent=requestWasAccepted(launch.requestId,facts.events),files=structuredClone(launch.files),missingFiles:number[]=[];
     if(!sent)for(let index=0;index<files.length;index++){
-        const file=files[index]!;let ref:unknown;
+        const file=files[index]!;
+        if(file.importedPath){
+            const ok=facts.verifyImported?await facts.verifyImported(file):true;
+            if(!ok){delete file.importedPath;delete file.digest;delete file.attachmentId;missingFiles.push(index);}
+            continue;
+        }
+        let ref:unknown;
         if(file.receiptId)ref=await facts.resolveReceipt(file.receiptId);
         if(!ref){delete file.receiptId;missingFiles.push(index);}
     }

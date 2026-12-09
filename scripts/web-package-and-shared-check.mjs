@@ -18,7 +18,7 @@ const { References } = await import('../lib/core/references.js');
 const { SharedAssetsClient } = await import('../lib/core/shared-client.js');
 const { runtimePaths } = await import('../lib/io/process.js');
 const { DocumentReader } = await import('../lib/io/reader.js');
-const { ocrPageViaOpenGateway } = await import('../lib/io/open-ocr.js');
+const { ocrPageViaOpenGateway, buildOpenGatewayAuthHeaders } = await import('../lib/io/open-ocr.js');
 const { default: JSZip } = await import('jszip');
 
 const scratch = await mkdtemp(join(tmpdir(), 'audit-web-check-'));
@@ -214,10 +214,12 @@ try {
       });
 
       let gatewayHits = [];
+      let gatewayAuthHeaders = [];
       let convertPayloads = [];
       let ocrStatusMode = 200;
       const openGatewayServer = createServer(async (req, res) => {
         gatewayHits.push(req.url);
+        gatewayAuthHeaders.push(String(req.headers.authorization || ''));
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const rawBody = Buffer.concat(chunks).toString('utf8');
@@ -306,19 +308,40 @@ try {
         );
 
         // 4d. When local page PNG rendering is unavailable, fall back to canonical /doc/convert contract (`pages`, `response_mode: "json"`) -> /vision/ocr.
-        ocrStatusMode = 200;
-        gatewayHits = [];
-        convertPayloads = [];
-        const fallbackOcr = await ocrPageViaOpenGateway({
-          filePath: join(wsOcr, 'scanned-settlement.pdf'),
-          pageNumber: 2,
-          renderPagePng: async () => null,
-        });
-        assert.ok(fallbackOcr && fallbackOcr.includes('1286500.00'));
-        assert.deepEqual(gatewayHits, ['/api/open/v1/doc/convert', '/api/open/v1/vision/ocr']);
-        assert.equal(convertPayloads[0]?.pages, '2');
-        assert.equal(convertPayloads[0]?.response_mode, 'json');
-        assert.equal(convertPayloads[0]?.target_format, 'png_pages');
+        //     Also verify P1-6 auth scheme: Hub token uses `token <hubToken>` when DSH_OPEN_API_KEY is unset, and `Bearer <key>` ONLY when DSH_OPEN_API_KEY is set.
+        const prevOpenKey = process.env.DSH_OPEN_API_KEY;
+        try {
+          delete process.env.DSH_OPEN_API_KEY;
+          assert.equal(buildOpenGatewayAuthHeaders().authorization, 'token synthetic-hub-token-99', 'Hub token fallback must use `token` auth scheme');
+          ocrStatusMode = 200;
+          gatewayHits = [];
+          gatewayAuthHeaders = [];
+          convertPayloads = [];
+          const fallbackOcr = await ocrPageViaOpenGateway({
+            filePath: join(wsOcr, 'scanned-settlement.pdf'),
+            pageNumber: 2,
+            renderPagePng: async () => null,
+          });
+          assert.ok(fallbackOcr && fallbackOcr.includes('1286500.00'));
+          assert.deepEqual(gatewayHits, ['/api/open/v1/doc/convert', '/api/open/v1/vision/ocr']);
+          assert.deepEqual(gatewayAuthHeaders, ['token synthetic-hub-token-99', 'token synthetic-hub-token-99']);
+          assert.equal(convertPayloads[0]?.pages, '2');
+          assert.equal(convertPayloads[0]?.response_mode, 'json');
+          assert.equal(convertPayloads[0]?.target_format, 'png_pages');
+
+          process.env.DSH_OPEN_API_KEY = 'ak-explicit-open-key';
+          assert.equal(buildOpenGatewayAuthHeaders().authorization, 'Bearer ak-explicit-open-key', 'Explicit DSH_OPEN_API_KEY must use `Bearer` auth scheme');
+          gatewayAuthHeaders = [];
+          await ocrPageViaOpenGateway({
+            filePath: join(wsOcr, 'scanned-settlement.pdf'),
+            pageNumber: 1,
+            renderPagePng: async () => Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'),
+          });
+          assert.deepEqual(gatewayAuthHeaders, ['Bearer ak-explicit-open-key']);
+        } finally {
+          if (prevOpenKey === undefined) delete process.env.DSH_OPEN_API_KEY;
+          else process.env.DSH_OPEN_API_KEY = prevOpenKey;
+        }
       } finally {
         await ocrReader.dispose();
         openGatewayServer.close();
