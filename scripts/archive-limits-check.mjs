@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { readFileSync, existsSync } from 'node:fs';
 import { readFile, writeFile, mkdtemp, mkdir, rm, readdir, symlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -18,7 +19,6 @@ if (process.argv.includes('--source')) registerHooks({
   }
 });
 function requireText(url) { return readFileSync(new URL(url), 'utf8'); }
-import { readFileSync, existsSync } from 'node:fs';
 const { extractArchive } = await import(process.argv.includes('--source') ? '../src/io/archives.ts' : '../lib/io/archives.js');
 const { run } = await import(process.argv.includes('--source') ? '../src/io/process.ts' : '../lib/io/process.js');
 const { sweepStaleAuditTempDirs } = await import(process.argv.includes('--source') ? '../src/io/reader.ts' : '../lib/io/reader.js');

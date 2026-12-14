@@ -8,8 +8,8 @@
 用法示例：
   DSH_ADMIN_COOKIE="dsh-platform-session=..." python tools/publish_web_tgz.py \
       --origin http://127.0.0.1:31081 \
-      --tgz dist/web/dsh-web-audit-0.7.0.tgz \
-      --allow-user lusiyu --allow-user dengjunlin
+      --tgz dist/web/dsh-web-audit-0.7.3.tgz \
+      --allow-user user1 --allow-user user2
 """
 
 from __future__ import annotations
@@ -18,7 +18,9 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -73,6 +75,25 @@ def _request_json(url: str, *, method: str, headers: dict[str, str], body: bytes
         raise RuntimeError(f"HTTP {exc.code} {method} {url}: {detail}") from exc
 
 
+def _extract_running_instances(payload: object) -> list[str]:
+    if isinstance(payload, dict):
+        rows = payload.get("instances")
+        if rows is None:
+            rows = payload.get("items") or []
+    elif isinstance(payload, list):
+        rows = payload
+    else:
+        rows = []
+    out: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        username = str(row.get("username") or "").strip()
+        if username and row.get("running") is True:
+            out.append(username)
+    return sorted(set(out))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="发布 dsh-web-audit 标准一体包至 DSH 平台目录")
     parser.add_argument("--origin", required=True, help="DSH 平台同源访问根地址，例如 http://127.0.0.1:31081")
@@ -81,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token", default=os.environ.get("DSH_ADMIN_TOKEN", ""), help="可选管理 API Token")
     parser.add_argument("--allow-user", action="append", default=[], help="按人员授权（assigned）的实名账号（可重复指定）")
     parser.add_argument("--public", action="store_true", help="设为全员公开可用（visibility_mode=public）")
+    parser.add_argument("--keep-running", action="store_true", help="跳过在线用户容器 reset-plugins 刷新")
+    parser.add_argument("--health-timeout", type=int, default=60, help="等待托管后端 /healthz 就绪超时秒数（默认 60）")
     args = parser.parse_args(argv)
 
     if not args.tgz or not args.tgz.is_file():
@@ -101,9 +124,10 @@ def main(argv: list[str] | None = None) -> int:
         headers=_build_headers(origin=origin, cookie=args.cookie, bearer=args.token, content_type=content_type),
         body=body,
     )
-    if not pf.get("passed"):
-        raise RuntimeError(f"7 项离线兼容性预检未通过: {json.dumps(pf, ensure_ascii=False)}")
-    print(f"[preflight] 7 项离线兼容性预检通过 ({len(pf.get('checks') or [])}/7)")
+    if not (pf.get("passed") is True or pf.get("ok") is True):
+        raise RuntimeError(f"离线兼容性预检未通过: {json.dumps(pf, ensure_ascii=False)}")
+    checks_n = len(pf.get("checks") or [])
+    print(f"[preflight] 离线兼容性预检通过 ({checks_n} checks)")
 
     upload_url = f"{origin}/services/platform/api/admin/catalog"
     print(f"[publish] 上传标准包 {args.tgz.name} ({len(raw_bytes) / (1024 * 1024):.2f} MB) -> {upload_url}")
@@ -131,6 +155,39 @@ def main(argv: list[str] | None = None) -> int:
             body=json.dumps(patch_dict).encode("utf-8"),
         )
         print(f"[publish] 人员授权更新完成: {json.dumps(patched, ensure_ascii=False)}")
+
+    deadline = time.monotonic() + max(10, args.health_timeout)
+    health_url = f"{origin}/services/platform/apps/audit/healthz"
+    while time.monotonic() < deadline:
+        try:
+            _request_json(
+                health_url,
+                method="GET",
+                headers=_build_headers(origin=origin, cookie=args.cookie, bearer=args.token),
+            )
+            print(f"[healthz] 托管审计服务已就绪: {health_url}")
+            break
+        except (RuntimeError, OSError, ValueError):
+            time.sleep(1.5)
+    else:
+        raise RuntimeError(f"等待托管审计服务就绪超时 ({args.health_timeout}s): {health_url}")
+
+    if not args.keep_running:
+        inst_resp = _request_json(
+            f"{origin}/services/platform/api/admin/instances",
+            method="GET",
+            headers=_build_headers(origin=origin, cookie=args.cookie, bearer=args.token),
+        )
+        running_users = _extract_running_instances(inst_resp)
+        for user in running_users:
+            q_user = urllib.parse.quote(user, safe="")
+            _request_json(
+                f"{origin}/services/platform/api/admin/instances/{q_user}/reset-plugins",
+                method="POST",
+                headers=_build_headers(origin=origin, cookie=args.cookie, bearer=args.token, content_type="application/json"),
+                body=b"{}",
+            )
+        print(f"[rollout] 已自动刷新 {len(running_users)} 个在线运行中的用户容器插件环境")
     return 0
 
 

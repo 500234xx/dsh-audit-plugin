@@ -1057,7 +1057,7 @@ window.__ModuleLoader__.load({
         s.confirmDialog?h(ConfirmModal,{dialog:s.confirmDialog,onClose:()=>settleConfirm(false),onConfirm:()=>settleConfirm(true)}):null));
     }
     function styles(){
-      const node=document.createElement('style');node.textContent=__AUDIT_WORD_CSS__;document.head.append(node);return()=>node.remove();
+      const node=document.createElement('style');node.textContent=typeof __AUDIT_WORD_CSS__==='string'?__AUDIT_WORD_CSS__:'';document.head.append(node);return()=>node.remove();
     }
     let auditPanelActive = false;
     let pollLoopActive = false;

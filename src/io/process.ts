@@ -43,15 +43,15 @@ export async function run(binary: string, args: string[], options: {
         const limit=options.maxOutputBytes??4000000;
         let outputBytes=0;
         const decoder=new StringDecoder('utf8');
+        const fail=(error:Error)=>{failure??=error;child.kill();};
+        // No --accept socket, daemon or listening service is ever launched here.
+        const abort = () => fail(new AuditError('CANCELLED', '文件处理已取消'));
+        const timer = setTimeout(() => fail(new AuditError('CONVERSION_TIMEOUT', '本地文件转换超时；不能将转换失败记为资料缺失')), options.timeoutMs ?? 120000);
         const done = () => { if (settled || !closed || !outputDone)
             return; settled = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); if (failure)
             reject(failure);
         else
             resolve(out); };
-        const fail=(error:Error)=>{failure??=error;child.kill();};
-        // No --accept socket, daemon or listening service is ever launched here.
-        const abort = () => fail(new AuditError('CANCELLED', '文件处理已取消'));
-        const timer = setTimeout(() => fail(new AuditError('CONVERSION_TIMEOUT', '本地文件转换超时；不能将转换失败记为资料缺失')), options.timeoutMs ?? 120000);
         options.signal?.addEventListener('abort', abort, { once: true });
         const meter=(b:Buffer)=>{outputBytes+=b.length;if(outputBytes>limit)throw new AuditError('PROCESS_OUTPUT_LIMIT',options.stdoutFile?'文件实际解压字节超过单次处理上限':'本地处理输出超过上限，未接受不完整清单');};
         if(options.stdoutFile){

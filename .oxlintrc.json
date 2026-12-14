@@ -1,0 +1,38 @@
+{
+  "plugins": ["react"],
+  "categories": {
+    "correctness": "off"
+  },
+  "env": {
+    "builtin": true,
+    "browser": true,
+    "node": true,
+    "es2024": true
+  },
+  "globals": {
+    "__AUDIT_WORD_CSS__": "readonly"
+  },
+  "rules": {
+    "no-undef": "error",
+    "no-use-before-define": ["error", { "functions": false, "classes": true, "variables": false }],
+    "no-dupe-keys": "error",
+    "no-dupe-class-members": "error",
+    "no-duplicate-case": "error",
+    "no-const-assign": "error",
+    "no-unreachable": "error",
+    "no-redeclare": "error",
+    "no-self-assign": "error",
+    "valid-typeof": "error",
+    "react/jsx-no-undef": "error",
+    "react/jsx-no-duplicate-props": "error",
+    "react/rules-of-hooks": "error"
+  },
+  "ignorePatterns": [
+    "**/lib/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/runtime/**",
+    "**/target/**",
+    "**/.venv/**"
+  ]
+}

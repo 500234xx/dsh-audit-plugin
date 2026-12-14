@@ -7,9 +7,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: service/requirements.txt
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node scripts/check-source-syntax.mjs
+      - name: Cache global oxlint CLI for JS/TS semantic check
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/dsh-oxlint
+          key: dsh-oxlint-linux-x64-1.51.0
+      - name: Ensure cached oxlint binary
+        run: |
+          if [ ! -x "$HOME/.cache/dsh-oxlint/node_modules/.bin/oxlint" ]; then
+            mkdir -p "$HOME/.cache/dsh-oxlint"
+            npm install --prefix "$HOME/.cache/dsh-oxlint" --no-save --no-audit --no-fund oxlint@1.51.0
+          fi
+          echo "OXLINT_BIN=$HOME/.cache/dsh-oxlint/node_modules/.bin/oxlint" >> "$GITHUB_ENV"
+      - name: Install Python service & test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r service/requirements.txt pytest ruff
+      - run: python tools/verify.py fast --strict --only py-lint,js-check,ui-lint,repo-check,service-pytest
       - run: node scripts/release-resource-check.mjs
       - run: node scripts/core-maintenance-check.mjs --source --storage-only

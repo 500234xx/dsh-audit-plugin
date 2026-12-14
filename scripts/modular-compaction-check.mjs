@@ -54,7 +54,7 @@ async function officialConfiguration() {
     const anchor = resolve(process.env.DSH_INSTALL_ANCHOR);
     const manifest = await json(anchor);
     assert.equal(manifest.name, '@deepseek-ai/dsh');
-    assert.equal(manifest.version, officialVersion);
+    assert.ok(officialVersions.includes(manifest.version), `unexpected official DSH version: ${manifest.version}`);
     const nativeRequire = createRequire(anchor);
     const include = nativeRequire('@deepseek-ai/cordis-plugin-include');
     const yaml = nativeRequire('js-yaml');

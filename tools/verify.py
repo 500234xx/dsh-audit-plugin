@@ -178,17 +178,20 @@ def step_py_lint(_strict: bool) -> StepResult:
     return StepResult("py-lint", "PASS", elapsed, f"AST & Fail-Loud check clean ({py_count} files)")
 
 
-def step_syntax_check(strict: bool) -> StepResult:
+def step_js_check(strict: bool) -> StepResult:
     t0 = time.monotonic()
     node_bin = shutil.which("node")
     if not node_bin:
-        return StepResult("syntax-check", "FAIL" if strict else "SKIP", time.monotonic() - t0, "node not installed")
-    proc = _run_cmd([node_bin, "scripts/check-source-syntax.mjs"])
+        return StepResult("js-check", "FAIL" if strict else "SKIP", time.monotonic() - t0, "node not installed")
+    cmd = [node_bin, "--no-warnings", "tools/js-check.mjs"]
+    if strict:
+        cmd.append("--strict")
+    proc = _run_cmd(cmd, timeout=60)
     elapsed = time.monotonic() - t0
     if proc.returncode == 0:
-        return StepResult("syntax-check", "PASS", elapsed, _last_nonempty_line(proc.stdout))
+        return StepResult("js-check", "PASS", elapsed, _last_nonempty_line(proc.stdout))
     print(_tail_output(proc))
-    return StepResult("syntax-check", "FAIL", elapsed, f"exit {proc.returncode}")
+    return StepResult("js-check", "FAIL", elapsed, f"exit {proc.returncode}")
 
 
 def step_ui_lint(strict: bool) -> StepResult:
@@ -285,7 +288,7 @@ def step_pack_web(strict: bool) -> StepResult:
 
 ALL_FAST_STEPS = (
     ("py-lint", step_py_lint),
-    ("syntax-check", step_syntax_check),
+    ("js-check", step_js_check),
     ("ui-lint", step_ui_lint),
     ("repo-check", step_repo_check),
     ("service-pytest", step_service_pytest),

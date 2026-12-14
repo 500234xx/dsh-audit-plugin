@@ -9,11 +9,12 @@
 3. **统一语义层、渐进式披露（禁阉割）与开放健壮性**：Web 端、桌面端、左侧审计工作台页面与「项目审计专员」数字员工对话入口共享**完全同一套业务语义层**（同一 `audit-desktop` 预设「项目审计专员」、同一工作空间一级目录 `项目审计专员/`［内含各轮成果目录与 `审计资料/` 原件子目录，与平台各 `XX专员/` 目录完全对齐］及 10 个确定性工具契约）；普通用户高频入口与正式 Word 成果显眼直达，底层原始资料快照、过程账本、局部工作表/行号抽审与原生对话轨迹全部真实保留、开放可达（不黑盒隐藏、不阉割能力），通过原子写入备份、版本锁（`ETag / digest`）、单任务故障隔离与工作区扫描自愈保障系统健壮性。
 4. **纯底座零耦合与场景内角色自管**：严守与 `dsh-web-intranet` 的纯底座契约（仅消费 `X-DSH-User`、`X-DSH-Is-Admin`、`X-DSH-Source` 请求头、`GET /api/idp/directory` 组织名录、`/api/open/v1/*` 公共服务与 `DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` 通用运行时）；「审计管理员」在审计场景内由平台管理员从组织名录选人指派，独立维护公共事项库模板、政策依据库与问题分类库。
 5. **敏感项目资料不出个人容器**：公共素材服务（`dsh-app-audit` `/data` 持久卷）**仅存储全员共用的标准事项库模板、政策依据与问题分类**；每位审计员上传的被审单位资料包（ZIP/RAR）、逐点核查过程与审计记录/底稿 Word 成果 **100% 保留在其本人隔离容器或本机工作区内**，所有公共素材写接口强制校验 `X-DSH-Source == "browser"` 并打印 `+08:00` 实名日志。
-6. **自动化门禁、同源手册与代码洁净度**：所有改动须通过统一门禁 `python tools/verify.py fast --strict`（含 `tools/ui-lint.mjs` 0 违规、`tools/repo-check.py` 仓库零漂移与 `.md`/`.docx` 同源手册同步校验、公共服务单测与 44 项双端回归），涉及用户可见界面须经真实栈浏览器浅/深双主题走查。
+6. **自动三步收尾硬门禁、六维洁净度与同源手册**：每次交付前无需用户手动提醒，自动依次完成 **① 统一严格门禁 `python tools/verify.py fast --strict`**（含 `tools/js-check.mjs` 拦截 JS/TS 未定义标识符 `no-undef`、TDZ 声明前引用、React Hooks 违规与 Cordis `inject` 契约、`tools/ui-lint.mjs` 0 违规、`tools/repo-check.py --strict` 零漂移与 `.md`/`.docx` 同源手册校验、公共服务单测、44 项双端回归与 Web `.tgz` 体积校验，附原始输出）→ **② 独立盲审**（改动 `>=3` 个文件或新增/重构功能时，自动按 `code-review` 派独立只读 Subagent 审查 `git diff` 与六维代码及产品表面洁净度）→ **③ 动作级真栈浏览器走查**（涉及界面/接口改动须在真实栈点通示范/发审、改稿导出与删除闭环，浅/深双主题下控制台 `0 error`、网络 `0 4xx/5xx`），并如实声明未实测边界。
 
 ## 构建、打包与验证命令
 
 - **一键全量门禁（交付必跑）**：`python tools/verify.py fast --strict`
+- **单独运行 JS/TS 语义与 Cordis `inject` 硬门禁**：`node tools/js-check.mjs --strict`
 - 构建跨平台 OFD 组件：`npm run components:build`
 - 构建宿主与客户端（对齐 `0.2.2-rc.2`）：`npm run build`
 - 打包 Web 全栈标准一体包（输出 `dist/web/dsh-web-audit-<ver>.tgz`）：`npm run pack:web`
