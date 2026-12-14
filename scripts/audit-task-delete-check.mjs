@@ -28,6 +28,9 @@ tree=Dialog({task,busy:false,error:'合成失败：文件被占用',onClose(){},
 assert.match(text(tree),/合成失败：文件被占用/);
 assert.equal(nodes(tree,node=>node.props.role==='alert').length,1);
 assert.equal(Dialog({task:null}),null);
+const trashTree=Dialog({task,busy:false,error:'',useTrash:true,onClose(){},onConfirm(){}});
+assert.match(text(trashTree),/资料库 → 回收站/);
+assert.match(text(trashTree),/7 天/);
 
 const Confirm=createConfirmModal(React,{Modal});
 const confirmEvents=[];

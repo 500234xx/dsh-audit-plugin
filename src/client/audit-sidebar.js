@@ -35,10 +35,12 @@ export function createAuditSidebar(React, TaskActions, icons) {
           s.sharedBootstrap?.user?.canManage?button('审计管理员',()=>onNavigate({page:'references',referenceKind:'admins'}),s.referenceKind==='admins'):null):null),
       h('div',{className:'ad-sidebar-projects','aria-label':'审计任务列表'},
         !s.loaded?h('p',{className:'ad-muted'},'读取项目…'):null,
+        projects.length?h('div',{className:'ad-sidebar-section-label'},'审计任务'):null,
         ...projects.map((project,index)=>{
           const expanded=s.expandedProjects?.[project.key]??(selectedProject?selectedProject.key===project.key:index===0);
+          const groupTitle=String(project.title||'').trim()||'个人工作空间';
           return h('section',{key:project.key,className:'ad-sidebar-project'},
-            button(h('span',{className:'ad-sidebar-project-title'},project.title),()=>onToggleProject(project.key,!expanded),false,{'aria-expanded':expanded,title:project.title},icons.IconChevronRightOutlineRegular),
+            button(h('span',{className:'ad-sidebar-project-title'},groupTitle),()=>onToggleProject(project.key,!expanded),false,{'aria-expanded':expanded,title:groupTitle},icons.IconChevronRightOutlineRegular),
             expanded?h('div',{className:'ad-sidebar-rounds'},...project.runs.map(run=>{
               const timestamp=date(run.createdAt),selected=s.sessionId===run.sessionId;
               const result = selected && s.result?.sessionId === run.sessionId ? s.result : null;
@@ -56,7 +58,7 @@ export function createAuditSidebar(React, TaskActions, icons) {
                     h('strong',{className:'ad-task-date'},timestamp.day,timestamp.time?h('time',{dateTime:run.createdAt},timestamp.time):null),
                     h('span',{className:'ad-task-counts',title:total ? recordCount+'/'+total+' 个登记事项有记录，'+workpaperCount+' 份底稿' : undefined},counts),
                     h('small',{className:'ad-task-state','data-running':execution.canStop||undefined},execution.label)),
-                  TaskActions?h(TaskActions,{task:{...run,projectName:run.projectName||project.title,
+                  TaskActions&&!globalThis.__dshInspectContext?.active?h(TaskActions,{task:{...run,projectName:run.projectName||groupTitle,
                     chatUnavailable:sessions.phase==='ready'&&!(sessions.ids||[]).includes(run.sessionId)&&!(selected&&s.live)},
                     busy:s.busy||s.referenceBusy,onChat,onDelete:onDeleteTask}):null),
                 selected?h('div',{className:'ad-sidebar-context','aria-label':'本次审计功能'},

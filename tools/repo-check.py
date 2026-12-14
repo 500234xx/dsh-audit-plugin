@@ -121,7 +121,8 @@ def check_r1_paths_and_secrets(root: Path) -> list[str]:
                 if secret in line:
                     errors.append(f"{rel}:{lineno}: 禁止在文档中包含测试口令或内测账号（命中 {secret}）")
 
-    for src_dir_name in ("src", "service", "scripts", "tests"):
+    exempt_path_pattern_defs = {"tools/repo-check.py", "tools/doc_builder_common.py"}
+    for src_dir_name in ("src", "service", "scripts", "tests", "tools"):
         src_dir = root / src_dir_name
         if not src_dir.is_dir():
             continue
@@ -129,7 +130,13 @@ def check_r1_paths_and_secrets(root: Path) -> list[str]:
             if not file_path.is_file() or file_path.suffix not in {".py", ".ts", ".js", ".mjs", ".css"}:
                 continue
             rel = _rel(file_path, root)
+            if rel in exempt_path_pattern_defs:
+                continue
             text = file_path.read_text(encoding="utf-8", errors="replace")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                for label, pattern in PERSONAL_PATH_PATTERNS:
+                    if pattern.search(line):
+                        errors.append(f"{rel}:{lineno}: 禁止在源码/脚本/测试中包含个人本机路径（命中 {label}）")
             for secret in FORBIDDEN_SECRETS:
                 if secret in text:
                     errors.append(f"{rel}: 禁止在源码/测试中硬编码测试口令或内测账号（命中 {secret}）")

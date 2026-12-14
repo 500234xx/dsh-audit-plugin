@@ -35,7 +35,8 @@ let exported = await exporter.export(ctx.sessionId, current.revision)
 for (const file of exported.files) if ((await readFile(file)).length < 1000) throw new Error('bad partial docx: ' + file)
 const recordZip = await JSZip.loadAsync(await readFile(exported.files[0]))
 const xml = await recordZip.file('word/document.xml').async('string')
-if (!xml.includes('<w:highlight w:val="yellow"/>')) throw new Error('blank fields are not highlighted in Word')
+if (xml.includes('<w:highlight')) throw new Error('formal Word export must not inject jarring yellow highlight')
+if (/\{\{[a-zA-Z]+\}\}/.test(xml) || !xml.includes('\u3000')) throw new Error('blank fields must render clean full-width space without raw template tokens')
 await service.writeRecord(ctx, { itemId: 'i3', body: '核对发现验收资料存在差异。', evidence: ev, findings: [{
   kind: 'confirmed', summary: '验收资料存在差异', body: '验收资料存在差异。', classificationId: cls.id,
   policyIds: [], applicability: '', suggestion: '', evidence: ev
@@ -48,5 +49,5 @@ payload.records.find(r => r.itemId === 'i2').findings = []
 const saved = await service.save(ctx.sessionId, finished.result.revision, payload)
 if (saved.records.find(r => r.itemId === 'i2').outcome !== 'no_issue') throw new Error('removed finding did not update outcome')
 if (saved.workpapers.length !== 1 || saved.workpapers[0].recordIds[0] !== 'record-3') throw new Error('removed finding did not remove its workpaper')
-console.log(JSON.stringify({ partialRecords: 2, finalRecords: 3, sameClassSeparateWorkpapers: 2, afterRemovingMistake: saved.workpapers.length, blankWordHighlight: true }))
+console.log(JSON.stringify({ partialRecords: 2, finalRecords: 3, sameClassSeparateWorkpapers: 2, afterRemovingMistake: saved.workpapers.length, cleanPlaceholderWithoutYellowHighlight: true }))
 await rm(root, { recursive: true, force: true })

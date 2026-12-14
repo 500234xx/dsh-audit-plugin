@@ -180,7 +180,14 @@ export function createReferencePanel(React, {
       : searched ? '0 条匹配' : '暂无条目';
     return h('section', { className: 'ad-reference-panel' },
       h('div', { className: 'ad-reference-tools' }, h('form', { className: 'ad-reference-search', onSubmit: search },
-        h('input', { value: query, disabled: Boolean(busy), 'aria-label': '搜索参考库', placeholder: kind === 'policy' ? '搜索文号、名称、条号或原文' : '搜索三级分类或示例', onChange: event => setQuery(event.target.value) }),
+        h('input', {
+          value: query,
+          disabled: Boolean(busy),
+          'aria-label': '搜索参考库',
+          placeholder: kind === 'policy' ? '搜索文号、名称、条号或原文' : '搜索三级分类或示例',
+          onKeyDown: event => { if (event.key === 'Enter' && (event.nativeEvent?.isComposing || event.isComposing)) event.preventDefault(); },
+          onChange: event => setQuery(event.target.value),
+        }),
         h('button', { type: 'submit', disabled: Boolean(busy) }, '搜索')),
       h('div', { className: 'ad-actions ad-reference-toolbar', 'aria-label': '参考库维护' },
         !canManage ? h('span', { className: 'ad-badge' }, '只读 · 审计管理员统一维护') : null,
@@ -232,18 +239,48 @@ export function createReferencePanel(React, {
     async function handleUpload(event) {
       const file = event.target.files?.[0]; event.target.value = '';
       if (!file) return;
-      await run('正在上传标准事项库', async () => {
-        const query = new URLSearchParams({ fileName: file.name, name: title.trim(), description: description.trim() });
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const doUpload = async (overwrite = false) => {
+        const query = new URLSearchParams({
+          fileName: file.name,
+          name: title.trim(),
+          description: description.trim(),
+          ...(overwrite ? { overwrite: 'true' } : {}),
+        });
         const value = await sharedRequest('checklists?' + query, {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
-          body: new Uint8Array(await file.arrayBuffer()),
+          body: bytes,
         });
         setItems(value.checklists || []);
         setTitle(''); setDescription('');
         onSharedRefresh();
-        onNotice('公共标准事项库已上传，全体审计人员可在发起审计时直接选用。');
-      });
+        onNotice(overwrite ? '同名公共标准事项库已更新覆盖。' : '公共标准事项库已上传，全体审计人员可在发起审计时直接选用。');
+      };
+      if (busy || typeof sharedRequest !== 'function') return;
+      setBusy('正在上传标准事项库'); setError('');
+      try {
+        await doUpload(false);
+      } catch (cause) {
+        if (cause?.status === 409) {
+          setBusy('');
+          const confirmed = await askConfirm({
+            title: '覆盖同名公共事项库？',
+            message: `${describeError(cause)} 确认覆盖原模板？已启动的审计任务不受影响。`,
+            confirmLabel: '确认覆盖',
+            danger: true,
+          });
+          if (!confirmed) return;
+          setBusy('正在覆盖标准事项库');
+          try { await doUpload(true); }
+          catch (retryCause) { setError(describeError(retryCause)); }
+          finally { setBusy(''); }
+          return;
+        }
+        setError(describeError(cause));
+      } finally {
+        setBusy('');
+      }
     }
     async function handleUse(item) {
       await run('正在读取标准事项库', async () => {
@@ -276,15 +313,16 @@ export function createReferencePanel(React, {
     }
     return h('section', { className: 'ad-reference-panel' },
       h('div', { className: 'ad-reference-tools' },
-        h('span', { className: 'ad-badge' }, canManage ? '可维护 · 上传后全员发起审计可直接选用' : '只读 · 审计管理员维护公共标准事项库'),
-        canManage ? h('div', { className: 'ad-actions' },
+        h('span', { className: 'ad-badge' }, canManage ? '可维护 · 上传后全员发起审计可直接选用' : '只读 · 审计管理员维护公共标准事项库')),
+      canManage ? h('div', { className: 'ad-card ad-upload-card' },
+        h('div', { className: 'ad-start-fields ad-checklist-meta' },
+          h('label', { className: 'ad-field' }, h('span', null, '模板名称（选填）'),
+            h('input', { value: title, disabled: Boolean(busy), placeholder: '默认使用 Excel 文件名', onChange: event => setTitle(event.target.value) })),
+          h('label', { className: 'ad-field' }, h('span', null, '适用范围说明（选填）'),
+            h('input', { value: description, disabled: Boolean(busy), placeholder: '例如：物资采购专项审计通用事项表', onChange: event => setDescription(event.target.value) }))),
+        h('div', { className: 'ad-actions' },
           h('input', { ref: uploadRef, type: 'file', hidden: true, tabIndex: -1, accept: '.xlsx,.xls', 'aria-label': '上传标准事项库 Excel', disabled: Boolean(busy), onChange: handleUpload }),
-          h('button', { type: 'button', className: 'ad-primary', disabled: Boolean(busy), onClick: () => uploadRef.current?.click() }, '上传标准事项库')) : null),
-      canManage ? h('div', { className: 'ad-start-fields ad-checklist-meta' },
-        h('label', { className: 'ad-field' }, h('span', null, '模板名称（选填）'),
-          h('input', { value: title, disabled: Boolean(busy), placeholder: '默认使用 Excel 文件名', onChange: event => setTitle(event.target.value) })),
-        h('label', { className: 'ad-field' }, h('span', null, '适用范围说明（选填）'),
-          h('input', { value: description, disabled: Boolean(busy), placeholder: '例如：物资采购专项审计通用事项表', onChange: event => setDescription(event.target.value) }))) : null,
+          h('button', { type: 'button', className: 'ad-primary', disabled: Boolean(busy), onClick: () => uploadRef.current?.click() }, '上传标准事项库'))) : null,
       items.length ? h('div', { className: 'ad-checklist-list' }, ...items.map(item => h('article', { key: item.id, className: 'ad-card ad-checklist-card' },
         h('div', { className: 'ad-checklist-info' },
           h('strong', null, item.name),
@@ -304,10 +342,14 @@ export function createReferencePanel(React, {
     const [canAssign, setCanAssign] = React.useState(false);
     const [directory, setDirectory] = React.useState([]);
     const [filter, setFilter] = React.useState('');
+    const [filterInput, setFilterInput] = React.useState('');
     const [manualAccount, setManualAccount] = React.useState('');
     const [busy, setBusy] = React.useState('');
     const [error, setError] = React.useState('');
-    const dirty = canAssign && JSON.stringify(selected) !== JSON.stringify(savedAdmins);
+    const filterComposing = React.useRef(false);
+    const inspectActive = Boolean(globalThis.__dshInspectContext?.active);
+    const effectiveCanAssign = canAssign && !inspectActive;
+    const dirty = effectiveCanAssign && JSON.stringify(selected) !== JSON.stringify(savedAdmins);
     const editState = React.useRef({ dirty: false, busy: false });
     editState.current = { dirty, busy: Boolean(busy) };
     React.useEffect(() => { onEditState({ dirty, busy: Boolean(busy) }); }, [dirty, busy]);
@@ -335,7 +377,7 @@ export function createReferencePanel(React, {
     }, []);
     const byUsername = new Map(directory.map(item => [item.username, item]));
     const toggle = username => {
-      if (!canAssign) return;
+      if (!effectiveCanAssign) return;
       const clean = String(username || '').trim();
       if (!clean) return;
       setSelected(prev => prev.includes(clean) ? prev.filter(u => u !== clean) : [...prev, clean].sort());
@@ -348,7 +390,7 @@ export function createReferencePanel(React, {
       setManualAccount('');
     };
     async function saveAdmins() {
-      if (!canAssign || busy || typeof sharedRequest !== 'function') return;
+      if (!effectiveCanAssign || busy || typeof sharedRequest !== 'function') return;
       setBusy('正在保存管理员配置'); setError('');
       try {
         const value = await sharedRequest('admins', { method: 'PUT', body: { usernames: selected } });
@@ -363,14 +405,15 @@ export function createReferencePanel(React, {
       }
     }
     const keyword = filter.trim().toLowerCase();
-    const candidates = directory.filter(item => !keyword
+    const allMatches = directory.filter(item => !keyword
       || String(item.username || '').toLowerCase().includes(keyword)
       || String(item.realName || '').toLowerCase().includes(keyword)
-      || String(item.deptPath || '').toLowerCase().includes(keyword)).slice(0, 20);
+      || String(item.deptPath || '').toLowerCase().includes(keyword));
+    const candidates = allMatches.slice(0, 20);
     return h('section', { className: 'ad-reference-panel' },
       h('div', { className: 'ad-reference-tools' },
-        h('span', { className: 'ad-badge' }, canAssign ? '平台管理员 · 可指派审计场景管理员' : '审计管理员 · 名单由平台管理员指派'),
-        canAssign ? h('div', { className: 'ad-actions' },
+        h('span', { className: 'ad-badge' }, effectiveCanAssign ? '平台管理员 · 可指派审计场景管理员' : '审计管理员 · 名单由平台管理员指派'),
+        effectiveCanAssign ? h('div', { className: 'ad-actions' },
           dirty ? h('span', { className: 'ad-reference-edit-state', role: 'status' }, '未保存修改') : null,
           h('button', { type: 'button', className: 'ad-primary', disabled: Boolean(busy) || !dirty, onClick: saveAdmins }, '保存管理员配置')) : null),
       h('div', { className: 'ad-card ad-admin-section' },
@@ -380,17 +423,34 @@ export function createReferencePanel(React, {
           const label = info?.realName && info.realName !== username ? `${info.realName}（${username}）` : username;
           return h('div', { key: username, className: 'ad-admin-row' },
             h('div', null, h('strong', null, label), info?.deptPath ? h('small', { className: 'ad-muted' }, ' · ' + info.deptPath) : null),
-            canAssign ? h('button', { type: 'button', disabled: Boolean(busy), onClick: () => toggle(username) }, '移除') : null);
+            effectiveCanAssign ? h('button', { type: 'button', disabled: Boolean(busy), onClick: () => toggle(username) }, '移除') : null);
         })) : h('p', { className: 'ad-muted' }, '当前尚未指派专职审计管理员（默认仅平台管理员可维护公共审计素材）。')),
-      canAssign ? h('div', { className: 'ad-card ad-admin-section' },
+      effectiveCanAssign ? h('div', { className: 'ad-card ad-admin-section' },
         h('h2', null, '添加审计管理员'),
         h('div', { className: 'ad-start-fields' },
           h('label', { className: 'ad-field' }, h('span', null, '筛选平台通讯录'),
-            h('input', { value: filter, disabled: Boolean(busy), placeholder: '按姓名、账号或部门搜索', onChange: event => setFilter(event.target.value) })),
+            h('input', {
+              value: filterInput,
+              disabled: Boolean(busy),
+              placeholder: '按姓名、账号或部门搜索',
+              onCompositionStart: () => { filterComposing.current = true; },
+              onCompositionEnd: event => {
+                filterComposing.current = false;
+                const next = event.target.value;
+                setFilterInput(next);
+                setFilter(next);
+              },
+              onChange: event => {
+                const next = event.target.value;
+                setFilterInput(next);
+                if (!filterComposing.current && !event.nativeEvent?.isComposing) setFilter(next);
+              },
+            })),
           h('form', { className: 'ad-field', onSubmit: addManual }, h('span', null, '按账号直接添加'),
             h('div', { className: 'ad-reference-search' },
               h('input', { value: manualAccount, disabled: Boolean(busy), placeholder: '输入平台账号用户名', onChange: event => setManualAccount(event.target.value) }),
               h('button', { type: 'submit', disabled: Boolean(busy) || !manualAccount.trim() }, '添加')))),
+        allMatches.length > 20 ? h('p', { className: 'ad-muted' }, `已显示前 20 / 共 ${allMatches.length} 名匹配人员，请输入姓名、账号或部门进一步筛选。`) : null,
         candidates.length ? h('div', { className: 'ad-checklist-list' }, ...candidates.map(item => {
           const activeAdmin = selected.includes(item.username);
           const itemLabel = item.realName && item.realName !== item.username ? `${item.realName}（${item.username}）` : item.username;
@@ -426,11 +486,12 @@ export function createReferencePanel(React, {
       });
     }, [settleLocal]);
 
+    const effectiveCanManage = Boolean(canManage) && !globalThis.__dshInspectContext?.active;
     const content = kind === 'checklists'
-      ? h(SharedChecklistsPanel, { key: 'checklists', canManage, checklists, askConfirm })
+      ? h(SharedChecklistsPanel, { key: 'checklists', canManage: effectiveCanManage, checklists, askConfirm })
       : kind === 'admins'
         ? h(SharedAdminsPanel, { key: 'admins' })
-        : h(ReferenceLibrary, { key: kind, kind, canManage, exportUrl, askConfirm });
+        : h(ReferenceLibrary, { key: kind, kind, canManage: effectiveCanManage, exportUrl, askConfirm });
     return h(React.Fragment, null,
       content,
       localDialog ? h(InternalConfirmModal, { dialog: localDialog, onClose: () => settleLocal(false), onConfirm: () => settleLocal(true) }) : null);

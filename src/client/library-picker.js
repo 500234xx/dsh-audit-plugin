@@ -245,6 +245,8 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, host
     const [downloading, setDownloading] = React.useState(false);
     const [error, setError] = React.useState('');
     const [query, setQuery] = React.useState('');
+    const [queryInput, setQueryInput] = React.useState('');
+    const queryComposing = React.useRef(false);
     const [rootNodes, setRootNodes] = React.useState([]);
     const [folderStack, setFolderStack] = React.useState([]);
     const [selectedMap, setSelectedMap] = React.useState({});
@@ -285,6 +287,7 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, host
     async function openFolder(dirNode) {
       if (loading || downloading) return;
       setQuery('');
+      setQueryInput('');
       setError('');
       if (dirNode.hasInlineChildren) {
         setFolderStack(prev => [...prev, { name: dirNode.name, path: dirNode.path, nodes: dirNode.children || [] }]);
@@ -385,7 +388,11 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, host
       }
     }
 
-    const titleText = isChecklist ? '从个人资料库选择审计事项库' : '从个人资料库选择送审资料包';
+    const titleText = isChecklist
+      ? '从个人资料库选择审计事项库'
+      : mode === 'supplement'
+        ? '从个人资料库选择补充送审资料'
+        : '从个人资料库选择送审资料包';
     const formatHint = isChecklist
       ? '支持选用 .xlsx / .xls 表格文件（单选，双击可直接确认）'
       : '支持多选 .zip / .rar / .7z / .tar.gz / .pdf / .ofd / .docx / .xlsx 文件';
@@ -415,7 +422,7 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, host
             type: 'button',
             className: 'ad-crumb-btn',
             disabled: !folderStack.length || loading || downloading,
-            onClick: () => { setQuery(''); setFolderStack([]); },
+            onClick: () => { setQuery(''); setQueryInput(''); setFolderStack([]); },
           }, '个人资料库'),
           ...folderStack.flatMap((crumb, idx) => [
             h('span', { key: 'sep-' + idx, className: 'ad-muted', 'aria-hidden': true }, '/'),
@@ -424,7 +431,7 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, host
               type: 'button',
               className: 'ad-crumb-btn',
               disabled: idx === folderStack.length - 1 || loading || downloading,
-              onClick: () => { setQuery(''); setFolderStack(folderStack.slice(0, idx + 1)); },
+              onClick: () => { setQuery(''); setQueryInput(''); setFolderStack(folderStack.slice(0, idx + 1)); },
             }, crumb.name),
           ]),
           folderStack.length
@@ -432,17 +439,28 @@ export function createLibraryPickerModal(React, { Modal, ui, libraryApiUrl, host
               type: 'button',
               className: 'ad-btn ad-btn-sm',
               disabled: loading || downloading,
-              onClick: () => { setQuery(''); setFolderStack(folderStack.slice(0, -1)); },
+              onClick: () => { setQuery(''); setQueryInput(''); setFolderStack(folderStack.slice(0, -1)); },
             }, '返回上一级')
             : null),
         h('div', { className: 'ad-library-search' },
           h('input', {
             type: 'search',
-            value: query,
+            value: queryInput,
             disabled: loading || downloading,
             placeholder: '按文件名或目录筛选…',
             'aria-label': '搜索个人资料库文件',
-            onChange: event => setQuery(event.target.value),
+            onCompositionStart: () => { queryComposing.current = true; },
+            onCompositionEnd: event => {
+              queryComposing.current = false;
+              const next = event.target.value;
+              setQueryInput(next);
+              setQuery(next);
+            },
+            onChange: event => {
+              const next = event.target.value;
+              setQueryInput(next);
+              if (!queryComposing.current && !event.nativeEvent?.isComposing) setQuery(next);
+            },
           }),
           !isChecklist && currentSelectableFiles.length > 1
             ? h('button', {

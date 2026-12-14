@@ -473,7 +473,8 @@ class SharedAuditStore:
         try:
             data = json.loads(self.admins_file.read_text("utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=500, detail=f"审计管理员配置读取失败: {exc}") from exc
+            print(f"[审计公共素材] 错误: 审计管理员配置读取失败: {exc}", flush=True)
+            raise HTTPException(status_code=500, detail="审计管理员配置读取异常，请联系平台管理员检查存储状态") from exc
         raw = data.get("usernames") if isinstance(data, dict) else []
         return sorted({str(u).strip() for u in (raw or []) if str(u).strip()})
 
@@ -549,6 +550,22 @@ class SharedAuditStore:
                 for entry, hay in zip(entries, haystacks, strict=True)
                 if all(w in hay for w in words)
             ]
+            if not matched and len(words) == 1 and re.search(r"[\u4e00-\u9fff]{3,}", words[0]):
+                han_seq = "".join(re.findall(r"[\u4e00-\u9fff]+", words[0]))
+                bigrams = [han_seq[i : i + 2] for i in range(len(han_seq) - 1)]
+                if bigrams:
+                    min_hits = max(1, (len(bigrams) + 1) // 2)
+                    scored = [
+                        (sum(1 for bg in bigrams if bg in hay), idx, entry)
+                        for idx, (entry, hay) in enumerate(zip(entries, haystacks, strict=True))
+                    ]
+                    matched = [
+                        entry
+                        for score, _idx, entry in sorted(
+                            (item for item in scored if item[0] >= min_hits),
+                            key=lambda x: (-x[0], x[1]),
+                        )
+                    ]
         page = matched[offset : offset + limit]
         next_offset = offset + limit if offset + limit < len(matched) else None
         return {
@@ -657,11 +674,21 @@ class SharedAuditStore:
         try:
             data = json.loads(self.checklists_index.read_text("utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=500, detail=f"公共事项库索引读取失败: {exc}") from exc
+            print(f"[审计公共素材] 错误: 公共事项库索引读取失败: {exc}", flush=True)
+            raise HTTPException(status_code=500, detail="公共事项库索引读取失败，请联系管理员核查服务日志") from exc
         items = data.get("items") if isinstance(data, dict) else []
         return [i for i in (items or []) if isinstance(i, dict) and (self.checklists_dir / f"{i.get('id')}.bin").is_file()]
 
-    def save_checklist(self, *, file_name: str, title: str, description: str, content: bytes, actor: str) -> dict:
+    def save_checklist(
+        self,
+        *,
+        file_name: str,
+        title: str,
+        description: str,
+        content: bytes,
+        actor: str,
+        overwrite: bool = False,
+    ) -> dict:
         max_bytes = _max_checklist_bytes()
         if not content:
             raise HTTPException(status_code=400, detail="事项库文件为空")
@@ -680,6 +707,11 @@ class SharedAuditStore:
         display_title = (title or "").strip() or Path(clean_file).stem
         desc = (description or "").strip()[:500]
         existing = next((x for x in items if x.get("name") == display_title or x.get("fileName") == clean_file), None)
+        if existing and not overwrite:
+            raise HTTPException(
+                status_code=409,
+                detail=f"已存在同名公共标准事项库「{existing.get('name')}」（{existing.get('fileName')}），确认替换请启用覆盖上传",
+            )
         cid = str(existing["id"]) if existing else f"chk-{uuid.uuid4().hex[:12]}"
         bin_path = self.checklists_dir / f"{cid}.bin"
         atomic_write_bytes(bin_path, content)
@@ -837,10 +869,9 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
         except HTTPException:
             raise
         except (httpx.HTTPError, ValueError) as exc:
-            msg = f"无法连接平台人员名录服务：{exc}"
-            print(f"[审计公共素材] 警告: {msg}", flush=True)
+            print(f"[审计公共素材] 警告: 无法连接平台人员名录服务：{exc}", flush=True)
             if strict:
-                raise HTTPException(status_code=503, detail=msg) from exc
+                raise HTTPException(status_code=503, detail="无法连接平台人员名录服务，请稍后重试") from exc
             return []
 
     async def resolve_real_name(username: str) -> str:
@@ -867,7 +898,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>项目审计专员已开通授权</title>
+<title>项目全过程智能审计已开通授权</title>
 {tokens_link}<style>
   :root {{
     color-scheme: light dark;
@@ -896,8 +927,8 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
 </head>
 <body>
   <main class="card">
-    <h1>项目审计专员已开通授权</h1>
-    <p>当前个人工作台尚未装载项目审计专员能力，点击下方按钮重启一次工作台即可完整启用（历史对话与资料库文件完整保留）。</p>
+    <h1>项目全过程智能审计已开通授权</h1>
+    <p>当前个人工作台尚未装载项目全过程智能审计宿主路由，点击下方按钮重启一次工作台即可完整启用（历史对话与资料库文件完整保留）。</p>
     <p id="err" class="err" role="alert" hidden></p>
     <button id="btn" type="button">立即重启工作台启用</button>
   </main>
@@ -1053,6 +1084,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
         fileName: str = Query(...),
         name: str = Query(default=""),
         description: str = Query(default=""),
+        overwrite: bool = Query(default=False),
     ) -> dict:
         store = get_store()
         caller = resolve_caller(request, write=True)
@@ -1083,6 +1115,7 @@ def create_app(data_dir: Path | None = None, seed_dir: Path | None = None) -> Fa
                 description=description,
                 content=content,
                 actor=caller["username"],
+                overwrite=overwrite,
             )
         audit_log(caller["username"], "上传公共标准事项库", f"{record['name']} ({record['bytes']}B)", real_name=await resolve_real_name(caller["username"]))
         return {"checklist": record, "checklists": store.list_checklists()}

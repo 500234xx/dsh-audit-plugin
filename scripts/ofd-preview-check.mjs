@@ -25,6 +25,7 @@ plugin.ctx = {
     return id === 'stored' ? { header: { cwd: workspace } } : undefined;
   } } : undefined,
 };
+plugin.sessionRequests = { run: (_id, fn) => fn() };
 plugin.reader = { read: async (cwd, path, options, signal) => {
   signal?.throwIfAborted();
   const source = await existingInside(cwd, path);

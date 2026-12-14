@@ -281,21 +281,21 @@ try {
     assert.ok(refs.at(-1).ref.released);
   });
 
-  await check('Excel and Word mount unified editable Univer buffer with worksheet and range anchor', async () => {
+  await check('Excel and Word mount unified read-only Univer buffer with worksheet and range anchor', async () => {
     await show({ path: '金额.xlsx', position: { sheet: '明细表', range: 'B7:B9' }, locator: '明细表B7:B9' });
     assert.ok(document.querySelector('[data-univer-evidence="true"]'));
     const excelMount = univerMounts.at(-1);
     assert.equal(excelMount.name, '金额.xlsx');
-    assert.equal(excelMount.readOnly, false);
+    assert.equal(excelMount.readOnly, true, 'Original evidence Excel preview must be strictly read-only');
     assert.equal(excelMount.sheet, '明细表');
     assert.equal(excelMount.range, 'B7:B9');
     await close();
     assert.equal(excelMount.destroyed, true);
 
-    await show({ path: '合同.docx', position: { page: 2 }, locator: '原件第2页' });
+    await show({ path: '9f8e7d6c5b4a3210_合同.docx', position: { page: 2 }, locator: '原件第2页' });
     const docxMount = univerMounts.at(-1);
-    assert.equal(docxMount.name, '合同.docx');
-    assert.equal(docxMount.readOnly, false);
+    assert.equal(docxMount.name, '合同.docx', '16-char snapshot hex hash stripped in evidence modal title');
+    assert.equal(docxMount.readOnly, true, 'Original evidence Word preview must be strictly read-only');
     await close();
     assert.equal(docxMount.destroyed, true);
 
@@ -380,6 +380,27 @@ try {
     assert.equal(document.querySelector('[data-page-evidence]'), null);
     await close();
     readFailure = null;
+  });
+
+  await check('deleted native session falls back cleanly to host evidence-file snapshot endpoint', async () => {
+    retainFailure = '原对话已清理';
+    bridge.fetchImpl = async url => {
+      assert.ok(String(url).includes('/api/audit-desktop/evidence-file?'));
+      return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+        status: 200,
+        headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      });
+    };
+    try {
+      await show({ path: '历史结算表.xlsx', position: { sheet: '汇总', range: 'A1:C3' } });
+      assert.ok(document.querySelector('[data-univer-evidence="true"]'));
+      assert.equal(univerMounts.at(-1).name, '历史结算表.xlsx');
+      assert.equal(univerMounts.at(-1).readOnly, true);
+      await close();
+    } finally {
+      delete bridge.fetchImpl;
+      retainFailure = null;
+    }
   });
 
   await check('StrictMode effect replay keeps a live Univer buffer until close', async () => {

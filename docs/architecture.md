@@ -12,8 +12,8 @@ flowchart TB
     end
 
     subgraph 立项快照["任务发起与防篡改范围冻结"]
-        START["获权审计员发起审计（Web 单工作空间自动绑定 / 桌面端多工作区可选）<br/>选用公共标准事项库模板或从本地/个人资料库选件 + 上传送审资料包(ZIP/RAR/PDF/OFD/Office)"]
-        FREEZE["开审瞬间冻结三大快照至个人工作区：<br/>原事项行与程序核查点 + 原始资料字节 SHA256 + 当期政策与三级分类参考库快照"]
+        START["获权审计员发起审计（支持下载空白标准事项表模板 / 选用公共模板 / 本地或资料库选件）<br/>即时预览识别工作表与事项行（支持整表全审或勾选事项子集）+ 上传送审资料包(ZIP/RAR/PDF/OFD/Office)"]
+        FREEZE["开审瞬间冻结三大快照至个人工作区：<br/>所选事项行与程序核查点 + 原始资料字节 SHA256 + 当期政策与三级分类参考库快照"]
     end
 
     subgraph 确定性核查["防幻觉逐页核查与正反证据链校验"]
@@ -21,9 +21,9 @@ flowchart TB
         CHECK["按冻结核查点逐一挂接支持/反证原文定位与页图观察<br/>宿主强校验回执真实性、单元格/页码定位与完备性，拒绝无回执幻觉引用"]
     end
 
-    subgraph 成果归档["原文溯源复核与受控版本锁 Word 成果"]
-        PREVIEW["审计过程按原 Excel 顺序只读呈现核查结论<br/>点击「查看原文」弹窗精准定位 PDF 页码、Excel 选区、Office 转版页或 OFD 签章页图"]
-        WORD["标准母版自动生成《审计记录》《审计底稿》真实 DOCX<br/>页内复用底座 Univer 受控版本锁精修（分析更新不覆盖人工稿，支持保留旧稿生成新版）→ 沉淀个人资料库与导出"]
+    subgraph 成果归档["原文只读溯源、补件续审与受控 Word/台账成果"]
+        PREVIEW["审计过程顶栏统计筛选 + 逐事项彩色结论与定性依据呈现（支持补充资料续审与单项追问重核）<br/>点击「查看原文」经宿主独立快照通道严格只读定位 PDF/OFD 页图、Excel 选区或 Office 版式"]
+        WORD["标准母版自动生成《审计记录》《审计底稿》DOCX 及《审计核查与待补资料台账.xlsx》<br/>页内复用底座 Univer 受控版本锁精修（历史版本与巡检态严格只读）→ 沉淀个人资料库（可读项目目录 + 7天回收站保护）"]
     end
 
     AUTH --> CURATE --> START --> FREEZE --> READ --> CHECK --> PREVIEW --> WORD
@@ -42,8 +42,8 @@ flowchart LR
     end
 
     subgraph HostEngine["个人实例容器 / 桌面本机宿主（src/ → lib/plugin.js + lib/scope.js）"]
-        API_H["plugin.ts Connection Fetch 相对路由<br/>/api/audit-desktop/{data,document,download}"]
-        CORE["core/{service,runs,launches,checklists,references,exporter}.ts<br/>写锁顺序(exporter→service→runs→launches) + 回执强校验 + 母版渲染"]
+        API_H["plugin.ts Connection Fetch 相对路由<br/>/api/audit-desktop/{data,document,download,evidence-file}"]
+        CORE["core/{service,runs,launches,checklist,references,exporter,ledger}.ts<br/>写锁顺序(exporter→service→runs→launches) + 回执强校验 + 母版与台账渲染"]
         IO_H["io/{archive,office,pdf,excel,ofd,process}.ts<br/>DSH_DOC_RUNTIME_DIR(/opt/dsh-runtime) 或随包 win32-x64 离线运行时"]
         SCLIENT["core/shared-client.ts<br/>内网只读同步公共参考库与标准事项库字节"]
     end

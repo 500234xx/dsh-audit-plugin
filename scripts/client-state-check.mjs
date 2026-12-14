@@ -8,7 +8,17 @@ import {
   navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone,
 } from '../src/client/state.js';
 import { describeError, sessionFailure, displayError, deleteFailure } from '../src/client/errors.js';
-import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, isWebSubpathMode, userSubpathPrefix } from '../src/client/urls.js';
+import {
+  hostApiUrl,
+  checklistPreviewApiUrl,
+  checklistTemplateDownloadUrl,
+  evidenceFileApiUrl,
+  supplementUploadApiUrl,
+  libraryApiUrl,
+  sharedApiUrl,
+  isWebSubpathMode,
+  userSubpathPrefix,
+} from '../src/client/urls.js';
 import { isAllowedLibraryFile, formatBytes, formatLibraryTimestamp, mergeStagedFiles, normalizeLibraryNodes } from '../src/client/library-picker.js';
 
 const state = createInitialState();
@@ -34,7 +44,8 @@ assert.equal(navigatedPatch({ page: 'results', view: 'word' }).preview, null, 't
 const files = { name: '事项库.xlsx' }, pack = { name: '资料.zip' };
 assert.equal(canStartAudit({ ...state.start }), false);
 assert.equal(canStartAudit({ ...state.start, library: files }), false);
-assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack] }), true);
+assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack], scopeMode: 'subset', selectedSources: [] }), false, 'subset mode requires at least 1 selected checklist row');
+assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack], scopeMode: 'subset', selectedSources: ['事项.xlsx#Sheet1!A2:G2'] }), true);
 assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack], started: true }), false);
 assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack], attempt: { sessionId: 'x' } }), false);
 assert.equal(canStartAudit({ ...state.start, library: files, packages: [pack], started: true, attempt: null }), false, 'a started attempt cannot restart without explicit reset');
@@ -64,8 +75,11 @@ assert.equal(isWebSubpathMode({ pathname: '/' }), false);
 assert.equal(isWebSubpathMode({ pathname: '/user/zhangsan/workbench' }), true);
 assert.equal(hostApiUrl('data', { pathname: '/' }), '/api/audit-desktop/data');
 assert.equal(hostApiUrl('document', { pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/document');
-assert.equal(demoProjectApiUrl({ pathname: '/' }), '/api/audit-desktop/demo-project');
-assert.equal(demoProjectApiUrl({ pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/demo-project');
+assert.equal(checklistPreviewApiUrl({ pathname: '/' }), '/api/audit-desktop/checklist-preview');
+assert.equal(checklistPreviewApiUrl({ pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/checklist-preview');
+assert.equal(checklistTemplateDownloadUrl({ pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/download?kind=template');
+assert.equal(evidenceFileApiUrl({ session: 's1', path: 'a.pdf' }, { pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/evidence-file?session=s1&path=a.pdf');
+assert.equal(supplementUploadApiUrl({ session: 's1', name: '补件.pdf' }, { pathname: '/user/zhangsan/' }), '/user/zhangsan/api/audit-desktop/supplement?session=s1&name=%E8%A1%A5%E4%BB%B6.pdf');
 assert.equal(libraryApiUrl('tree', { pathname: '/' }), '/api/dsh-web-library/tree');
 assert.equal(libraryApiUrl('download', { pathname: '/user/zhangsan/' }), '/user/zhangsan/api/dsh-web-library/download');
 assert.equal(sharedApiUrl('bootstrap'), '/services/platform/apps/audit/api/shared/bootstrap');

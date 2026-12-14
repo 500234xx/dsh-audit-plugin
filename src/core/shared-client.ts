@@ -84,8 +84,6 @@ export class SharedAssetsClient {
         const overlayEnv = (process.env.DSH_AUDIT_OVERLAY_URL || '').trim();
         if (overlayEnv && overlayEnv.toLowerCase() !== 'off') {
             pushUnique(overlayEnv);
-        } else if (platform && process.env.JUPYTERHUB_USER) {
-            pushUnique(`http://${encodeURIComponent(serviceName)}:8000`);
         }
         return candidates;
     }

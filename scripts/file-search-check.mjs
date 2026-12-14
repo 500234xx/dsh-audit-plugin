@@ -112,9 +112,9 @@ try {
     const code = stripTypeScriptTypes(raw, { mode: 'transform' }).replace(/^import[^\n]*\n/gm, '').replaceAll('import.meta.url', 'moduleUrl').replaceAll('export class ', 'class ').replaceAll('export const ', 'const ').replace('export default AuditDesktop;', '');
     const bindings = { Service, join, relative, resolve, ...util, moduleUrl: new URL('../src/plugin.ts', import.meta.url).href };
     const Desktop = Function(...Object.keys(bindings), code + '\nreturn AuditDesktop;')(...Object.values(bindings));
-    const run = { workspace, inputDirectory: workspace, reads: Array.from({ length: 171 }, (_, index) => ({ path: join('资料', '深层', '技术方案V2.TXT'), page: index % 2 + 1, pageCount: 4, stage: 'rendered', imagePath: 'synthetic-image' })) };
+    const run = { workspace, inputDirectory: workspace, errors: [], reads: Array.from({ length: 171 }, (_, index) => ({ path: join('资料', '深层', '技术方案V2.TXT'), page: index % 2 + 1, pageCount: 4, stage: 'rendered', imagePath: 'synthetic-image' })) };
     const runtime = new Desktop({}); runtime.reader = reader;
-    runtime.runs = { ensure: async () => run }; runtime.refs = { snapshot: () => ({}) };
+    runtime.runs = { ensure: async () => run, resolveListErrors: async () => {} }; runtime.refs = { snapshot: () => ({}) };
     const ctx = { sessionId: 'synthetic', workspace };
     const empty = await reader.list(workspace, '资料', 0, 300, { query: '用户报告' });
     assert.equal(empty.total, 0);

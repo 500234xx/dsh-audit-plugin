@@ -5,6 +5,15 @@ import { atomicJson, AuditError, isMissing, jsonFile, KeyedWrites, object, text,
 
 export interface LaunchFile { name:string; bytes:number; role:'items'|'materials'; receiptId?:string; attachmentId?:string; libraryPath?:string; importedPath?:string; digest?:string; }
 export interface LaunchModel { provider:string; model:string; reasoningEffort?:string; }
+export interface LaunchScopeSelection { mode:'all'|'subset'; sources?:string[]; }
+function launchScopeSelection(value:unknown):LaunchScopeSelection{
+    const v=object(value),mode=text(v.mode,'事项核查范围模式',true,32);
+    if(mode!=='all'&&mode!=='subset')throw new AuditError('INVALID_INPUT','事项核查范围模式须为all或subset');
+    if(mode==='all')return {mode:'all'};
+    const sources=array(v.sources,'勾选事项行列表',2000).map(item=>text(item,'事项原行位置',true,1500));
+    if(!sources.length)throw new AuditError('INVALID_INPUT','自选事项子集至少需勾选一条审计事项');
+    return {mode:'subset',sources:[...new Set(sources)]};
+}
 function launchModel(value:unknown):LaunchModel{
     const v=object(value),selection:LaunchModel={provider:text(v.provider,'模型提供方',true,300),model:text(v.model,'模型名称',true,300)};
     if(v.reasoningEffort!==undefined)selection.reasoningEffort=text(v.reasoningEffort,'推理强度',true,100);
@@ -12,7 +21,7 @@ function launchModel(value:unknown):LaunchModel{
 }
 export interface Launch {
     version:1; revision:number; requestId:string; sessionId:string; title:string; target:string;
-    workspacePath?:string; workspaceId?:string; model?:LaunchModel; prepared:boolean; sent:boolean; files:LaunchFile[];
+    workspacePath?:string; workspaceId?:string; model?:LaunchModel; scopeSelection?:LaunchScopeSelection; prepared:boolean; sent:boolean; files:LaunchFile[];
 }
 /** Only staging metadata. Native DSH owns attachment bytes, message admission and execution. */
 export class LaunchStore {
@@ -36,6 +45,7 @@ export class LaunchStore {
         const launch:Launch={version:1,revision:1,requestId,sessionId:'session-'+randomUUID(),title:text(v.title,'项目名称',true,500),target:text(v.target,'项目选择',true,300),files,prepared:false,sent:false};
         if(v.workspacePath)launch.workspacePath=text(v.workspacePath,'工作区路径',true);
         if(v.model!==undefined)launch.model=launchModel(v.model);
+        if(v.scopeSelection!==undefined)launch.scopeSelection=launchScopeSelection(v.scopeSelection);
         await this.persist(launch);return launch;
     });}
     async update(requestId:string,revision:number,patch:Partial<Launch>):Promise<Launch>{return this.writes.run('pending',async()=>{
@@ -55,7 +65,7 @@ export class LaunchStore {
         if(!current||current.requestId!==requestId||current.revision!==revision)throw new AuditError('LAUNCH_CONFLICT','待继续任务已更新，请重新读取',409);
         if(current.workspacePath||current.workspaceId||current.prepared||current.sent||current.files.some(file=>file.receiptId||file.attachmentId||file.importedPath))throw new AuditError('LAUNCH_BOUND','本次任务已绑定工作区或附件，请继续原任务；更换项目请另起任务',409);
         const v=object(input),target=text(v.target,'项目选择',true,300);
-        const next:Launch={...current,title:text(v.title,'项目名称',true,500),target,model:launchModel(v.model),revision:current.revision+1};
+        const next:Launch={...current,title:text(v.title,'项目名称',true,500),target,model:launchModel(v.model),...(v.scopeSelection!==undefined?{scopeSelection:launchScopeSelection(v.scopeSelection)}:{}),revision:current.revision+1};
         if(target!=='new')next.workspacePath=text(v.workspacePath,'工作区路径',true);
         await this.persist(next);return next;
     });}

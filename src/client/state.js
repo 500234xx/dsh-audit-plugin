@@ -8,9 +8,11 @@
 /**
  * @typedef {{ provider:string, model:string, reasoningEffort?:string }} ModelSelection
  * @typedef {'policy'|'classification'|'checklists'|'admins'} ReferenceViewKind
- * @typedef {'checklist'|'materials'} LibraryPickerMode
+ * @typedef {'checklist'|'materials'|'supplement'} LibraryPickerMode
  * @typedef {File | { name:string, size:number, type?:string, libraryPath?:string, source?:'library' }} StagedAuditFile
+ * @typedef {{ loading:boolean, error:string, data:any|null }} ChecklistPreviewState
  * @typedef {{ target:string, name:string, library:StagedAuditFile|null, sharedChecklistId:string, packages:StagedAuditFile[], model:ModelSelection|null,
+ *   scopeMode:'all'|'subset', selectedSources:string[], scopeFilter:string, checklistPreview:ChecklistPreviewState|null,
  *   attempt:any|null, started:boolean, progress:string }} StartState
  * @typedef {{ page:'start'|'results'|'references', view:'review'|'word', wordKind:'record'|'workpaper',
  *   wordVersion:string, wordGeneration:number, sessionId:string|null, run:any|null, live:any|null,
@@ -21,7 +23,9 @@
  *   deleteTask:any|null, deleteError:string, confirmDialog:any|null, referenceKind:ReferenceViewKind,
  *   expandedProjects:Record<string,boolean>, referenceDirty:boolean, referenceBusy:boolean,
  *   singleWorkspace:boolean, sharedServiceEnabled:boolean, sharedBootstrap:any|null,
- *   libraryAvailable:boolean|null, libraryPicker:{ mode:LibraryPickerMode }|null, start:StartState }} AuditState
+ *   libraryAvailable:boolean|null, libraryPicker:{ mode:LibraryPickerMode }|null,
+ *   processFilter:'all'|'issue'|'insufficient'|'blocked'|'no_issue'|'pending', processQuery:string, processPage:number,
+ *   supplementOpen:boolean, supplementFiles:StagedAuditFile[], start:StartState }} AuditState
  */
 
 /** @returns {AuditState} */
@@ -38,13 +42,23 @@ export function createInitialState() {
     expandedProjects: {}, referenceDirty: false, referenceBusy: false,
     singleWorkspace: false, sharedServiceEnabled: false, sharedBootstrap: null,
     libraryAvailable: null, libraryPicker: null,
-    start: { target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: null, attempt: null, started: false, progress: '' },
+    processFilter: 'all', processQuery: '', processPage: 0,
+    supplementOpen: false, supplementFiles: [],
+    start: {
+      target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: null,
+      scopeMode: 'all', selectedSources: [], scopeFilter: '', checklistPreview: null,
+      attempt: null, started: false, progress: '',
+    },
   };
 }
 
 /** @param {AuditState} state @returns {StartState} */
 export function defaultStart(state) {
-  return { target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: state.start.model || null, attempt: null, started: false, progress: '' };
+  return {
+    target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: state.start.model || null,
+    scopeMode: 'all', selectedSources: [], scopeFilter: '', checklistPreview: null,
+    attempt: null, started: false, progress: '',
+  };
 }
 
 /**
@@ -58,7 +72,9 @@ export function taskOpenPatch(sessionId, context) {
   return {
     page: 'results', view: context.view, wordKind: context.wordKind, wordVersion: context.wordVersion || '',
     sessionId, run: null, live: null, result: null, checklists: [], checklistWarnings: [],
-    wordDirty: false, documentMeta: null, nativeSessionError: '', preview: null, libraryPicker: null, error: '', notice: '',
+    wordDirty: false, documentMeta: null, nativeSessionError: '', preview: null, libraryPicker: null,
+    processFilter: 'all', processQuery: '', processPage: 0, supplementOpen: false, supplementFiles: [],
+    error: '', notice: '',
   };
 }
 
@@ -70,6 +86,7 @@ export function clearTaskPatch(page) {
   return {
     page, sessionId: null, run: null, live: null, result: null, checklists: [], checklistWarnings: [],
     preview: null, libraryPicker: null, wordVersion: '', exported: null, warnings: [], nativeSessionError: '', wordDirty: false,
+    processFilter: 'all', processQuery: '', processPage: 0, supplementOpen: false, supplementFiles: [],
   };
 }
 
@@ -78,12 +95,13 @@ export function clearTaskPatch(page) {
  * @param {Record<string, any>} patch
  */
 export function navigatedPatch(patch) {
-  return { ...patch, error: '', notice: '', preview: null, libraryPicker: null };
+  return { ...patch, error: '', notice: '', preview: null, libraryPicker: null, supplementOpen: false };
 }
 
 /** @param {StartState} start */
 export function canStartAudit(start) {
-  return Boolean(!start.started && !start.attempt && start.library && start.packages.length > 0);
+  const scopeReady = start.scopeMode !== 'subset' || (Array.isArray(start.selectedSources) && start.selectedSources.length > 0);
+  return Boolean(!start.started && !start.attempt && start.library && start.packages.length > 0 && scopeReady);
 }
 
 /** @param {AuditState} state @param {Partial<StartState>} patch */

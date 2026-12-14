@@ -24,7 +24,10 @@ import { extractArchive } from '../lib/io/archives.js'
 import { runtimePaths } from '../lib/io/process.js'
 import { officeConvert } from '../lib/io/process.js'
 
-const RUNTIME = process.env.DSH_AUDIT_RUNTIME || 'C:/Users/uu/dev/audit-runtime-input'
+const RUNTIME = (process.env.DSH_AUDIT_RUNTIME || '').trim()
+if (!RUNTIME) {
+  throw new Error('format-matrix-check requires DSH_AUDIT_RUNTIME pointing to a local headless Office/Java/7zip runtime directory')
+}
 const root = await mkdtemp(join(tmpdir(), 'audit-matrix-'))
 const workspace = join(root, 'workspace')
 await mkdir(join(workspace, '原始资料'), { recursive: true })

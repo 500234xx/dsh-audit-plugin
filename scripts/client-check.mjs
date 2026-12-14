@@ -24,7 +24,7 @@ const selectedCheck=checkFlag>=0?process.argv[checkFlag+1]:null;
 for(const statement of ["import { mount as mountWord } from './audit-word-editor.js';","import { createReferencePanel } from './references.js';","import { registerAuditEntry } from './audit-entry.js';","import { auditExecutionState, buildAuditNavigation } from './audit-navigation.js';","import { createAuditSidebar } from './audit-sidebar.js';","import { createAuditProcess } from './audit-process.js';","import { createEvidencePreview, EVIDENCE_PREVIEW_INJECT } from './evidence-preview.js';","import { createAuditTaskDelete } from './audit-task-delete.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 source=source.replace("import './audit-ui.css';",'');
 source=source.replace("import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';",'');
-for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';","import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';","import { createLibraryPickerModal, fetchLibraryFile, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
+for(const statement of ["import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone } from './state.js';","import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';","import { hostApiUrl, checklistPreviewApiUrl, checklistTemplateDownloadUrl, supplementUploadApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl, stripSnapshotHashPrefix } from './urls.js';","import { createLibraryPickerModal, fetchLibraryFile, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 for(const statement of ["import { createAuditTaskActions } from './audit-task-actions.js';","import { createConfirmModal } from './confirm-modal.js';"]){assert.ok(source.includes(statement));source=source.replace(statement,'');}
 const base={sessionId:'session/甲',revision:7,workspace:'C:\\synthetic',items:[{id:'i1',title:'模型登记事项'}],project:{name:'合成项目',auditee:'',date:'',indexPrefix:''},records:[{id:'r1',itemId:'i1',outcome:'no_issue',index:'01',title:'合成事项',body:'已保存正文',attachments:'',feedback:'',findings:[],evidence:[
   {path:'资料\\合同 #50%.docx',locator:'原合同第3页签字处',quote:'合成引用',support:'合同签署事实',receiptId:'read-contract',origin:'text'},
@@ -110,11 +110,11 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     if(action==='launchRecover')return json({launch:recover()});
     if(action==='launchBegin'){
       if(beginFailures-->0)return json({error:{code:'LAUNCH_PENDING',message:'合成准备冲突'}},409);
-      storage.launch={version:1,revision:1,requestId:body.requestId,sessionId:'session-'+body.requestId,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,files:body.files,prepared:false,sent:false};return json({launch:storage.launch});}
+      storage.launch={version:1,revision:1,requestId:body.requestId,sessionId:'session-'+body.requestId,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,...(body.scopeSelection?{scopeSelection:body.scopeSelection}:{}),files:body.files,prepared:false,sent:false};return json({launch:storage.launch});}
     if(action==='launchRevise'){
       assert.equal(body.requestId,storage.launch.requestId);assert.equal(body.revision,storage.launch.revision);
       assert.ok(!storage.launch.workspacePath&&!storage.launch.workspaceId&&!storage.launch.prepared&&!storage.launch.sent&&!storage.launch.files.some(file=>file.receiptId||file.attachmentId));
-      storage.launch={...storage.launch,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,revision:storage.launch.revision+1};return json({launch:recover()});
+      storage.launch={...storage.launch,title:body.title,target:body.target,model:body.model,workspacePath:body.workspacePath,...(body.scopeSelection?{scopeSelection:body.scopeSelection}:{}),revision:storage.launch.revision+1};return json({launch:recover()});
     }
     if(action==='launchAbandon'){assert.equal(body.requestId,storage.launch.requestId);assert.ok(!storage.accepted.has(body.requestId));storage.launch=null;return json({abandoned:true});}
     if(action==='launchSave'){
@@ -124,23 +124,47 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
     }
     if(u.pathname.endsWith('/api/dsh-web-library/tree'))return libraryFail?json({detail:'personal library unavailable'},404):json(libraryTree);
     if(u.pathname.endsWith('/api/dsh-web-library/download'))return new Response(new Uint8Array([80,75,3,4,9,9]),{status:200,headers:{'content-type':'application/octet-stream'}});
-    if(u.pathname.endsWith('/demo-project')||action==='seedDemo'){
-      const demoSid='demo-yx20-settlement-2026',demoName='营销2.0计量资产数字化改造项目竣工结算审计（示范样例）';
-      const currentRows=auditRows??[{sessionId:result.sessionId,workspace:result.workspace,projectName:result.project.name,recordCount:1,workpaperCount:1,createdAt:'2026-01-01',updatedAt:'2026-05-01',status:'running'}];
-      const existed=currentRows.some(row=>row.sessionId===demoSid);
-      if(!existed){
-        auditRows=[...currentRows,{sessionId:demoSid,workspace:'C:\\synthetic',projectName:demoName,recordCount:5,workpaperCount:2,createdAt:'2026-11-28T09:00:00Z',updatedAt:'2026-11-28T09:05:00Z',status:'completed'}];
-      }
-      result={...structuredClone(base),sessionId:demoSid,project:{...base.project,name:demoName}};
-      run.name=demoName;run.status='completed';
-      return json({sessionId:demoSid,workspacePath:'C:\\synthetic',projectName:demoName,created:!existed,itemCount:5,recordCount:5,workpaperCount:2,files:['审计记录.docx','审计底稿.docx']});
+    if(u.pathname.endsWith('/checklist-preview')){
+      const previewName=u.searchParams.get('name')||body?.name||'事项表.xlsx';
+      return json({
+        name:previewName,
+        digest:'preview-digest-1',
+        converted:false,
+        totalRows:3,
+        validRows:3,
+        warnings:[],
+        sheets:[{
+          name:'审计事项清单',
+          headerRow:1,
+          note:null,
+          columns:[{column:'A',label:'序号'},{column:'B',label:'审计事项'},{column:'C',label:'核查要求'}],
+          rows:[
+            {row:2,range:'A2:C2',sequence:'01',title:'招标采购合规性',source:`${previewName}#审计事项清单!A2:C2`,checkpointCount:2},
+            {row:3,range:'A3:C3',sequence:'02',title:'合同签订与履约担保',source:`${previewName}#审计事项清单!A3:C3`,checkpointCount:3},
+            {row:4,range:'A4:C4',sequence:'03',title:'竣工结算与数电发票验真',source:`${previewName}#审计事项清单!A4:C4`,checkpointCount:2},
+          ],
+        }],
+      });
+    }
+    if(u.pathname.endsWith('/supplement')){
+      const supName=u.searchParams.get('name')||'补充资料.pdf';
+      return json({ok:true,imported:[{id:'sup-1',name:supName,path:`项目审计专员/审计资料/run-sup/${supName}`,bytes:options.body?.byteLength||16,role:'materials',digest:'sup-d1'}]});
     }
     if(u.pathname.endsWith('/document')){
       if(options.method==='POST')return saveError?json({error:{message:'合成Word冲突'}},409):json({digest:'saved',edited:true,sourceRevision:result.revision,analysisChanged:false});
       if(wordLoadFailures>0){wordLoadFailures--;return json({error:{message:'合成Word读取失败'}},500);}
       return new Response(new Uint8Array([80,75,3,4]),{headers:{etag:'"old"','x-document-edited':'false','x-source-revision':String(result.revision),'x-analysis-changed':'false'}});
     }
-    if(u.pathname.endsWith('/download'))return new Response(new Uint8Array([80,75,3,4]));
+    if(u.pathname.endsWith('/download')){
+      const dlKind=u.searchParams.get('kind');
+      if(dlKind==='template'){
+        return new Response(new Uint8Array([80,75,3,4,5,5]),{headers:{'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename*=UTF-8''${encodeURIComponent('标准审计事项表模板.xlsx')}`}});
+      }
+      if(dlKind==='ledger'){
+        return new Response(new Uint8Array([80,75,3,4,7,7]),{headers:{'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename*=UTF-8''${encodeURIComponent('合成项目-审计核查台账.xlsx')}`}});
+      }
+      return new Response(new Uint8Array([80,75,3,4]));
+    }
     const portalHtml='<!DOCTYPE html><html lang="zh-CN"><head><title>渝电小信 · 访问提示</title></head><body>404</body></html>';
     const html404=()=>new Response(portalHtml,{status:404,headers:{'content-type':'text/html; charset=utf-8'}});
     if(u.pathname==='/services/platform/apps/audit/api/shared/bootstrap')return sharedBootstrap?json(sharedBootstrap):(sharedHtmlError?html404():json({detail:'not enabled'},404));
@@ -153,6 +177,10 @@ async function harness(storage={launch:null,accepted:new Set(),receipts:new Set(
       if(body?.dryRun){
         const files=(body.paths||[]).map(p=>({path:p,name:String(p).split('/').pop(),bytes:4096}));
         return json({ok:true,mode:'local',files});
+      }
+      if(!body?.requestId&&body?.sessionId){
+        const imported=(body.files||[]).map((f,idx)=>({id:'sup-lib-'+idx,path:'项目审计专员/审计资料/run-local/'+f.name,name:f.name,bytes:4096,role:f.role||'materials'}));
+        return json({ok:true,imported});
       }
       assert.equal(body.requestId,storage.launch.requestId);assert.equal(body.revision,storage.launch.revision);
       const importedPath='项目审计专员/审计资料/run-local/'+body.name;
@@ -601,7 +629,7 @@ await check('audit process is read only while original requirements and evidence
 
 await check('Word save is POST exact bytes and selected export downloads one document',async h=>{
   await h.open();await h.click('审计成果');const editor=h.editors.at(-1);editor.change();await h.settle();assert.equal(h.unload(),true);await h.click('保存Word');const saved=h.requests.find(r=>r.action==='/api/audit-desktop/document'&&r.method==='POST');assert.equal(saved.headers['If-Match'],'"old"');assert.deepEqual(saved.bytes,[80,75,9,9]);assert.equal(h.unload(),false);
-  const select=nodes(h.tree(),n=>n.type==='select'&&n.props.value==='record')[0];select.props.onChange({target:{value:'workpaper'}});await h.settle();await h.click('导出Word');assert.deepEqual(h.downloads,['审计底稿.docx']);assert.ok(h.requests.filter(r=>r.action==='/api/audit-desktop/download').every(r=>r.url.includes('kind=workpaper')));
+  await h.click('审计底稿');await h.click('导出Word');assert.deepEqual(h.downloads,['审计底稿.docx']);assert.ok(h.requests.filter(r=>r.action==='/api/audit-desktop/download').every(r=>r.url.includes('kind=workpaper')));
 });
 await check('Word export uses official file actions and confirms native completion',async h=>{
   await h.open();await h.click('审计成果');await h.click('导出Word');
@@ -755,12 +783,12 @@ await check('business navigation is reachable through one additive native panel 
 });
 await check('same round retains Word type when its task opens native chat',async h=>{
   await h.open();await h.click('审计成果');
-  const kind=nodes(h.tree(),n=>n.type==='select'&&n.props.value==='record')[0];kind.props.onChange({target:{value:'workpaper'}});await h.settle();
+  await h.click('审计底稿');
   await h.click('审计成果');const row=nodes(h.tree(),node=>node.type==='button'&&node.props.className?.startsWith('ad-project'))[0];await row.props.onClick();await h.settle();await h.click('打开会话');
   assert.deepEqual(h.navigation.at(-1),['session',base.sessionId]);
   await h.click('审计成果');
   assert.equal(text(nodes(h.tree('main'),node=>node.type==='h1')[0]),'审计成果');
-  assert.ok(nodes(h.tree(),n=>n.type==='select'&&n.props.value==='workpaper').length);
+  assert.equal(h.button('审计底稿').props['aria-pressed'],true);
   assert.equal(h.requests.filter(request=>request.action==='files').length,0,'已删除资料页不再读取目录分页');
 });
 await check('failed startup survives leaving the form and reuses uploaded receipts session and requestId',async h=>{
@@ -1070,24 +1098,72 @@ if(!selectedCheck||selectedCheck==='personal library picker navigates folders fi
     assert.match(String(libBtn.props.title||''),/不可达/);
   }finally{unreachable.cleanup();}
 }
-if(!selectedCheck||selectedCheck==='empty and populated audit history seed and open demo sample project idempotently'){
+if(!selectedCheck||selectedCheck==='real production checklist template subset scope ledger export and supplemental review loop'){
   const h=await harness({launch:null,accepted:new Set(),receipts:new Set()},{pathname:'/user/zhangsan/',singleWorkspace:true,auditRows:[]});
   try{
+    assert.equal(text(h.tree()).includes('加载示范样例'),false,'彻底退役假示范样例入口');
+    await h.click('下载空白事项表模板');
+    assert.ok(h.downloads.includes('标准审计事项表模板.xlsx'),'支持一键下载标准空白事项表模板');
+
     await h.click('审计历史');
-    assert.ok(text(h.tree()).includes('加载示范审计样例项目'),'空审计历史展示显眼的加载示范审计样例项目按钮');
-    assert.ok(text(h.tree()).includes('数电发票(.ofd)验真证据链'),'展示单行价值说明');
-    await h.click('加载示范审计样例项目');
-    const demoPost=h.requests.filter(r=>String(r.url||'').includes('/user/zhangsan/api/audit-desktop/demo-project')&&r.method==='POST');
-    assert.equal(demoPost.length,1,'点击按钮调用子路径 POST /demo-project');
-    assert.equal(h.requests.filter(r=>r.action==='nativePrompt').length,0,'示范样例秒级直出不触发大模型消耗');
-    assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,'demo-yx20-settlement-2026','加载完成后自动打开示范项目详情页');
-    assert.equal(text(nodes(h.tree('main'),n=>n.type==='h1')[0]),'审计过程');
+    assert.ok(text(h.tree()).includes('当前还没有审计任务'),'空审计历史展示真实引导');
+    assert.equal(text(h.tree()).includes('加载示范审计样例项目'),false,'空审计历史不再展示假样例按钮');
+    await h.click('前往发起审计');
+    assert.equal(text(nodes(h.tree('main'),n=>n.type==='h1')[0]),'发起审计');
+
+    const inputs=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='file');
+    const checklistBytes=new Uint8Array([80,75,3,4,1,2,3]);
+    inputs[0].props.onChange({target:{files:[{name:'结算事项表.xlsx',size:checklistBytes.byteLength,arrayBuffer:async()=>checklistBytes.buffer}]}});
+    await h.settle();
+    assert.ok(text(h.tree()).includes('已识别 1 张事项表 · 共 3 项可核查事项'),'选定事项表后即时解析工作表与事项数');
+    await h.click('自选核查子集');
+    await h.click('清空勾选');
+    assert.equal(h.button('开始智能取证核查').props.disabled,true,'子集模式 0 勾选时禁止开审');
+    inputs[1].props.onChange({target:{files:[{name:'送审结算包.zip',size:2048}]}});
+    await h.settle();
+    assert.equal(h.button('开始智能取证核查').props.disabled,true,'即使已选资料包，子集 0 勾选仍禁止开审');
+    const checkboxes=nodes(h.tree(),n=>n.type==='input'&&n.props.type==='checkbox');
+    assert.equal(checkboxes.length,3);
+    checkboxes[0].props.onChange();
+    checkboxes[2].props.onChange();
+    await h.settle();
+    assert.equal(h.button('开始智能取证核查').props.disabled,false,'勾选 2 项子集后允许开审');
+    await h.click('开始智能取证核查');
+    const launchBeginReq=h.requests.find(r=>r.action==='launchBegin');
+    assert.deepEqual(launchBeginReq.body.scopeSelection,{
+      mode:'subset',
+      sources:['结算事项表.xlsx#审计事项清单!A2:C2','结算事项表.xlsx#审计事项清单!A4:C4'],
+    });
+    const firstPrompt=h.requests.find(r=>r.action==='nativePrompt');
+    assert.ok(firstPrompt.body.content.some(b=>b.type==='text'&&b.text.includes('本轮事项范围：')&&b.text.includes('结算事项表.xlsx#审计事项清单!A4:C4')));
+
+    await h.setAuditRows([{sessionId:base.sessionId,workspace:base.workspace,projectName:'营销计量改造结算审计',recordCount:1,workpaperCount:1,createdAt:'2026-12-01T08:00:00Z',status:'completed'}]);
     await h.click('审计历史');
-    assert.ok(h.button('加载示范样例'),'非空审计历史顶栏保留次级加载示范样例入口');
-    await h.click('加载示范样例');
-    assert.equal(h.historyActions().hooks.audit.getSnapshot().list.filter(r=>r.sessionId==='demo-yx20-settlement-2026').length,1,'二次点击不产生重复示范任务');
-    assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,'demo-yx20-settlement-2026');
-    checks++;console.log('PASS empty and populated audit history seed and open demo sample project idempotently');
+    assert.ok(text(h.tree()).includes('累计审计任务')&&text(h.tree()).includes('营销计量改造结算审计'),'非空审计历史右侧展示任务总览卡片与指标');
+    await h.click('查看证据链');
+    assert.equal(h.historyActions().hooks.audit.getSnapshot().sessionId,base.sessionId);
+
+    await h.click('导出核查台账');
+    assert.ok(h.downloads.includes('合成项目-审计核查台账.xlsx'),'一键导出三表 Excel 核查台账');
+
+    await h.click('补充资料续审');
+    const supDialog=()=>nodes(h.tree(),n=>n.type==='dialog'&&n.props.title==='补充资料续审')[0];
+    assert.ok(supDialog(),'打开补充资料续审弹窗');
+    const supInput=nodes(supDialog(),n=>n.type==='input'&&n.props.type==='file')[0];
+    const supBytes=new Uint8Array([37,80,68,70]);
+    supInput.props.onChange({target:{files:[{name:'隐蔽工程签证单.pdf',size:supBytes.byteLength,arrayBuffer:async()=>supBytes.buffer}]}});
+    await h.settle();
+    await h.click('导入并继续核查（1）');
+    assert.ok(h.requests.some(r=>String(r.url||'').includes('/user/zhangsan/api/audit-desktop/supplement?')&&r.url.includes(encodeURIComponent('隐蔽工程签证单.pdf'))),'通过子路径上传补充资料快照');
+    assert.ok(h.requests.filter(r=>r.action==='nativePrompt').at(-1).body.content[0].text.includes('隐蔽工程签证单.pdf'),'自动向审计会话发送续审指令');
+
+    await clickAndAnswerConfirm(h,'追问 / 重新核查本项',true);
+    assert.ok(h.requests.filter(r=>r.action==='nativePrompt').at(-1).body.content[0].text.includes('原 Excel 事项名称'),'支持针对单个事项提交重新核查');
+
+    h.button('删除任务').props.onClick();await h.settle();
+    assert.ok(text(deleteDialog(h)).includes('资料库 → 回收站'),'Web 单工作空间模式删除弹窗提示移入 7 天回收站');
+    deleteButton(deleteDialog(h),'取消').props.onClick();await h.settle();
+    checks++;console.log('PASS real production checklist template subset scope ledger export and supplemental review loop');
   }finally{h.cleanup();}
 }
 if(!selectedCheck||selectedCheck==='pre-restart hot-mounted web client renders one-click workbench restart action'){

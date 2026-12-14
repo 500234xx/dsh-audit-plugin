@@ -60,19 +60,18 @@ def signature(d):
 for kind,title in [('record','审 计 记 录'),('workpaper','审 计 底 稿')]:
  d=base(title);t=table(d)
  row(t,'审计项目','{{projectName}}');row(t,'被审计单位','{{auditee}}');row(t,'审计事项','{{title}}')
- row(t,'审计事项记录' if kind=='record' else '审计内容','{{body}}',9.2 if kind=='record' else 8.2)
+ row(t,'审计事项记录' if kind=='record' else '审计内容','{{body}}',6.2 if kind=='record' else 5.2)
  row(t,'附件','{{attachments}}',1.3)
- if kind=='workpaper':row(t,'问题分类','{{classification}}');row(t,'整改分类','{{remediation}}')
- d.add_page_break()
- t=table(d)
- if kind=='record':
-  row(t,'核实情况及反馈意见','{{feedback}}',12.5)
-  row(t,'确认','单位公章：\n经办人：\n日期：',2.0)
+ if kind=='workpaper':
+  row(t,'问题分类','{{classification}}')
+  row(t,'整改分类','{{remediation}}')
+  row(t,'政策依据','{{policyBasis}}',2.2)
+  row(t,'审计意见或建议','{{suggestion}}',1.8)
+  row(t,'被审计单位意见','{{auditeeOpinion}}',2.2)
+  row(t,'确认','被审计单位盖章：\n负责人或者其确定的人员签名：\n日期：',1.8)
  else:
-  row(t,'政策依据','{{policyBasis}}',4.0)
-  row(t,'审计意见或建议','{{suggestion}}',2.5)
-  row(t,'被审计单位意见','{{auditeeOpinion}}',6.0)
-  row(t,'确认','被审计单位盖章：\n负责人或者其确定的人员签名：\n日期：',2.1)
+  row(t,'核实情况及反馈意见','{{feedback}}',2.6)
+  row(t,'确认','单位公章：\n经办人：\n日期：',1.8)
  signature(d)
  d.core_properties.title=title.replace(' ','');d.core_properties.author='';d.core_properties.subject='审计固定字段模板';d.core_properties.comments=''
  d.save(root/(kind+'.docx'))

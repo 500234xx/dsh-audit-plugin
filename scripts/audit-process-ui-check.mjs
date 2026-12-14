@@ -5,6 +5,8 @@ import { createAuditProcess, verifiedItemEvidence } from '../src/client/audit-pr
 const React = {
   createElement(type, props, ...children) { return { type, props: props || {}, children: children.flat(Infinity).filter(v => v !== null && v !== undefined && v !== false) }; },
   useState(value) { return [value, () => {}]; },
+  useRef(value) { return { current: value }; },
+  useEffect() {},
 };
 const calls = [];
 const sessionId = 'audit-existing';
@@ -135,3 +137,101 @@ assert.deepEqual(sourceValues(coverageTree(coveredPoints.map(point=>({...point,s
 assert.deepEqual(sourceValues(coverageTree(coveredPoints,coveredFields.map(field=>{const {sourceRef,...historical}=field;return historical;}))),coveredFields.map(field=>field.value),'缺少单元格来源身份时保留原字段');
 assert.deepEqual(sourceValues(coverageTree([])),coveredFields.map(field=>field.value),'旧成果未冻结核查点时完整保留原字段');
 console.log('PASS original-field deduplication: same-cell full ordered coverage only; partial, mismatched and historical input preserved.');
+
+// Structured findings, status tone badges, filter pills, per-item follow-up, and >20 pagination.
+const multiRows = Array.from({ length: 23 }, (_, idx) => ({
+  key: `row-${idx + 2}`,
+  row: idx + 2,
+  sequence: String(idx + 1).padStart(2, '0'),
+  title: `专项核查事项${idx + 1}`,
+  itemId: `item-${idx + 1}`,
+  fields: [{ column: 'B', label: '审计事项', value: `专项核查事项${idx + 1}` }],
+}));
+const multiChecklist = { name: '大型结算事项表.xlsx', sheets: [{ name: '清单', headerRow: 1, rows: multiRows }] };
+const findingsResult = {
+  items: multiRows.map(r => ({ id: r.itemId, checkpoints: [{ id: `${r.itemId}-cp1`, requirement: `核对${r.title}原件` }] })),
+  records: [
+    {
+      itemId: 'item-1',
+      title: '不应展示的模型标题',
+      body: '不应展示的模型正文大段说明',
+      outcome: 'issue',
+      evidence: [evidence],
+      checks: [{ checkpointId: 'item-1-cp1', status: 'contradicted', evidenceLinks: [{ evidenceIndex: 0, relation: 'contradict', reason: '结算超合同价' }] }],
+      findings: [{
+        id: 'f-1',
+        kind: 'confirmed',
+        summary: '结算金额超出合同约定上限',
+        body: '送审结算单汇总金额较施工合同约定总价超支 18.50 万元，无补充协议。',
+        classification: ['工程管理', '竣工结算', '超合同结算'],
+        policies: [{ id: 'p-1', name: '工程竣工结算管理办法', documentNumber: '渝电审〔2025〕12号', article: '第十四条' }],
+        missingEvidence: [],
+        suggestion: '据实核减超合同结算款 18.50 万元。',
+      }],
+    },
+    {
+      itemId: 'item-2',
+      outcome: 'insufficient',
+      evidence: [],
+      checks: [{ checkpointId: 'item-2-cp1', status: 'missing', evidenceLinks: [], gap: '未提供隐蔽工程签证单原件', checkedScope: '送审包全部目录' }],
+      findings: [{
+        id: 'f-2',
+        kind: 'insufficient',
+        summary: '隐蔽工程签证原件待补',
+        body: '现场工程量清单列支隐蔽工程费用，但资料包未附监理签字确认单。',
+        missingEvidence: ['监理签章的隐蔽工程验收签证单原件扫描件', '现场隐蔽工程影像记录'],
+      }],
+    },
+  ],
+};
+const filterCalls = [], pageCalls = [], followCalls = [];
+const richTree = Process({
+  checklist: multiChecklist,
+  result: findingsResult,
+  filter: 'all',
+  query: '',
+  page: 0,
+  onFilterChange: v => filterCalls.push(v),
+  onQueryChange() {},
+  onPageChange: v => pageCalls.push(v),
+  onFollowUpItem: v => followCalls.push(v),
+  onEvidence() {},
+  busy: false,
+});
+const richText = allText(richTree);
+for (const expected of [
+  '已确认问题',
+  '结算金额超出合同约定上限',
+  '工程管理 — 竣工结算 — 超合同结算',
+  '工程竣工结算管理办法（渝电审〔2025〕12号）第十四条',
+  '据实核减超合同结算款 18.50 万元。',
+  '证据不足待核',
+  '监理签章的隐蔽工程验收签证单原件扫描件；现场隐蔽工程影像记录',
+  '第 1 / 2 页（共 23 项）',
+]) {
+  assert.ok(richText.includes(expected), `过程页应展示结构化发现与分页信息：${expected}`);
+}
+assert.equal((richText.match(/待补资料：/g) || []).length, 1, '已确认问题的空 missingEvidence[] 不得渲染空白待补资料行');
+assert.ok(!richText.includes('不应展示的模型正文大段说明'), '过程页仍不倾倒 record.body 大段全文');
+assert.equal(nodes(richTree, n => n.type === 'details' && n.props.className === 'ad-process-item').length, 20, '超过 20 项默认分页渲染前 20 项');
+const issuePill = nodes(richTree, n => n.type === 'button' && label(n).startsWith('发现问题'))[0];
+assert.ok(issuePill, '展示发现问题筛选胶囊');
+issuePill.props.onClick();
+assert.deepEqual(filterCalls, ['issue']);
+const nextPageBtn = nodes(richTree, n => n.type === 'button' && label(n) === '下一页')[0];
+nextPageBtn.props.onClick();
+assert.deepEqual(pageCalls, [1]);
+const followBtns = nodes(richTree, n => n.type === 'button' && label(n) === '追问 / 重新核查本项');
+assert.equal(followBtns.length, 20);
+followBtns[0].props.onClick();
+assert.equal(followCalls[0].itemId, 'item-1');
+const filteredIssueTree = Process({
+  checklist: multiChecklist,
+  result: findingsResult,
+  filter: 'issue',
+  onFilterChange() {},
+  onEvidence() {},
+  busy: false,
+});
+assert.equal(nodes(filteredIssueTree, n => n.type === 'details' && n.props.className === 'ad-process-item').length, 1, '按发现问题筛选后仅展示问题事项');
+console.log('PASS findings, status filter pills, 20-item pagination, and per-item follow-up action.');

@@ -2,12 +2,14 @@ import {
   mountOfficeBuffer as defaultMountOfficeBuffer,
   renderOfficeBufferPages as defaultRenderOfficeBufferPages,
 } from '@dsh-web/ui/office-buffer';
+import { isHtmlPayload, readSafeJsonResponse } from './errors.js';
+import { evidenceFileApiUrl, isWebSubpathMode, stripSnapshotHashPrefix } from './urls.js';
 
 /**
  * 证据原文预览文档视图（同源复用平台 @dsh-web/ui 与 dsh-univer-office@0.6.2）：
- * - .xlsx / .csv / .tsv / .docx：挂载在线可编辑 Univer 缓冲画布，自动定位工作表（sheet）与单元格选区（range）；
+ * - .xlsx / .csv / .tsv / .docx：挂载严格只读（readOnly: true）Univer 缓冲画布，自动定位工作表（sheet）与单元格选区（range）；
  * - .pdf / .ofd / .pptx / .doc / .xls / .ppt：调用公共文档服务渲染免 PDFium 高清可缩放逐页版式图，自动滚动定位引用页码；
- * - 图片与纯文本：复用宿主原生工作空间字节/文本读取接口只读呈现。
+ * - 优先或回退经宿主快照直读通道 `/api/audit-desktop/evidence-file` 读取，即使原对话已被清理仍可完整查看原文。
  */
 const UNIVER_OFFICE = /\.(?:xlsx|csv|tsv|docx)$/i;
 const PAGE_PREVIEW = /\.(?:pdf|ofd|pptx|doc|xls|ppt)$/i;
@@ -36,7 +38,7 @@ const mimeOf = path => {
 
 const baseNameOf = path => {
   const parts = String(path || '').split(/[\\/]/);
-  return parts[parts.length - 1] || '原件';
+  return stripSnapshotHashPrefix(parts[parts.length - 1] || '原件') || '原件';
 };
 
 export function resolveEvidencePage(evidence = {}) {
@@ -64,7 +66,7 @@ export function createEvidenceDocument(React, { ctx, bridge = {} }) {
       void mountBuffer(container, {
         bytes: source.data,
         name: baseNameOf(evidence.path),
-        readOnly: false,
+        readOnly: true,
         sheet: evidence.position?.sheet || '',
         range: evidence.position?.range || '',
         onError: err => {
@@ -149,7 +151,68 @@ export function createEvidenceDocument(React, { ctx, bridge = {} }) {
         })));
   }
 
-  return function EvidenceDocument({ evidence, sessionId }) {
+  async function fetchSnapshotBytes(sessionId, path, signal, fetchImpl) {
+    const fn = fetchImpl || globalThis.fetch;
+    if (typeof fn !== 'function') throw new Error('当前环境不支持快照原文直读');
+    const url = evidenceFileApiUrl({ session: sessionId, path });
+    const response = await fn(url, { method: 'GET', credentials: 'same-origin', signal });
+    if (!response.ok || isHtmlPayload(response.headers?.get?.('content-type') || '', '')) {
+      const parsed = await readSafeJsonResponse(response, '读取证据原文快照失败');
+      throw new Error(parsed.message);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async function fetchSnapshotText(sessionId, path, offset, limit, signal, fetchImpl) {
+    const fn = fetchImpl || globalThis.fetch;
+    if (typeof fn !== 'function') throw new Error('当前环境不支持快照原文直读');
+    const url = evidenceFileApiUrl({ session: sessionId, path, mode: 'text', offset: String(offset), limit: String(limit) });
+    const response = await fn(url, { method: 'GET', credentials: 'same-origin', signal });
+    const parsed = await readSafeJsonResponse(response, '读取证据原文快照失败');
+    if (!parsed.ok || !parsed.data) throw new Error(parsed.message);
+    return parsed.data;
+  }
+
+  async function readEvidenceBytes(sessionId, path, signal, preferSnapshot) {
+    if (preferSnapshot) {
+      return { data: await fetchSnapshotBytes(sessionId, path, signal, bridge.fetchImpl) };
+    }
+    if (ctx?.remote?.workspaceFiles?.readBytes) {
+      try {
+        const value = remoteValue(await ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, signal));
+        return { ...value, data: bytesOf(value.data) };
+      } catch (nativeErr) {
+        if (signal?.aborted) throw nativeErr;
+        try {
+          return { data: await fetchSnapshotBytes(sessionId, path, signal, bridge.fetchImpl) };
+        } catch {
+          throw nativeErr;
+        }
+      }
+    }
+    return { data: await fetchSnapshotBytes(sessionId, path, signal, bridge.fetchImpl) };
+  }
+
+  async function readEvidenceText(sessionId, path, offset, limit, signal, preferSnapshot) {
+    if (preferSnapshot) {
+      return fetchSnapshotText(sessionId, path, offset, limit, signal, bridge.fetchImpl);
+    }
+    if (ctx?.remote?.workspaceFiles?.read) {
+      try {
+        return remoteValue(await ctx.remote.workspaceFiles.read(sessionId, path, { offset, limit }, signal));
+      } catch (nativeErr) {
+        if (signal?.aborted) throw nativeErr;
+        try {
+          return await fetchSnapshotText(sessionId, path, offset, limit, signal, bridge.fetchImpl);
+        } catch {
+          throw nativeErr;
+        }
+      }
+    }
+    return fetchSnapshotText(sessionId, path, offset, limit, signal, bridge.fetchImpl);
+  }
+
+  return function EvidenceDocument({ evidence, sessionId, directSnapshot = false, retainError = '' }) {
     const [source, setSource] = React.useState(null);
     const [error, setError] = React.useState('');
     const [attempt, setAttempt] = React.useState(0);
@@ -160,42 +223,45 @@ export function createEvidenceDocument(React, { ctx, bridge = {} }) {
       let imageUrl;
       setSource(null);
       setError('');
+      const preferSnapshot = Boolean(directSnapshot || isWebSubpathMode());
       void (async () => {
         const path = evidence.path;
         if (UNIVER_OFFICE.test(path)) {
-          const value = remoteValue(await ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, lifetime.signal));
+          const value = await readEvidenceBytes(sessionId, path, lifetime.signal, preferSnapshot);
           lifetime.signal.throwIfAborted();
-          setSource({ ...value, kind: 'univer', data: bytesOf(value.data), signal: lifetime.signal });
+          setSource({ ...value, kind: 'univer', data: value.data, signal: lifetime.signal });
           return;
         }
         if (PAGE_PREVIEW.test(path)) {
-          const value = remoteValue(await ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, lifetime.signal));
+          const value = await readEvidenceBytes(sessionId, path, lifetime.signal, preferSnapshot);
           lifetime.signal.throwIfAborted();
-          const data = bytesOf(value.data);
+          const data = value.data;
           const pageBundle = await renderPages(data, { name: baseNameOf(path), signal: lifetime.signal });
           lifetime.signal.throwIfAborted();
           setSource({ ...value, kind: 'pages', data, pageBundle, signal: lifetime.signal });
           return;
         }
         if (IMAGE.test(path)) {
-          const value = remoteValue(await ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, lifetime.signal));
+          const value = await readEvidenceBytes(sessionId, path, lifetime.signal, preferSnapshot);
           lifetime.signal.throwIfAborted();
-          const data = bytesOf(value.data);
+          const data = value.data;
           imageUrl = URL.createObjectURL(new Blob([data], { type: mimeOf(path) }));
           setSource({ ...value, kind: 'image', data, imageUrl, signal: lifetime.signal });
           return;
         }
-        const value = remoteValue(await ctx.remote.workspaceFiles.read(sessionId, path, { offset, limit: 200 }, lifetime.signal));
+        const value = await readEvidenceText(sessionId, path, offset, 200, lifetime.signal, preferSnapshot);
         lifetime.signal.throwIfAborted();
         setSource({ ...value, kind: 'text', signal: lifetime.signal });
       })().catch(cause => {
-        if (!lifetime.signal.aborted) setError(describe(cause));
+        if (!lifetime.signal.aborted) {
+          setError(retainError ? `原会话不可用：${retainError}` : describe(cause));
+        }
       });
       return () => {
         lifetime.abort();
         if (imageUrl) URL.revokeObjectURL(imageUrl);
       };
-    }, [evidence, sessionId, attempt, offset]);
+    }, [evidence, sessionId, directSnapshot, retainError, attempt, offset]);
 
     return h('div', { className: 'ad-evidence-body' },
       error

@@ -10,18 +10,18 @@ import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection';
 import { homedir } from 'node:os';
 import { join, basename, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, stat, lstat, realpath, readdir } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, stat, lstat, realpath } from 'node:fs/promises';
 import { AuditService, normalizeRegistrationItems, qualityWarnings } from './core/service.js';
 import { References } from './core/references.js';
 import { SharedAssetsClient } from './core/shared-client.js';
 import { WordExporter } from './core/exporter.js';
+import { buildAuditLedgerXlsx, buildStandardChecklistTemplateXlsx, cleanEvidenceDisplayName } from './core/ledger.js';
 import { AuditError, array, int, object, safeName, text, hash, existingInside, inside, isMissing, KeyedWrites } from './core/util.js';
-import { AUDIT_EMPLOYEE_DIR, RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core/runs.js';
+import { RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core/runs.js';
 import { LaunchStore, recoverLaunch, declaredChecklistPaths, requestWasAccepted, type Launch } from './core/launches.js';
-import { captureChecklist, bindChecklistItems, itemsFromChecklists, selectedChecklistSources, freezeChecklistScope, validateChecklistScope, type ChecklistSnapshot } from './core/checklist.js';
-import { DEMO_PROJECT_NAME, DEMO_SESSION_ID, seedDemoAuditProject, type DemoProjectSummary } from './core/demo-project.js';
+import { captureChecklist, checklistFromWorkbook, bindChecklistItems, itemsFromChecklists, selectedChecklistSources, freezeChecklistScope, validateChecklistScope, type ChecklistSnapshot } from './core/checklist.js';
 import { DocumentReader, type ReadOptions } from './io/reader.js';
-import { runtimePaths } from './io/process.js';
+import { runtimePaths, scratch } from './io/process.js';
 import { extractArchive } from './io/archives.js';
 import type { Item, SessionContext } from './core/types.js';
 export interface Config {
@@ -141,7 +141,7 @@ export class AuditDesktop extends Service {
         });
         const containerWs = await this.singleContainerWorkspace();
         if (containerWs) {
-            await mkdir(join(containerWs, AUDIT_EMPLOYEE_DIR), { recursive: true }).catch(() => {});
+            this.runs.setTrashWorkspaceRoot(containerWs);
         }
         const allWorkspaces = containerWs && !workspaces.includes(containerWs) ? [...workspaces, containerWs] : workspaces;
         await this.runs.load(allWorkspaces);
@@ -162,7 +162,14 @@ export class AuditDesktop extends Service {
         const connection = this.ctx.get('connection') as HostConnectionHandle | undefined;
         if (!connection?.fetch?.register)
             throw new Error('审计桌面插件需要兼容的DSH原生连接服务，请检查客户端与插件版本');
-        for (const [path, methods] of [['/api/audit-desktop/data', ['GET', 'POST']], ['/api/audit-desktop/download', ['GET']], ['/api/audit-desktop/document', ['GET', 'POST']], ['/api/audit-desktop/demo-project', ['POST']]] as const) {
+        for (const [path, methods] of [
+            ['/api/audit-desktop/data', ['GET', 'POST']],
+            ['/api/audit-desktop/download', ['GET']],
+            ['/api/audit-desktop/document', ['GET', 'POST']],
+            ['/api/audit-desktop/checklist-preview', ['POST']],
+            ['/api/audit-desktop/evidence-file', ['GET']],
+            ['/api/audit-desktop/supplement', ['POST']],
+        ] as const) {
             this.ctx.effect(() => connection.fetch.register({ path, methods: [...methods], requestBody: 'buffered', fetch: request => this.route(request) }), 'audit-desktop: ' + path);
         }
         this.ctx.effect(() => () => this.reader.dispose(), 'audit-desktop: remove temporary page images');
@@ -274,7 +281,10 @@ export class AuditDesktop extends Service {
                 originalItems={checklists:[...originalItems.checklists.filter(file=>!declared.includes(file.path)),...selected],warnings:originalItems.warnings};
             }
             let confirmedBy:'page'|'human'=pageLibrary?'page':'human',subset:string[]=[];
-            if(!pageLibrary){
+            if(launch?.scopeSelection?.mode==='subset'&&launch.scopeSelection.sources?.length){
+                confirmedBy='human';
+                subset=[...launch.scopeSelection.sources];
+            } else if(!pageLibrary){
                 // Only human text chooses the checklist. Archive contents and model parameters never authorize scope.
                 const scopeText=humanTexts.find(value=>/本轮事项范围\s*[：:]/.test(value));
                 if(scopeText){const tail=scopeText.split(/本轮事项范围\s*[：:]/)[1]||'';subset=tail.split(/\r?\n/).map(value=>value.trim().replace(/^[-*]\s*/, '')).filter(value=>/^[^\n]+#[^\n]+![A-Z]+\d+:[A-Z]+\d+$/i.test(value));if(!subset.length)throw new AuditError('CHECKLIST_SCOPE_REQUIRED','请用原事项库文件名、工作表和单元格范围明确本轮事项范围');}
@@ -355,24 +365,102 @@ export class AuditDesktop extends Service {
         }
         return this.runs.ensure(ctx, name, this.refs.snapshot());
     }
-    async seedDemoProject(): Promise<DemoProjectSummary> {
-        return this.sessionRequests.run(DEMO_SESSION_ID, async () => {
-            const containerWs = await this.singleContainerWorkspace();
-            let workspacePath = containerWs;
-            if (!workspacePath) {
-                const base = this.config.workspaceRoot ?? (this.config.dataRoot ? join(this.config.dataRoot, '审计工作区') : join(homedir(), 'Documents', '审计工作区'));
-                workspacePath = join(base, safeName(DEMO_PROJECT_NAME));
-                await mkdir(workspacePath, { recursive: true });
+    private async parseChecklistPreviewSnapshot(request: Request, url: URL): Promise<ChecklistSnapshot> {
+        const ctype = (request.headers.get('content-type') || '').toLowerCase();
+        if (ctype.includes('application/json')) {
+            const v = object(await request.json());
+            if (v.libraryPath !== undefined) {
+                const libraryRoot = await this.resolveLibraryRoot();
+                if (!libraryRoot) {
+                    throw new AuditError('LIBRARY_UNAVAILABLE', '当前环境未启用个人资料库本地目录，请改用本地文件上传', 404);
+                }
+                const resolved = await this.resolveLibraryFile(libraryRoot, v.libraryPath);
+                return captureChecklist(resolved.fullPath, { path: resolved.name, name: resolved.name }, this.reader.runtime, request.signal);
             }
-            return seedDemoAuditProject(workspacePath, {
-                runs: this.runs,
-                service: this.service,
-                exporter: this.exporter,
-                refs: this.refs,
-                ensureRun: (ctx, name) => this.ensureRun(ctx, name),
-                read: (ctx, path, options) => this.read(ctx, path, options),
+            const fileName = text(v.name || url.searchParams.get('name') || '事项表.xlsx', '文件名', true, 500);
+            const b64 = text(v.base64, '事项表内容', true, 60_000_000);
+            const rawBytes = Buffer.from(b64, 'base64');
+            return this.parseChecklistBytes(rawBytes, fileName, request.signal);
+        }
+        const rawBytes = Buffer.from(await request.arrayBuffer());
+        if (!rawBytes.length) {
+            throw new AuditError('INVALID_INPUT', '事项表文件为空，请选择有效的 .xlsx 或 .xls 工作簿');
+        }
+        const fileName = text(url.searchParams.get('name') || '事项表.xlsx', '文件名', true, 500);
+        return this.parseChecklistBytes(rawBytes, fileName, request.signal);
+    }
+    private async parseChecklistBytes(rawBytes: Buffer, fileName: string, signal?: AbortSignal): Promise<ChecklistSnapshot> {
+        if (rawBytes[0] === 0x50 && rawBytes[1] === 0x4b) {
+            return checklistFromWorkbook(rawBytes, { path: fileName, name: fileName });
+        }
+        if (extname(fileName).toLowerCase() === '.xls') {
+            return scratch(async work => {
+                const tempPath = join(work, safeName(basename(fileName, '.xls')) + '.xls');
+                await writeFile(tempPath, rawBytes);
+                return captureChecklist(tempPath, { path: fileName, name: fileName }, this.reader.runtime, signal);
             });
+        }
+        throw new AuditError('BAD_OFFICE', '事项表须为有效的 .xlsx 或 .xls Excel 工作簿');
+    }
+    private projectChecklistPreview(snapshot: ChecklistSnapshot) {
+        const sheets = snapshot.sheets.map(sheet => {
+            const rows = sheet.rows.map(row => {
+                const source = `${snapshot.name}#${sheet.name}!${row.range}`;
+                let checkpointCount = 1;
+                let standard = '';
+                let materials = '';
+                let checks = '';
+                let question = '';
+                let risks = '';
+                if (sheet.headerRow !== null) {
+                    try {
+                        const [parsed] = itemsFromChecklists([{ id: `preview-${row.row}`, source }], [snapshot]);
+                        if (parsed) {
+                            checkpointCount = parsed.checkpoints?.length ?? 1;
+                            standard = parsed.standard;
+                            materials = parsed.materials;
+                            checks = parsed.checks;
+                            question = parsed.question;
+                            risks = parsed.risks;
+                        }
+                    } catch {
+                        // Ambiguous duplicate headers surface on sheet warnings without crashing preview.
+                    }
+                }
+                return {
+                    row: row.row,
+                    range: row.range,
+                    sequence: row.sequence,
+                    title: row.title,
+                    source,
+                    checkpointCount,
+                    standard,
+                    materials,
+                    checks,
+                    question,
+                    risks,
+                };
+            });
+            return {
+                name: sheet.name,
+                headerRow: sheet.headerRow,
+                note: sheet.note ?? null,
+                columns: sheet.columns,
+                rows,
+            };
         });
+        const totalRows = sheets.reduce((sum, s) => sum + s.rows.length, 0);
+        const validRows = sheets.reduce((sum, s) => sum + (s.headerRow !== null ? s.rows.length : 0), 0);
+        const warnings = sheets.filter(s => s.note).map(s => `${s.name}：${s.note}`);
+        return {
+            name: snapshot.name,
+            digest: snapshot.digest,
+            converted: snapshot.converted,
+            totalRows,
+            validRows,
+            warnings,
+            sheets,
+        };
     }
     /**
      * Delete one audit task even when its native Session is gone. The run directory
@@ -639,9 +727,104 @@ export class AuditDesktop extends Service {
     private async handleRequest(request: Request): Promise<Response> {
         try {
             const url = new URL(request.url);
-            if (url.pathname.endsWith('/download') || url.pathname.endsWith('/document')) {
+            if (url.pathname.endsWith('/checklist-preview')) {
+                if (request.method !== 'POST') throw new AuditError('INVALID_METHOD', '事项表预览仅支持POST', 405);
+                const snapshot = await this.parseChecklistPreviewSnapshot(request, url);
+                return json(this.projectChecklistPreview(snapshot));
+            }
+            if (url.pathname.endsWith('/evidence-file')) {
+                if (request.method !== 'GET') throw new AuditError('INVALID_METHOD', '证据原文读取仅支持GET', 405);
                 const sid = text(url.searchParams.get('session'), 'session', true);
+                const rawPath = text(url.searchParams.get('path'), 'path', true, 4000);
+                const mode = url.searchParams.get('mode') || 'binary';
+                return this.runs.withRun(sid, async run => {
+                    const workspace = await realpath(run.workspace);
+                    const target = await existingInside(workspace, rawPath);
+                    const inputOwner = await existingInside(workspace, run.inputDirectory);
+                    let allowedInsideOwner = false;
+                    try {
+                        inside(inputOwner, target);
+                        allowedInsideOwner = true;
+                    } catch {
+                        const processTempRoot = await realpath(join(workspace, `.audit-temp-${process.pid}`)).catch(() => null);
+                        if (processTempRoot) {
+                            inside(processTempRoot, target);
+                            allowedInsideOwner = true;
+                        }
+                    }
+                    if (!allowedInsideOwner) {
+                        inside(inputOwner, target);
+                    }
+                    const info = await stat(target);
+                    if (!info.isFile()) throw new AuditError('NOT_A_FILE', '证据路径不是文件', 400);
+                    if (mode === 'text') {
+                        const offset = numericParam(url.searchParams.get('offset'), 1, 10_000_000, 1);
+                        const limit = numericParam(url.searchParams.get('limit'), 200, 2000, 1);
+                        const content = await readFile(target, 'utf8');
+                        const allLines = content.split(/\r?\n/);
+                        const slice = allLines.slice(offset - 1, offset - 1 + limit);
+                        return json({
+                            text: slice.join('\n'),
+                            offset,
+                            lines: slice.length,
+                            totalLines: allLines.length,
+                            eof: offset - 1 + slice.length >= allLines.length,
+                        });
+                    }
+                    const bytes = await readFile(target);
+                    const displayName = cleanEvidenceDisplayName(target, run);
+                    return new Response(new Uint8Array(bytes), {
+                        headers: {
+                            'content-type': evidenceMimeType(target),
+                            'cache-control': 'no-store',
+                            'x-evidence-filename': encodeURIComponent(displayName),
+                        },
+                    });
+                });
+            }
+            if (url.pathname.endsWith('/supplement')) {
+                if (request.method !== 'POST') throw new AuditError('INVALID_METHOD', '补充资料上传仅支持POST', 405);
+                const sid = text(url.searchParams.get('session'), 'session', true);
+                const fileName = text(url.searchParams.get('name'), '文件名', true, 500);
+                const rawBytes = Buffer.from(await request.arrayBuffer());
+                if (!rawBytes.length) throw new AuditError('INVALID_INPUT', '补充上传的文件内容为空');
+                const existingRun = await this.runs.read(sid);
+                const imported = await scratch(async work => {
+                    const tempFile = join(work, safeName(fileName, 140));
+                    await writeFile(tempFile, rawBytes);
+                    return this.runs.importFile({ sessionId: sid, workspace: existingRun.workspace }, tempFile, fileName, 'materials');
+                });
+                const { sourcePaths: _sourcePaths, ...snapshot } = imported;
+                return json({ ok: true, imported: [snapshot] });
+            }
+            if (url.pathname.endsWith('/download') || url.pathname.endsWith('/document')) {
                 const kind = url.searchParams.get('kind');
+                if (url.pathname.endsWith('/download') && kind === 'template') {
+                    if (request.method !== 'GET') throw new AuditError('INVALID_METHOD', '模板下载仅支持GET', 405);
+                    const tplBytes = await buildStandardChecklistTemplateXlsx();
+                    return new Response(new Uint8Array(tplBytes), {
+                        headers: {
+                            'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                            'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent('标准审计事项表模板.xlsx')}`,
+                            'cache-control': 'no-store',
+                        },
+                    });
+                }
+                if (url.pathname.endsWith('/download') && kind === 'ledger') {
+                    if (request.method !== 'GET') throw new AuditError('INVALID_METHOD', '台账导出仅支持GET', 405);
+                    const sid = text(url.searchParams.get('session'), 'session', true);
+                    const result = await this.service.get(sid);
+                    const run = await this.runs.read(sid).catch(() => null);
+                    const ledger = await buildAuditLedgerXlsx(result, run);
+                    return new Response(new Uint8Array(ledger.bytes), {
+                        headers: {
+                            'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                            'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(ledger.fileName)}`,
+                            'cache-control': 'no-store',
+                        },
+                    });
+                }
+                const sid = text(url.searchParams.get('session'), 'session', true);
                 if (kind !== 'record' && kind !== 'workpaper')
                     throw new AuditError('INVALID_KIND', '下载类型无效');
                 const name = kind === 'record' ? '审计记录.docx' : '审计底稿.docx';
@@ -656,11 +839,17 @@ export class AuditDesktop extends Service {
                 }
                 if (request.method !== 'GET') throw new AuditError('INVALID_METHOD', '文稿仅支持GET或POST', 405);
                 const value = await this.exporter.openDocument(sid, kind,version);
-                return new Response(new Uint8Array(value.bytes), { headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(value.fileName||name)}`, 'cache-control': 'no-store', etag: '"' + value.digest + '"', 'x-document-edited': String(value.edited), 'x-document-read-only':String(Boolean(value.readOnly)), 'x-source-revision': value.sourceRevision === null ? '' : String(value.sourceRevision), 'x-analysis-changed': String(value.analysisChanged) } });
-            }
-            if (url.pathname.endsWith('/demo-project')) {
-                if (request.method !== 'POST') throw new AuditError('INVALID_METHOD', '示范项目生成仅支持POST', 405);
-                return json(await this.seedDemoProject());
+                let downloadName = value.fileName || name;
+                if (url.pathname.endsWith('/download')) {
+                    const resultMeta = await this.service.get(sid).catch(() => null);
+                    const rawProjName = (resultMeta?.project?.name || '').trim()
+                        || ((await this.runs.read(sid).catch(() => null))?.name || '').trim();
+                    const projPrefix = safeName(rawProjName, 60);
+                    if (projPrefix && !downloadName.startsWith(projPrefix)) {
+                        downloadName = `${projPrefix}-${downloadName}`;
+                    }
+                }
+                return new Response(new Uint8Array(value.bytes), { headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`, 'cache-control': 'no-store', etag: '"' + value.digest + '"', 'x-document-edited': String(value.edited), 'x-document-read-only':String(Boolean(value.readOnly)), 'x-source-revision': value.sourceRevision === null ? '' : String(value.sourceRevision), 'x-analysis-changed': String(value.analysisChanged) } });
             }
             if (request.method === 'GET') {
                 if (url.searchParams.get('action') === 'environment') {
@@ -706,8 +895,21 @@ export class AuditDesktop extends Service {
                         }
                         const result = await this.service.get(sid).catch(error => { if (error instanceof AuditError && error.code === 'NOT_FOUND') return null; throw error; });
                         const originalItems = await this.checklistsForRun(run, result?.items || [], request.signal);
+                        const scopedChecklists = run.scope
+                            ? originalItems.checklists
+                                .filter(file => run.scope!.rows.some(r => r.path === file.path))
+                                .map(file => ({
+                                    ...file,
+                                    sheets: file.sheets
+                                        .map(sheet => ({
+                                            ...sheet,
+                                            rows: sheet.rows.filter(row => run.scope!.rows.some(r => r.path === file.path && r.sheet === sheet.name && r.row === row.row)),
+                                        }))
+                                        .filter(sheet => sheet.rows.length > 0 || Boolean(sheet.note)),
+                                }))
+                            : originalItems.checklists;
                         const full = url.searchParams.get('full') === '1';
-                        return json({ run: full ? run : projectSlimRun(run), checklists: originalItems.checklists, checklistWarnings: originalItems.warnings });
+                        return json({ run: full ? run : projectSlimRun(run), checklists: scopedChecklists, checklistWarnings: originalItems.warnings });
                     }
                     catch (e) { if (e instanceof AuditError && e.code === 'RUN_NOT_FOUND') return json({ run: null }); throw e; }
                 }
@@ -785,7 +987,10 @@ export class AuditDesktop extends Service {
                     return json({ ok: true, imported: [snapshot], launch: { ...saved, missingFiles: recovery.missingFiles } });
                 }
                 const targetSession = text(v.sessionId ?? v.session, 'sessionId', true);
-                const ctx = await this.nativeContext(targetSession, request.signal);
+                const existingRun = await this.runs.read(targetSession).catch(() => null);
+                const ctx = existingRun
+                    ? { sessionId: targetSession, workspace: existingRun.workspace }
+                    : await this.nativeContext(targetSession, request.signal);
                 await this.ensureRun(ctx);
                 const rawEntries = Array.isArray(v.files)
                     ? array(v.files, '资料库文件列表', 100)
@@ -807,7 +1012,6 @@ export class AuditDesktop extends Service {
                 }
                 return json({ ok: true, imported: importedList });
             }
-            if (action === 'seedDemo') return json(await this.seedDemoProject());
             if (action === 'deleteRun') return json(await this.deleteRun(text(v.sessionId, 'sessionId', true), text(v.createdAt, 'createdAt', true)));
             if(action==='launchBegin') {
                 const recovery=await this.launchRecovery();
@@ -968,6 +1172,30 @@ function referenceKind(value: unknown): 'policy' | 'classification' {
 }
 function numericParam(value: string | null, fallback: number, max: number, min = 0): number {
     return value === null ? fallback : int(Number(value), fallback, max, min);
+}
+function evidenceMimeType(filePath: string): string {
+    const ext = extname(filePath).toLowerCase();
+    const map: Record<string, string> = {
+        '.pdf': 'application/pdf',
+        '.ofd': 'application/ofd',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+        '.svg': 'image/svg+xml',
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.doc': 'application/msword',
+        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.xls': 'application/vnd.ms-excel',
+        '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        '.ppt': 'application/vnd.ms-powerpoint',
+        '.csv': 'text/csv; charset=utf-8',
+        '.tsv': 'text/tab-separated-values; charset=utf-8',
+        '.txt': 'text/plain; charset=utf-8',
+        '.md': 'text/markdown; charset=utf-8',
+    };
+    return map[ext] || 'application/octet-stream';
 }
 /** Slim UI projection for polling `action=session`: strip giant read payloads & full reference arrays. */
 export const projectSlimRun = (run: Run): Record<string, unknown> => {

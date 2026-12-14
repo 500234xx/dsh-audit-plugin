@@ -10,7 +10,7 @@ import { createConfirmModal } from './confirm-modal.js';
 import { createAuditTaskActions } from './audit-task-actions.js';
 import { createInitialState, defaultStart, taskOpenPatch, clearTaskPatch, navigatedPatch, canStartAudit, startPatch, safeRandomUuid, safeClone } from './state.js';
 import { describeError, sessionFailure, displayError, deleteFailure, isHtmlPayload, formatCleanHttpMessage, readSafeJsonResponse } from './errors.js';
-import { hostApiUrl, demoProjectApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl } from './urls.js';
+import { hostApiUrl, checklistPreviewApiUrl, checklistTemplateDownloadUrl, supplementUploadApiUrl, libraryApiUrl, sharedApiUrl, sharedApiCandidates, rememberSharedApiBase, isWebSubpathMode, webUsername, platformRestartUrl, stripSnapshotHashPrefix } from './urls.js';
 import { createLibraryPickerModal, fetchLibraryFile, formatBytes, mergeStagedFiles, MATERIALS_EXTENSIONS } from './library-picker.js';
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace';
 import './audit-ui.css';
@@ -72,10 +72,11 @@ window.__ModuleLoader__.load({
         }
         if(selected)clearHistorySelection(state.page);
         viewContexts.delete(task.sessionId);
+        const actionDoneText = state.singleWorkspace ? '审计任务已移入「资料库 → 回收站」（保留 7 天）' : '审计任务已删除';
         commit({deleteTask:null,deleteError:'',list:state.list.filter(run=>run.sessionId!==task.sessionId),...(state.start.attempt?.sessionId===task.sessionId?{start:startDefaults()}:{}),
           notice:deleted.archived===false
-            ? deleted.sessionPresent===true?'审计任务已删除；关联对话记录仍存在，但未能归档。':'审计任务已删除；原对话记录已不存在。'
-            :'审计任务已删除；关联对话记录已归档。'});
+            ? deleted.sessionPresent===true?`${actionDoneText}；关联对话记录仍存在，但未能归档。`:`${actionDoneText}；原对话记录已不存在。`
+            :`${actionDoneText}；关联对话记录已归档。`});
         await refresh();
         // Native archiving can reset the main panel when its active conversation is removed.
         ctx.layout.selectPanel(PANEL);
@@ -148,7 +149,10 @@ window.__ModuleLoader__.load({
         : launch.missingFiles.length?'请补选未提交的原附件，继续使用原任务。':'原任务准备状态已恢复；可继续上传并开始。';
       // A manual retry must not discard files the user has already reselected.
       const browserFiles=force?state.start.attempt?.browserFiles||[]:[];
-      updateStart({target:launch.target,name:launch.title,model:launch.model||state.start.model,attempt:{...launch,browserFiles},started:true,progress});
+      const recoveredScope=launch.scopeSelection?.mode==='subset'&&Array.isArray(launch.scopeSelection.sources)
+        ? {scopeMode:'subset',selectedSources:[...launch.scopeSelection.sources]}
+        : {scopeMode:'all',selectedSources:[]};
+      updateStart({target:launch.target,name:launch.title,model:launch.model||state.start.model,...recoveredScope,attempt:{...launch,browserFiles},started:true,progress});
     }
     function abandonStart(){return leaveWith(async()=>{
       const current=state.start.attempt;if(!current)return;
@@ -189,7 +193,8 @@ window.__ModuleLoader__.load({
       const normalized = String(path || '').replace(/\\/g, '/');
       const input = state.run?.inputs.find(input => input.path.replace(/\\/g, '/') === normalized);
       const parts = normalized.split('/').filter(Boolean);
-      return input?.name || parts[parts.length - 1] || '未命名文件';
+      const rawLast = parts[parts.length - 1] || '';
+      return input?.name || stripSnapshotHashPrefix(rawLast) || '未命名文件';
     }
     async function api(action, payload, signal) {
       const url = hostApiUrl('data', location);
@@ -459,51 +464,210 @@ window.__ModuleLoader__.load({
     }
     function archived(sessionId){return workspaceSnapshot().archivedSessionIds?.includes(sessionId);}
     function openAuditTask(sessionId){return leaveWith(async()=>{await open(sessionId,true);});}
-    async function loadDemoProject(){
-      if(state.busy||referenceState().busy)return;
-      if(isLeaveDirty()&&!(await confirmDirtyLeave()))return;
-      let targetSessionId='',createdNew=false,projectName='';
-      const busy=beginBusy('正在加载示范审计样例项目…');
-      commit({error:'',notice:''});
-      try{
-        const response=await fetch(demoProjectApiUrl(location),{
-          method:'POST',
-          credentials:'same-origin',
-          headers:{'Content-Type':'application/json'},
-          body:'{}',
-          signal:lifetime.signal,
+    function parseContentDispositionName(headerValue) {
+      const raw = String(headerValue || '');
+      const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(raw);
+      if (utf8Match?.[1]) {
+        try { return decodeURIComponent(utf8Match[1]); } catch { /* fall through */ }
+      }
+      const plainMatch = /filename="([^"]+)"/i.exec(raw);
+      return plainMatch?.[1] || '';
+    }
+    function downloadChecklistTemplate() {
+      return action('正在下载事项表模板', async () => {
+        const url = checklistTemplateDownloadUrl(location);
+        const response = await fetch(url, { credentials: 'same-origin', signal: lifetime.signal });
+        if (!response.ok || isHtmlPayload(response.headers?.get?.('content-type') || '', '')) {
+          const parsed = await readSafeJsonResponse(response, '事项表模板下载失败');
+          throw new Error(parsed.message);
+        }
+        const fileLabel = parseContentDispositionName(response.headers?.get?.('content-disposition')) || '标准审计事项表模板.xlsx';
+        const saved = await saveFile(await response.blob(), fileLabel, url);
+        commit({
+          notice: saved.status === 'saved'
+            ? '标准事项表模板已导出到：' + saved.path
+            : saved.status === 'cancelled'
+              ? '已取消下载。'
+              : '已提交标准事项表模板下载，请查看下载列表。',
         });
-        const parsed=await readSafeJsonResponse(response,'加载示范审计样例失败');
-        if(!parsed.ok||parsed.data?.error){
-          const err=new Error(parsed.message);
-          err.code=parsed.code;
-          err.status=parsed.status;
-          throw err;
-        }
-        const seeded=parsed.data;
-        targetSessionId=seeded.sessionId;
-        createdNew=Boolean(seeded.created);
-        projectName=seeded.projectName||'示范审计样例项目';
-        if(seeded.workspacePath&&ctx?.remote?.workspace?.create&&ctx?.remote?.session?.create){
-          try{
-            const wsRes=await ctx.remote.workspace.create({path:seeded.workspacePath});
-            const wsId=wsRes?.ok?wsRes.value?.workspace?.workspaceId:undefined;
-            if(wsId&&!sessionSnapshot()?.byId?.[targetSessionId]){
-              await ctx.remote.session.create({sessionId:targetSessionId,workspaceId:wsId,agentPreset:'audit-desktop'});
-            }
-          }catch{}
-        }
-        await refresh();
-      }catch(error){
-        commit({error:displayError(error)});
+      });
+    }
+    function exportLedger() {
+      if (!state.result?.records?.length) {
+        commit({ notice: '生成审计记录后即可导出 Excel 核查台账。' });
         return;
-      }finally{
-        endBusy(busy);
       }
-      if(targetSessionId){
-        await open(targetSessionId,true);
-        commit({notice:createdNew?`已生成并打开示范样例：${projectName}`:`已打开示范样例：${projectName}`});
+      return action('正在导出核查台账', async () => {
+        const url = hostApiUrl('download', location) + '?' + new URLSearchParams({ session: state.sessionId, kind: 'ledger' });
+        const response = await fetch(url, { credentials: 'same-origin', signal: lifetime.signal });
+        if (!response.ok || isHtmlPayload(response.headers?.get?.('content-type') || '', '')) {
+          const parsed = await readSafeJsonResponse(response, '核查台账导出失败');
+          throw new Error(parsed.message);
+        }
+        const headerName = parseContentDispositionName(response.headers?.get?.('content-disposition'));
+        const prefix = String(state.result?.project?.name || state.run?.name || '').trim().replace(/[\\/:*?"<>|]+/g, '_');
+        const targetName = headerName || (prefix ? `${prefix}-审计核查与待补资料台账.xlsx` : '审计核查与待补资料台账.xlsx');
+        const saved = await saveFile(await response.blob(), targetName, url);
+        commit({
+          notice: saved.status === 'saved'
+            ? '核查台账已导出到：' + saved.path
+            : saved.status === 'cancelled'
+              ? '已取消导出。'
+              : '已提交核查台账下载，请查看下载列表。',
+        });
+      });
+    }
+    let checklistPreviewSerial = 0;
+    async function previewSelectedChecklist(file) {
+      const ticket = ++checklistPreviewSerial;
+      if (!file || (!file.libraryPath && typeof file.arrayBuffer !== 'function')) {
+        if (state.start.checklistPreview !== null) updateStart({ checklistPreview: null });
+        return;
       }
+      updateStart({ checklistPreview: { loading: true, error: '', data: null } });
+      try {
+        const isLibRef = Boolean(file.libraryPath);
+        const url = isLibRef
+          ? checklistPreviewApiUrl(location)
+          : checklistPreviewApiUrl(location) + '?' + new URLSearchParams({ name: file.name || '事项表.xlsx' });
+        const response = await fetch(url, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': isLibRef ? 'application/json' : 'application/octet-stream' },
+          body: isLibRef
+            ? JSON.stringify({ libraryPath: file.libraryPath, name: file.name })
+            : new Uint8Array(await file.arrayBuffer()),
+          signal: lifetime.signal,
+        });
+        const parsed = await readSafeJsonResponse(response, '解析事项表失败');
+        if (ticket !== checklistPreviewSerial) return;
+        if (!parsed.ok || parsed.data?.error) throw new Error(parsed.message);
+        updateStart({ checklistPreview: { loading: false, error: '', data: parsed.data } });
+      } catch (cause) {
+        if (ticket !== checklistPreviewSerial || lifetime.signal.aborted) return;
+        updateStart({ checklistPreview: { loading: false, error: describe(cause), data: null } });
+      }
+    }
+    function selectChecklistFile(file, sharedChecklistId = '') {
+      updateStart({
+        library: file,
+        sharedChecklistId,
+        scopeMode: 'all',
+        selectedSources: [],
+        scopeFilter: '',
+        checklistPreview: null,
+      });
+      void previewSelectedChecklist(file);
+    }
+    async function submitSupplement() {
+      const sessionId = state.sessionId;
+      const files = state.supplementFiles || [];
+      if (!sessionId || !files.length || state.busy) return;
+      return action('正在补充资料续审', async () => {
+        if (archived(sessionId)) await ctx.workspaces.unarchiveSession(sessionId);
+        const importedNames = [];
+        for (const file of files) {
+          if (file.libraryPath) {
+            const importUrl = hostApiUrl('data', location) + '?action=import-library';
+            const response = await fetch(importUrl, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'import-library',
+                sessionId,
+                files: [{ path: file.libraryPath, name: file.name, role: 'materials' }],
+              }),
+              signal: lifetime.signal,
+            });
+            const parsed = await readSafeJsonResponse(response, `导入补充资料失败：${file.name}`);
+            if (parsed.ok && !parsed.data?.error) {
+              importedNames.push(file.name);
+              continue;
+            }
+            if (parsed.status !== 404 && parsed.code !== 'UNKNOWN_ACTION' && parsed.code !== 'LIBRARY_UNAVAILABLE') {
+              throw new Error(parsed.message);
+            }
+            const fetched = await fetchLibraryFile({ path: file.libraryPath, name: file.name }, { libraryApiUrl, fetchFn: fetch, getLocation: () => location, signal: lifetime.signal });
+            const supUrl = supplementUploadApiUrl({ session: sessionId, name: fetched.name }, location);
+            const supResp = await fetch(supUrl, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/octet-stream' },
+              body: new Uint8Array(await fetched.arrayBuffer()),
+              signal: lifetime.signal,
+            });
+            const supParsed = await readSafeJsonResponse(supResp, `上传补充资料失败：${fetched.name}`);
+            if (!supParsed.ok || supParsed.data?.error) throw new Error(supParsed.message);
+            importedNames.push(fetched.name);
+            continue;
+          }
+          if (typeof file.arrayBuffer !== 'function') {
+            throw new Error(`无法读取补充资料文件内容：${file.name || '未知文件'}`);
+          }
+          const rawBytes = new Uint8Array(await file.arrayBuffer());
+          const supUrl = supplementUploadApiUrl({ session: sessionId, name: file.name }, location);
+          const supResp = await fetch(supUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: rawBytes,
+            signal: lifetime.signal,
+          });
+          const supParsed = await readSafeJsonResponse(supResp, `上传补充资料失败：${file.name}`);
+          if (!supParsed.ok || supParsed.data?.error) throw new Error(supParsed.message);
+          importedNames.push(file.name);
+        }
+        const pendingTitles = (state.result?.records || [])
+          .filter(rec => rec.outcome === 'insufficient' || (rec.checks || []).some(c => c.status === 'missing' || c.status === 'blocked'))
+          .map(rec => rec.title)
+          .filter(Boolean);
+        const focusHint = pendingTitles.length
+          ? `重点复核此前证据不足或读取受阻的事项（${pendingTitles.slice(0, 8).join('、')}${pendingTitles.length > 8 ? '等' : ''}），并兼顾关联事项。`
+          : '请对涉及该批补充资料的审计事项进行复核更新。';
+        remoteValue(await ctx.remote.session.prompt({
+          sessionId,
+          requestId: safeRandomUuid(),
+          mode: 'queue',
+          content: [{
+            type: 'text',
+            text: `已向本轮审计资料目录补充上传 ${importedNames.length} 份资料：${importedNames.join('、')}。请先调用 audit_list 查看新增文件（压缩包请 audit_unpack），调用 audit_read 逐页核查实际原文与签章；${focusHint}核实后调用 audit_record 与 audit_finish 更新审计记录和底稿。`,
+          }],
+          clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        }));
+        commit({
+          supplementOpen: false,
+          supplementFiles: [],
+          notice: `已补充导入 ${importedNames.length} 份资料并提交续审，核查进度将自动刷新。`,
+        });
+        await pollSelected();
+      });
+    }
+    async function followUpAuditItem(item) {
+      const sessionId = state.sessionId;
+      if (!sessionId || !item?.itemId || state.busy) return;
+      const itemLabel = [item.sequence, item.title].filter(Boolean).join(' ');
+      const confirmed = await confirmModal({
+        title: '重新核查本事项？',
+        message: `将通知项目审计专员针对事项「${itemLabel}」重新检索核对当前审计资料目录中的原件证据并更新本项记录。如已新收齐佐证材料，建议先点顶部「补充资料续审」。`,
+        confirmLabel: '立即重新核查',
+      });
+      if (!confirmed) return;
+      return action('正在提交单事项复核', async () => {
+        if (archived(sessionId)) await ctx.workspaces.unarchiveSession(sessionId);
+        remoteValue(await ctx.remote.session.prompt({
+          sessionId,
+          requestId: safeRandomUuid(),
+          mode: 'queue',
+          content: [{
+            type: 'text',
+            text: `请针对审计事项「${itemLabel}」（事项ID：${item.itemId}，原表：${item.sheet}第${item.row}行）重新核查本轮审计资料目录中的全部相关原件与签章，逐一核实其核查要点，更新 audit_record 并在存在确认问题时同步更新 audit_finish。`,
+          }],
+          clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        }));
+        commit({ notice: `已提交事项「${itemLabel}」重新核查请求。` });
+        await pollSelected();
+      });
     }
     function openAuditChat(sessionId){return leaveWith(async()=>{
       try { if(archived(sessionId))await ctx.workspaces.unarchiveSession(sessionId);await ctx.uiWorkspace.openSession(sessionId); }
@@ -572,7 +736,8 @@ window.__ModuleLoader__.load({
           const parsed = await readSafeJsonResponse(response, '文件读取失败');
           throw new Error(parsed.message);
         }
-        const name=version?'历史-'+(kind==='record'?'审计记录.docx':'审计底稿.docx'):kind === 'record' ? '审计记录.docx' : '审计底稿.docx';
+        const fallbackName=version?'历史-'+(kind==='record'?'审计记录.docx':'审计底稿.docx'):kind === 'record' ? '审计记录.docx' : '审计底稿.docx';
+        const name=parseContentDispositionName(response.headers?.get?.('content-disposition')) || fallbackName;
         return saveFile(await response.blob(),name,url);
       }
     }
@@ -621,6 +786,20 @@ window.__ModuleLoader__.load({
               h('button',{type:'button',className:'ad-btn ad-btn-sm',disabled,'aria-label':'移除 '+file.name,onClick:()=>onRemoveFile(idx)},'移除'))))
           : null);
     }
+    function HelpTip({ label = '查看说明', text }) {
+      const [open, setOpen] = React.useState(false);
+      if (!text) return null;
+      return h('span', { className: 'ad-help-wrap' },
+        h('button', {
+          type: 'button',
+          className: 'ad-help-btn',
+          'aria-label': label,
+          'aria-expanded': open,
+          title: text,
+          onClick: () => setOpen(v => !v),
+        }, '?'),
+        open ? h('span', { role: 'note', className: 'ad-help-popover' }, text) : null);
+    }
     const ReferencePanel=createReferencePanel(React,{
       api:referenceApi,
       sharedRequest,
@@ -629,14 +808,31 @@ window.__ModuleLoader__.load({
       onNotice:notice=>commit({notice}),
       onSharedRefresh:()=>void refreshSharedBootstrap(),
       onSelectChecklist:(file,checklistId)=>void leaveWith(()=>{
-        commit({page:'start',...startPatch(state,{library:file,sharedChecklistId:checklistId||''}),error:'',notice:`已选用公共事项库：${file.name}，请继续添加送审资料包后开始核查。`});
+        commit({
+          page:'start',
+          ...startPatch(state,{
+            library:file,
+            sharedChecklistId:checklistId||'',
+            scopeMode:'all',
+            selectedSources:[],
+            scopeFilter:'',
+            checklistPreview:null,
+          }),
+          error:'',
+          notice:`已选用公共事项库：${file.name}，请核对事项范围并添加送审资料包后开始核查。`,
+        });
+        void previewSelectedChecklist(file);
       }),
       onEditState:({dirty,busy})=>{if(state.referenceDirty!==dirty||state.referenceBusy!==busy)commit({referenceDirty:dirty,referenceBusy:busy});},
       registerLeaveGuard:guard=>{referenceGuard=guard;return()=>{if(referenceGuard===guard){referenceGuard=undefined;if(state.referenceDirty||state.referenceBusy)commit({referenceDirty:false,referenceBusy:false});}};},
     });
     async function selectSharedChecklist(checklistId){
       if(!checklistId){
-        updateStart({sharedChecklistId:'',...(state.start.sharedChecklistId?{library:null}:{})});
+        checklistPreviewSerial++;
+        updateStart({
+          sharedChecklistId:'',
+          ...(state.start.sharedChecklistId?{library:null,scopeMode:'all',selectedSources:[],scopeFilter:'',checklistPreview:null}:{}),
+        });
         return;
       }
       const meta=(state.sharedBootstrap?.checklists||[]).find(item=>item.id===checklistId);
@@ -645,8 +841,8 @@ window.__ModuleLoader__.load({
         const {bytes,mediaType}=await sharedRequest('checklists/'+encodeURIComponent(checklistId)+'/bytes',{raw:true});
         const file=typeof File==='function'
           ? new File([bytes],meta.fileName,{type:mediaType||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
-          : {name:meta.fileName,size:bytes.byteLength};
-        updateStart({library:file,sharedChecklistId:checklistId});
+          : {name:meta.fileName,size:bytes.byteLength,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)};
+        selectChecklistFile(file,checklistId);
       });
     }
     async function importLibraryFileOnHost(current, fileIndex, libraryPath, name, role) {
@@ -682,6 +878,9 @@ window.__ModuleLoader__.load({
     }
     async function startAudit(){return action('准备审计',async()=>{
       const draft=state.start;
+      const requestedScope=draft.scopeMode==='subset'&&draft.selectedSources.length
+        ? {mode:'subset',sources:[...draft.selectedSources]}
+        : {mode:'all'};
       let current=draft.attempt;
       if(current){
         const {launch}=await api({action:'launchRecover'});
@@ -692,19 +891,21 @@ window.__ModuleLoader__.load({
           const title=draft.target==='new'?draft.name.trim():existing?.title;
           if(!title)throw new Error('请输入项目名称或选择已有审计项目');
           if(!catalogModel(draft.model))throw new Error(draft.model?'原审计模型已不在当前模型列表中，请重新选择后继续':'请选择审计模型');
-          if(title!==current.title||draft.target!==current.target||JSON.stringify(draft.model)!==JSON.stringify(current.model)){
-            const revised=await api('launchRevise',{requestId:current.requestId,revision:current.revision,title,target:draft.target,model:draft.model,workspacePath:existing?.path});
+          const scopeChanged=JSON.stringify(current.scopeSelection||{mode:'all'})!==JSON.stringify(requestedScope);
+          if(title!==current.title||draft.target!==current.target||JSON.stringify(draft.model)!==JSON.stringify(current.model)||scopeChanged){
+            const revised=await api('launchRevise',{requestId:current.requestId,revision:current.revision,title,target:draft.target,model:draft.model,workspacePath:existing?.path,...(requestedScope.mode==='subset'||current.scopeSelection?{scopeSelection:requestedScope}:{})});
             current={...current,...revised.launch};updateStart({attempt:current});
           }
         }
       }
       if(!current){
         if(!catalogModel(draft.model))throw new Error(draft.model?'原审计模型已不在当前模型列表中，请重新选择后继续':'请选择审计模型');
+        if(draft.scopeMode==='subset'&&!draft.selectedSources.length)throw new Error('请至少勾选 1 项需要核查的审计事项，或切换为整表全审');
         const existing=workspaceSnapshot().items.find(item=>item.workspaceId===draft.target);
         const title=draft.target==='new' ? draft.name.trim() || stripArchiveExtension(draft.packages[0]?.name) : existing?.title;
         if(!title)throw new Error('请选择审计项目');
         const browserFiles=[draft.library,...draft.packages];
-        const {launch}=await api('launchBegin',{title,target:draft.target,model:draft.model,requestId:safeRandomUuid(),workspacePath:existing?.path,files:browserFiles.map((file,index)=>({name:file.name,bytes:file.size,role:index?'materials':'items',...(file.libraryPath?{libraryPath:file.libraryPath}:{})}))});
+        const {launch}=await api('launchBegin',{title,target:draft.target,model:draft.model,requestId:safeRandomUuid(),workspacePath:existing?.path,...(requestedScope.mode==='subset'?{scopeSelection:requestedScope}:{}),files:browserFiles.map((file,index)=>({name:file.name,bytes:file.size,role:index?'materials':'items',...(file.libraryPath?{libraryPath:file.libraryPath}:{})}))});
         current={...launch,browserFiles,missingFiles:browserFiles.map((_,index)=>index)};
         updateStart({attempt:current,started:true});
       }
@@ -766,7 +967,10 @@ window.__ModuleLoader__.load({
         const uploadedBlocks=current.files.filter(file=>file.receiptId&&!file.importedPath).map(file=>({type:'file',receiptId:file.receiptId}));
         const localFiles=current.files.filter(file=>file.importedPath);
         const localNote=localFiles.length?`（已从个人资料库本地导入 ${localFiles.length} 份资料：${localFiles.map(file=>file.name).join('、')}）`:'';
-        remoteValue(await ctx.remote.session.prompt({sessionId:current.sessionId,requestId:current.requestId,mode:'queue',content:[...uploadedBlocks,{type:'text',text:'请按本次上传的事项库Excel审计资料包。导入本轮附件、逐项登记和核查实际文件内容及签章，逐项保存记录，实际问题形成独立底稿。技术读取失败请明确记录，不当作资料未提供。使用审计预设和本轮冻结参考库，完成后保存全部审计成果。'+localNote}],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}));
+        const subsetNote=current.scopeSelection?.mode==='subset'&&Array.isArray(current.scopeSelection.sources)&&current.scopeSelection.sources.length
+          ? `\n本轮事项范围：\n${current.scopeSelection.sources.map(src=>'- '+src).join('\n')}`
+          : '';
+        remoteValue(await ctx.remote.session.prompt({sessionId:current.sessionId,requestId:current.requestId,mode:'queue',content:[...uploadedBlocks,{type:'text',text:'请按本次上传的事项库Excel审计资料包。导入本轮附件、逐项登记和核查实际文件内容及签章，逐项保存记录，实际问题形成独立底稿。技术读取失败请明确记录，不当作资料未提供。使用审计预设和本轮冻结参考库，完成后保存全部审计成果。'+localNote+subsetNote}],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}));
         keep((await api('launchSave',{requestId:current.requestId,revision:current.revision,workspaceId:current.workspaceId})).launch);
       }
       commit({page:'results',view:'review',start:startDefaults(),notice:'上传完成，审计任务已提交。'});await refresh();await pollSelected();
@@ -776,9 +980,106 @@ window.__ModuleLoader__.load({
       const autoName=!state.start.name.trim()&&merged[0]?stripArchiveExtension(merged[0].name):undefined;
       updateStart({packages:merged,...(autoName?{name:autoName}:{})});
     }
+    function ChecklistScopePanel({ preview, scopeMode, selectedSources, scopeFilter, disabled }) {
+      const [filterInput, setFilterInput] = React.useState(scopeFilter || '');
+      const composing = React.useRef(false);
+      React.useEffect(() => {
+        if (!composing.current) setFilterInput(scopeFilter || '');
+      }, [scopeFilter]);
+      if (!preview) return null;
+      if (preview.loading) {
+        return h('div', { className: 'ad-card ad-scope-card', role: 'status' },
+          h('span', { className: 'ad-muted' }, '正在解析审计事项表结构与核查要点…'));
+      }
+      if (preview.error) {
+        return h('div', { className: 'ad-card ad-scope-card' },
+          h('p', { className: 'ad-warning', role: 'status' }, '事项表预解析提示：' + preview.error));
+      }
+      const data = preview.data;
+      if (!data) return null;
+      const validSheets = (data.sheets || []).filter(s => s.headerRow !== null && s.rows?.length);
+      const allRows = validSheets.flatMap(s => s.rows.map(r => ({ ...r, sheetName: s.name })));
+      const allSources = allRows.map(r => r.source);
+      const selectedSet = new Set(selectedSources || []);
+      const q = String(scopeFilter || '').trim().toLowerCase();
+      const visibleRows = q
+        ? allRows.filter(r => [r.sequence, r.title, r.sheetName, r.checks, r.materials].filter(Boolean).join('\n').toLowerCase().includes(q))
+        : allRows;
+      return h('div', { className: 'ad-card ad-scope-card', 'aria-label': '审计事项核查范围' },
+        h('div', { className: 'ad-scope-head' },
+          h('div', { className: 'ad-scope-summary' },
+            h('strong', null, `已识别 ${validSheets.length} 张事项表 · 共 ${data.validRows} 项可核查事项`),
+            data.converted ? h('span', { className: 'ad-muted' }, '（已自动兼容旧版 .xls 格式）') : null),
+          allRows.length > 0 ? h('div', { className: 'ad-segmented', role: 'group', 'aria-label': '事项核查范围模式' },
+            h('button', {
+              type: 'button',
+              className: 'ad-seg-btn' + (scopeMode === 'all' ? ' active' : ''),
+              'aria-pressed': scopeMode === 'all',
+              disabled,
+              onClick: () => updateStart({ scopeMode: 'all' }),
+            }, `整表全审（${allRows.length} 项）`),
+            h('button', {
+              type: 'button',
+              className: 'ad-seg-btn' + (scopeMode === 'subset' ? ' active' : ''),
+              'aria-pressed': scopeMode === 'subset',
+              disabled,
+              onClick: () => updateStart({
+                scopeMode: 'subset',
+                selectedSources: selectedSources.length ? selectedSources : allSources,
+              }),
+            }, `自选核查子集${scopeMode === 'subset' ? `（${selectedSet.size}/${allRows.length}）` : ''}`)) : null),
+        ...(data.warnings || []).map((w, idx) => h('p', { key: 'warn-' + idx, className: 'ad-warning' }, w)),
+        !allRows.length ? h('p', { className: 'ad-warning' }, '未识别到标准表头行，请核对事项表或点击右上角「下载空白事项表模板」参照填写。') : null,
+        scopeMode === 'subset' && allRows.length > 0 ? h('div', { className: 'ad-scope-body' },
+          h('div', { className: 'ad-scope-tools' },
+            h('div', { className: 'ad-actions' },
+              h('button', { type: 'button', className: 'ad-btn ad-btn-sm', disabled, onClick: () => updateStart({ selectedSources: allSources }) }, '全选事项'),
+              h('button', { type: 'button', className: 'ad-btn ad-btn-sm', disabled, onClick: () => updateStart({ selectedSources: [] }) }, '清空勾选'),
+              !selectedSet.size ? h('span', { className: 'ad-warning' }, '请至少勾选 1 项需核查的事项') : null),
+            allRows.length >= 6 ? h('input', {
+              type: 'search',
+              className: 'ad-scope-search',
+              value: filterInput,
+              disabled,
+              placeholder: '筛选事项名称或要求…',
+              'aria-label': '筛选待勾选审计事项',
+              onCompositionStart: () => { composing.current = true; },
+              onCompositionEnd: event => {
+                composing.current = false;
+                const next = event.target.value;
+                setFilterInput(next);
+                updateStart({ scopeFilter: next });
+              },
+              onChange: event => {
+                const next = event.target.value;
+                setFilterInput(next);
+                if (!composing.current && !event.nativeEvent?.isComposing) updateStart({ scopeFilter: next });
+              },
+            }) : null),
+          h('div', { className: 'ad-scope-list', role: 'group', 'aria-label': '审计事项勾选清单' },
+            ...visibleRows.map(row => {
+              const checked = selectedSet.has(row.source);
+              return h('label', { key: row.source, className: 'ad-scope-row' + (checked ? ' selected' : '') },
+                h('input', {
+                  type: 'checkbox',
+                  checked,
+                  disabled,
+                  onChange: () => {
+                    const liveSet = new Set(state.start.selectedSources || []);
+                    const next = liveSet.has(row.source)
+                      ? [...liveSet].filter(s => s !== row.source)
+                      : allSources.filter(s => s === row.source || liveSet.has(s));
+                    updateStart({ selectedSources: next });
+                  },
+                }),
+                row.sequence ? h('span', { className: 'ad-process-number' }, row.sequence) : null,
+                h('span', { className: 'ad-scope-row-title' }, row.title),
+                h('small', { className: 'ad-muted' }, `${ validSheets.length > 1 ? row.sheetName + ' · ' : '' }${row.checkpointCount} 个核查点`));
+            }))) : null);
+    }
     function StartAudit(){
       const ws = React.useSyncExternalStore(subscribeWorkspaces,workspaceSnapshot,workspaceSnapshot);
-      const { name, target, library, sharedChecklistId, packages, attempt, progress, model } = state.start;
+      const { name, target, library, sharedChecklistId, packages, scopeMode, selectedSources, scopeFilter, checklistPreview, attempt, progress, model } = state.start;
       const editable=canReviseStart(attempt);
       // Project/file binding may be frozen, but a catalog change before admission
       // must not strand a prepared task on a model that no longer exists.
@@ -797,16 +1098,23 @@ window.__ModuleLoader__.load({
           ? '个人资料库服务暂不可达，请使用“从本地选择”'
           : '从个人资料库浏览并选用文件';
       const totalStagedBytes = (library?.size || 0) + packages.reduce((sum, f) => sum + (f.size || 0), 0);
+      const scopeHint = scopeMode === 'subset' ? `（已勾选 ${selectedSources.length} 项子集）` : '';
       const stagedSummary = progress
         || (library && packages.length
-          ? `已就绪：事项库 1 份（${library.name}）· 送审资料 ${packages.length} 份（合计 ${formatBytes(totalStagedBytes)}），确认无误后点击下方按钮开始核查。`
+          ? (scopeMode === 'subset' && !selectedSources.length
+            ? '请至少勾选 1 项审计事项子集，或切换为「整表全审」。'
+            : `已就绪：事项库 1 份（${library.name}${scopeHint}）· 送审资料 ${packages.length} 份（合计 ${formatBytes(totalStagedBytes)}），确认无误后点击下方按钮开始核查。`)
           : library
-            ? `已选事项库：${library.name}（${formatBytes(library.size || 0)}）；请继续添加至少 1 份送审资料包。`
+            ? `已选事项库：${library.name}${scopeHint}（${formatBytes(library.size || 0)}）；请继续添加至少 1 份送审资料包。`
             : packages.length
               ? `已选送审资料 ${packages.length} 份（合计 ${formatBytes(totalStagedBytes)}）；请继续选择 1 份审计事项库 Excel。`
               : '请先选择 1 份审计事项库 Excel 与 1 份及以上送审资料包（支持分批添加多个压缩包或单据），确认后点击“开始智能取证核查”。');
       React.useEffect(()=>{void loadModels();},[]);
       return h('section',{className:'ad-stage ad-start'},
+        !attempt ? h('ol',{className:'ad-flow-steps','aria-label':'发起审计三步流程'},
+          h('li',{className:library?'done':'active'},h('span',{className:'ad-step-num'},'1'),h('div',null,h('strong',null,'选定审计事项表'),h('small',null,'支持整表全审或勾选事项子集'))),
+          h('li',{className:packages.length?'done':library?'active':''},h('span',{className:'ad-step-num'},'2'),h('div',null,h('strong',null,'添加送审资料包'),h('small',null,'支持压缩包、PDF、OFD、Word、Excel'))),
+          h('li',{className:library&&packages.length?'active':''},h('span',{className:'ad-step-num'},'3'),h('div',null,h('strong',null,'自动逐页取证成稿'),h('small',null,'生成证据链、记录、底稿与核查台账')))) : null,
         attempt ? h('div',{className:'ad-resume',role:'status'}, h('strong',null,'待继续：'+attempt.title),
           h('p',null,attempt.sessionAvailable===false?'原对话记录已不存在；继续后将创建新的对话记录，并需重新选择原附件。'
             :editable?'项目尚未创建，可修改名称或选择已有项目后继续。':'已上传 '+attempt.files.filter(file=>file.receiptId||file.importedPath).length+'/'+attempt.files.length+' 个文件，继续使用原任务。')) : null,
@@ -856,20 +1164,21 @@ window.__ModuleLoader__.load({
           h(FilePicker,{label:'审计事项库',artwork:h(ui.FileTypeIcon,{kind:'excel',size:26}),accept:'.xlsx,.xls',disabled:locked,
             files:library?[library]:[],hint:sharedChecklistId?'已选用公共标准事项库模板，也可改选本地或资料库文件':'支持 .xlsx / .xls 审计事项表',
             status:sharedChecklistId?'来自公共标准事项库':undefined,
-            onFiles:files=>updateStart({library:files[0]||null,sharedChecklistId:''}),
+            onFiles:files=>selectChecklistFile(files[0]||null,''),
             onOpenLibrary:()=>commit({libraryPicker:{mode:'checklist'}}),
             libraryDisabled,libraryTooltip,
-            onRemoveFile:()=>updateStart({library:null,sharedChecklistId:''})}),
+            onRemoveFile:()=>{checklistPreviewSerial++;selectChecklistFile(null,'');}}),
           h(FilePicker,{label:'送审资料包',artwork:h(ui.IconArchiveOutlineRegular,{size:23}),accept:MATERIALS_EXTENSIONS.join(','),multiple:true,disabled:locked,
             files:packages,hint:'支持 .zip / .rar / .7z / .tar.gz / .tgz / .pdf / .ofd / .docx / .xlsx，可多选累加',
             onFiles:stageMaterialFiles,
             onOpenLibrary:()=>commit({libraryPicker:{mode:'materials'}}),
             libraryDisabled,libraryTooltip,
             onRemoveFile:idx=>updateStart({packages:packages.filter((_,i)=>i!==idx)})})])),
+        !attempt && library ? h(ChecklistScopePanel,{preview:checklistPreview,scopeMode,selectedSources,scopeFilter,disabled:locked}) : null,
         progress || !attempt ? h('p',{className:'ad-start-status',role:'status','aria-live':'polite'},stagedSummary) : null,
         !attempt?h('div',{className:'ad-actions'},
           h(Button,{onClick:startAudit,primary:true,disabled:Boolean(state.busy)||!canStartAudit(state.start)||!catalogModel(model)},'开始智能取证核查'),
-          library||packages.length?h(Button,{onClick:()=>updateStart({library:null,sharedChecklistId:'',packages:[]}),disabled:Boolean(state.busy)},'清空选择'):null):null,
+          library||packages.length?h(Button,{onClick:()=>{checklistPreviewSerial++;updateStart({library:null,sharedChecklistId:'',packages:[],scopeMode:'all',selectedSources:[],scopeFilter:'',checklistPreview:null});},disabled:Boolean(state.busy)},'清空选择'):null):null,
         attempt&&!attempt.sent?h('div',{className:'ad-actions'},h(Button,{onClick:startAudit,primary:true,disabled:attempt.files.some((file,index)=>!file.receiptId&&!file.importedPath&&!file.libraryPath&&!attempt.browserFiles[index])},'继续上传并开始'),h(Button,{onClick:abandonStart},'放弃本次准备')):null);
     }
     function WordEditor({sessionId,kind}){
@@ -878,6 +1187,7 @@ window.__ModuleLoader__.load({
       const [versions,setVersions]=React.useState([]);
       const version=state.wordVersion||'';
       const isHistoryVersion=Boolean(version);
+      const inspectActive=Boolean(globalThis.__dshInspectContext?.active);
       React.useEffect(()=>{
         const revision=state.result?.revision;
         // A failed load must not auto-retry the same revision in a loop; an explicit
@@ -899,9 +1209,10 @@ window.__ModuleLoader__.load({
           if(!active)return;setVersions(history.versions);
           if(!response.ok||isHtmlPayload(response.headers?.get?.('content-type')||'',''))throw new Error((await readSafeJsonResponse(response,'Word尚未就绪')).message);
           etag=response.headers.get('etag');if(!etag)throw new Error('Word缺少版本标识，不能保存');
+          const docReadOnly=Boolean(isHistoryVersion||inspectActive||response.headers.get('x-document-read-only')==='true');
           const bytes=new Uint8Array(await response.arrayBuffer());if(!active)return;
-          commit({documentMeta:{digest:etag.replace(/^"|"$/g,''),edited:response.headers.get('x-document-edited')==='true',readOnly:false,sourceRevision:Number(response.headers.get('x-source-revision')),analysisChanged:response.headers.get('x-analysis-changed')==='true'}});
-          handle=await mountWord(container.current,{bytes,name:kind==='record'?'审计记录.docx':'审计底稿.docx',readOnly:false,onDirty:dirty=>{if(active&&!isHistoryVersion)commit({wordDirty:dirty});},onError:error=>{if(active)commit({error:describe(error)});},onSave:async bytes=>{
+          commit({documentMeta:{digest:etag.replace(/^"|"$/g,''),edited:response.headers.get('x-document-edited')==='true',readOnly:docReadOnly,sourceRevision:Number(response.headers.get('x-source-revision')),analysisChanged:response.headers.get('x-analysis-changed')==='true'}});
+          handle=await mountWord(container.current,{bytes,name:kind==='record'?'审计记录.docx':'审计底稿.docx',readOnly:docReadOnly,onDirty:dirty=>{if(active&&!docReadOnly)commit({wordDirty:dirty});},onError:error=>{if(active)commit({error:describe(error)});},onSave:async bytes=>{
             const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','If-Match':etag},body:bytes,signal:controller.signal});
             const parsed=await readSafeJsonResponse(response,'Word保存失败');
             if(!parsed.ok||parsed.data?.error)throw new Error(parsed.message);
@@ -916,9 +1227,9 @@ window.__ModuleLoader__.load({
           commit(state.error?{syncError:'Word加载失败：'+message,wordLoading:false}:{error:message,wordLoading:false});
         }});
         return()=>{active=false;controller.abort();handle?.destroy();if(word===handle)word=undefined;};
-      },[sessionId,kind,version,reload,state.wordGeneration,isHistoryVersion]);
+      },[sessionId,kind,version,reload,state.wordGeneration,isHistoryVersion,inspectActive]);
       return h('section',{className:'ad-word'},versions.length?h('label',{className:'ad-word-versions'},h('span',null,'文稿版本'),h('select',{'aria-label':'文稿版本',value:version,disabled:Boolean(state.busy)||state.wordLoading,onChange:event=>navigate({wordVersion:event.target.value})},h('option',{value:''},'当前文稿'),...versions.map(entry=>h('option',{key:entry.id,value:entry.id},entry.fileName)))):null,
-        version?h('p',{className:'ad-muted'},'历史文稿保留原件，可查看和导出；保存修改请切换当前文稿。'):state.documentMeta?.analysisChanged?h('div',{className:'ad-word-update'},h('p',{className:'ad-warning'},'事项记录已更新。当前人工文稿保留，可核对修改或生成新版。'),h(Button,{onClick:createWordVersion,disabled:state.wordLoading},'生成新版Word')):null,
+        version?h('p',{className:'ad-muted'},'历史文稿以只读方式保留原件，可查看和导出；修改请切换回当前文稿。'):!inspectActive&&state.documentMeta?.analysisChanged?h('div',{className:'ad-word-update'},h('p',{className:'ad-warning'},'事项记录已更新。当前人工文稿保留，可核对修改或生成新版。'),h(Button,{onClick:createWordVersion,disabled:state.wordLoading},'生成新版Word')):null,
         state.wordLoading?h('p',{role:'status'},'正在打开Word…'):null,h('div',{ref:container,className:'ad-word-surface'}));
     }
     const AuditProcess=createAuditProcess(React,ui,fileName);
@@ -939,48 +1250,161 @@ window.__ModuleLoader__.load({
       const live=nativeExecution(state.sessionId,catalog),execution=auditExecutionState({status,recordCount:result?.records.length||0},live,state.stoppingSession===state.sessionId),label=execution.label;
       const listed=state.list.some(item=>item.sessionId===state.sessionId);
       if (listed && !execution.canStop && !execution.waiting && status!=='failed' && !live?.lastAgentError && !state.nativeSessionError) return null;
+      const itemTotal=result?.items?.length||run?.scope?.rows?.length||(state.checklists||[]).reduce((sum,c)=>sum+(c.sheets||[]).reduce((s2,sh)=>s2+(sh.rows?.length||0),0),0);
+      const recordDone=result?.records?.length||0;
+      const pct=itemTotal>0?Math.min(100,Math.round((recordDone/itemTotal)*100)):0;
       return h('section',{className:'ad-progress','aria-live':'polite'},
-        h('div',{className:'ad-progress-summary'},h('strong',null,label),
-          !listed && result?.items.length ? h('span',null,result.records.length+'/'+result.items.length+' 个登记事项有记录 · '+result.workpapers.length+' 份底稿') : null),
+        h('div',{className:'ad-progress-summary'},
+          h('div',{className:'ad-progress-row'},
+            h('strong',null,label),
+            itemTotal>0?h('span',{className:'ad-muted'},`已完成 ${recordDone} / ${itemTotal} 项${result?.workpapers?.length?` · 底稿 ${result.workpapers.length} 份`:''}`):null),
+          (execution.canStop||execution.waiting)&&itemTotal>0
+            ? h('div',{className:'ad-progress-track',role:'progressbar','aria-valuemin':0,'aria-valuemax':itemTotal,'aria-valuenow':recordDone},
+              h('div',{className:'ad-progress-fill',style:{width:`${Math.max(4,pct)}%`}}))
+            : null),
         live?.lastAgentError?h('p',{className:'ad-error'},live.lastAgentError):null,
-        execution.canStop && last ? h('small',{title:last.path},describeLastRead(last)) : null,
+        execution.canStop && last ? h('small',{title:fileName(last.path)},describeLastRead(last)) : null,
         state.nativeSessionError?h('p',{className:'ad-warning'},state.nativeSessionError):null,
-        h('div',{className:'ad-actions'},status==='failed'&&!execution.canStop&&!live?.unavailable?h('p',{className:'ad-muted'},'用左侧任务旁的会话图标打开原会话，处理错误后继续。'):null,execution.canStop?h(Button,{disabled:execution.stopping,onClick:()=>action('停止执行',async()=>{const sessionId=state.sessionId;remoteValue(await ctx.remote.session.cancel({sessionId}));if(state.sessionId===sessionId)commit({stoppingSession:state.live?.running?sessionId:null,notice:'已请求停止当前执行；待执行消息仍保留。'});await pollSelected();})},'停止执行'):null));
+        h('div',{className:'ad-actions'},status==='failed'&&!execution.canStop&&!live?.unavailable?h('p',{className:'ad-muted'},'用左侧任务旁的会话图标打开原会话，处理错误后继续。'):null,execution.canStop&&!globalThis.__dshInspectContext?.active?h(Button,{disabled:execution.stopping,onClick:()=>action('停止执行',async()=>{const sessionId=state.sessionId;remoteValue(await ctx.remote.session.cancel({sessionId}));if(state.sessionId===sessionId)commit({stoppingSession:state.live?.running?sessionId:null,notice:'已请求停止当前执行；待执行消息仍保留。'});await pollSelected();})},'停止执行'):null));
+    }
+    function sanitizeAuditPathDisplay(rawValue) {
+      return stripSnapshotHashPrefix(
+        String(rawValue || '')
+          .replace(/\\/g, '/')
+          .replace(/(?:^|\/)项目审计专员\/审计资料\/[^/]+\//g, ''),
+      );
     }
     function ErrorFooter(){
       const run=state.run;if(!run)return null;
       const pending=run.errors.filter(error=>!error.resolved),recovered=run.errors.filter(error=>error.resolved);
       if (!run.reads.length && !run.errors.length && !state.checklistWarnings.length) return null;
-      const operations={audit_list:'资料目录',audit_read:'资料读取',read:'资料读取',read_image:'原文页图',audit_record:'审计记录',audit_finish:'成果生成'};
+      const operations={
+        audit_list:'资料目录',
+        audit_unpack:'压缩包解包',
+        audit_read:'资料读取',
+        read:'资料读取',
+        read_image:'原文页图',
+        audit_begin:'事项登记',
+        audit_checkpoints:'核查要点分解',
+        audit_check_material:'资料格式自检',
+        audit_reference:'法规与分类检索',
+        audit_record:'审计记录',
+        audit_finish:'成果生成',
+      };
       function row(error){
         const reason=/ENOENT|no such file/i.test(error.message)?'路径不存在；需要核对原文件位置':error.operation==='read_image'?'页图读取失败':error.operation==='audit_record'?'证据引用需要核对':error.operation==='audit_finish'?'成果生成失败':'操作失败';
         const target=error.itemId?'事项 '+error.itemId:error.path?fileName(error.path):operations[error.operation]||'审计操作';
+        const cleanPath=error.path?sanitizeAuditPathDisplay(error.path):'';
+        const cleanMessage=sanitizeAuditPathDisplay(error.message);
         return h('details',{key:error.id,className:'ad-error-detail'},
           h('summary',{className:error.resolved?'ad-muted':'ad-error'},`${target} · ${error.resolved?'已恢复':reason}`),
           h('p',{className:'ad-muted'},(operations[error.operation]||error.operation)+(error.page?' · 第 '+error.page+' 页':'')),
-          error.path?h('p',{className:'ad-error-path'},error.path):null,
-          h('pre',null,error.message));
+          cleanPath?h('p',{className:'ad-error-path'},cleanPath):null,
+          h('pre',null,cleanMessage));
       }
       return h('footer',{className:'ad-errors'},pending.length||state.checklistWarnings.length?h('strong',{className:'ad-error'},'需要处理的异常'):null,
-        ...state.checklistWarnings.map((warning,i)=>h('p',{key:'checklist-'+i,className:'ad-error'},warning)),
+        ...state.checklistWarnings.map((warning,i)=>h('p',{key:'checklist-'+i,className:'ad-error'},sanitizeAuditPathDisplay(warning))),
         ...pending.map(row),run.reads.length || recovered.length ? h('details',{className:'ad-recovered'},h('summary',null,'读取记录'),
           h('p',{className:'ad-muted'},`资料读取 ${run.reads.filter(read=>read.searchOnly!==true).length} 次 · 正文定位 ${run.reads.filter(read=>read.searchOnly===true).length} 次${recovered.length?' · 已恢复 '+recovered.length+' 项异常':''}。读取失败不代表资料缺失。`),
           run.reads.length ? h('p',{className:'ad-muted'},describeLastRead(run.reads[run.reads.length-1])) : null,...recovered.map(row)) : null);
     }
+    function SupplementModal() {
+      const files = state.supplementFiles || [];
+      const inWebWorkbench = isWebSubpathMode(location);
+      const libraryDisabled = !inWebWorkbench || state.libraryAvailable === false;
+      const libraryTooltip = !inWebWorkbench
+        ? '当前不在云端工作台环境，请使用“从本地选择”'
+        : state.libraryAvailable === false
+          ? '个人资料库服务暂不可达，请使用“从本地选择”'
+          : '从个人资料库浏览并选用补充资料';
+      return h(Modal, {
+        open: true,
+        headless: true,
+        title: '补充资料续审',
+        className: 'ad-delete-dialog ad-supplement-dialog',
+        onClose: () => { if (!state.busy) commit({ supplementOpen: false, supplementFiles: [] }); },
+      },
+        h('div', { className: 'ad-confirm-head' },
+          h('h2', null, '补充上传资料续审'),
+          h('button', {
+            type: 'button',
+            className: 'ad-icon-btn',
+            disabled: Boolean(state.busy),
+            'aria-label': '关闭补充资料窗口',
+            onClick: () => commit({ supplementOpen: false, supplementFiles: [] }),
+          }, '×')),
+        h('p', { className: 'ad-muted' }, '上传新收齐的合同、签证、结算表或发票原件（支持压缩包与常见办公格式），系统将导入本轮审计资料目录并自动通知审计专员复核待补事项。'),
+        h(FilePicker, {
+          label: '补充送审资料',
+          artwork: h(ui.IconArchiveOutlineRegular, { size: 23 }),
+          accept: MATERIALS_EXTENSIONS.join(','),
+          multiple: true,
+          disabled: Boolean(state.busy),
+          files,
+          hint: '支持 .zip / .rar / .7z / .tar.gz / .pdf / .ofd / .docx / .xlsx，可多选累加',
+          onFiles: incoming => commit({ supplementFiles: mergeStagedFiles(files, incoming) }),
+          onOpenLibrary: () => commit({ libraryPicker: { mode: 'supplement' } }),
+          libraryDisabled,
+          libraryTooltip,
+          onRemoveFile: idx => commit({ supplementFiles: files.filter((_, i) => i !== idx) }),
+        }),
+        h('div', { className: 'ad-actions' },
+          h('button', { type: 'button', className: 'ad-btn', disabled: Boolean(state.busy), onClick: () => commit({ supplementOpen: false, supplementFiles: [] }) }, '取消'),
+          h('button', { type: 'button', className: 'ad-btn ad-primary', disabled: Boolean(state.busy) || !files.length, onClick: submitSupplement }, state.busy ? '正在导入并提交…' : `导入并继续核查${files.length ? `（${files.length}）` : ''}`)));
+    }
+    function HistoryOverview({ navigation, catalog }) {
+      const allRuns = navigation.flatMap(proj => proj.runs.map(run => ({
+        ...run,
+        groupTitle: String(proj.title || '').trim() || '个人工作空间',
+        execution: auditExecutionState(
+          { status: run.status, recordCount: run.recordCount },
+          nativeExecution(run.sessionId, catalog),
+          state.stoppingSession === run.sessionId,
+        ),
+      })));
+      const completedCount = allRuns.filter(r => r.execution.label === '已完成').length;
+      const runningCount = allRuns.filter(r => r.execution.canStop || r.execution.waiting).length;
+      const totalWorkpapers = allRuns.reduce((sum, r) => sum + (Number(r.workpaperCount) || 0), 0);
+      return h('section', { className: 'ad-stage ad-history-stage', 'aria-label': '审计任务总览' },
+        h('div', { className: 'ad-history-kpis' },
+          h('div', { className: 'ad-card ad-kpi-card' }, h('span', { className: 'ad-muted' }, '累计审计任务'), h('strong', null, String(allRuns.length))),
+          h('div', { className: 'ad-card ad-kpi-card' }, h('span', { className: 'ad-muted' }, '已完成任务'), h('strong', null, String(completedCount))),
+          h('div', { className: 'ad-card ad-kpi-card' }, h('span', { className: 'ad-muted' }, '核查执行中'), h('strong', null, String(runningCount))),
+          h('div', { className: 'ad-card ad-kpi-card' }, h('span', { className: 'ad-muted' }, '累计生成底稿'), h('strong', null, `${totalWorkpapers} 份`))),
+        h('div', { className: 'ad-history-grid' },
+          ...allRuns.map(run => {
+            const titleText = run.projectName || run.groupTitle || '审计任务';
+            const startedText = run.createdAt && !Number.isNaN(new Date(run.createdAt).getTime())
+              ? new Date(run.createdAt).toLocaleString('zh-CN', { hour12: false })
+              : '未记录时间';
+            const tone = run.execution.canStop ? 'ad-tone-brand' : run.execution.label === '已完成' ? 'ad-tone-success' : 'ad-tone-neutral';
+            return h('article', { key: run.sessionId, className: 'ad-card ad-history-card' },
+              h('div', { className: 'ad-history-card-head' },
+                h('strong', { className: 'ad-history-card-title' }, titleText),
+                h('span', { className: 'ad-status-pill ' + tone }, run.execution.label)),
+              h('p', { className: 'ad-muted' }, `发起时间：${startedText} · 记录 ${run.recordCount} 项 · 底稿 ${run.workpaperCount} 份`),
+              h('div', { className: 'ad-actions' },
+                h(Button, { primary: true, onClick: () => openAuditTask(run.sessionId) }, '查看证据链'),
+                h(Button, { onClick: () => leaveWith(async () => { viewContexts.set(run.sessionId, { view: 'word', wordKind: 'record', wordVersion: '' }); await open(run.sessionId, true); }) }, '审阅文稿')));
+          })));
+    }
     const referenceTitles = { policy: '政策依据', classification: '问题分类', checklists: '公共事项库', admins: '审计管理员' };
     const viewGuides = {
-      start: '第 1 步选定审计事项库 Excel → 第 2 步上传送审资料包 → 第 3 步点击「开始智能取证核查」自动生成审计记录与底稿',
-      history: '集中查看本账号历次审计核查进度、原件取证记录与 Word 成果；首次使用可一键加载示范样例体验全流程',
-      policy: '检索或维护定性引用所需的法规制度与内控条文库；已启动的审计任务自动锁定开审时的快照版本',
-      classification: '维护审计发现问题的标准一、二、三级定性分类目录与典型示例，供生成审计底稿时规范归类',
-      checklists: '全员共用的标准审计事项表 Excel 模板库；点击「用于发起审计」即可直接带入发起页开审',
-      admins: '由平台管理员指派专职审计管理员，授权其统一维护公共标准事项库、政策依据与问题分类',
+      start: '第 1 步选定审计事项表（支持下载空白标准模板、整表全审或自选核查事项子集）→ 第 2 步上传送审资料包 → 第 3 步开始智能取证核查，自动生成证据链、审计记录、底稿与 Excel 核查台账。',
+      history: '集中查看本账号历次审计任务进度、逐点原件取证链与可编辑 Word 成果，支持中途补充上传资料续审与导出三表核查台账。',
+      process: '点击事项展开逐点证据链，点右侧「查看原文」只读核对原件页码或工作表单元格；如需补充佐证可点顶部「补充资料续审」或事项内「追问 / 重新核查本项」。',
+      word: '在下方公文画布直接编辑《审计记录》或《审计底稿》，修改后先点「保存Word」再点「导出Word」下载带项目名称的正式文稿；历史版本自动保持只读保护。',
+      policy: '检索或维护定性引用所需的法规制度与内控条文库；已启动的审计任务自动锁定开审时的快照版本。',
+      classification: '维护审计发现问题的标准一、二、三级定性分类目录与典型示例，供生成审计底稿时规范归类。',
+      checklists: '全员共用的标准审计事项表 Excel 模板库；点击「用于发起审计」即可直接带入发起页开审。',
+      admins: '由平台管理员指派专职审计管理员，授权其统一维护公共标准事项库、政策依据与问题分类。',
     };
     function Panel({SessionProvider,renderSlot}) {
       const s=React.useSyncExternalStore(subscribe,snapshot,snapshot);
       const catalog=React.useSyncExternalStore(subscribeSessions,sessionSnapshot,sessionSnapshot);
       const ws=React.useSyncExternalStore(subscribeWorkspaces,workspaceSnapshot,workspaceSnapshot);
       const r=s.result;
+      const inspectActive=Boolean(globalThis.__dshInspectContext?.active);
       const navigation=buildAuditNavigation({workspaces:ws,sessions:catalog,runs:s.list});
       const project=navigation.find(project=>project.sessions.some(row=>row.sessionId===s.sessionId));
       const title=r?.project.name||s.run?.name||project?.title||'准备审计';
@@ -988,9 +1412,9 @@ window.__ModuleLoader__.load({
       const viewTitle=s.page==='start'?'发起审计':s.page==='references'?(referenceTitles[s.referenceKind]||'参考库'):!s.sessionId?'审计历史':s.view==='word'?'审计成果':'审计过程';
       const taskPage=s.page==='results' && Boolean(s.sessionId);
       const accessibleTitle=taskPage ? [viewTitle,title,startedAt ? new Date(startedAt).toLocaleString() : ''].filter(Boolean).join(' · ') : viewTitle;
-      const canManageReferences = s.sharedServiceEnabled
+      const canManageReferences = !inspectActive && (s.sharedServiceEnabled
         ? Boolean(s.sharedBootstrap?.user?.canManage)
-        : (s.sharedBootstrap ? Boolean(s.sharedBootstrap.user?.canManage) : true);
+        : (s.sharedBootstrap ? Boolean(s.sharedBootstrap.user?.canManage) : true));
       const referenceExportUrl = kind => (s.sharedServiceEnabled || s.sharedBootstrap)
         ? sharedApiUrl('references/export?' + new URLSearchParams({ kind }))
         : hostApiUrl('data', location) + '?' + new URLSearchParams({ action: 'referenceExport', kind });
@@ -998,28 +1422,51 @@ window.__ModuleLoader__.load({
         ? (s.sharedBootstrap ? 'shared-ready' : 'shared-unavailable')
         : 'local';
       const hasHistoryRuns = navigation.some(project => project.runs.length);
-      const historyOverview = s.page === 'results' && !s.sessionId;
       const isHistoryVersion = Boolean(s.wordVersion);
+      const wordReadOnly = Boolean(isHistoryVersion || inspectActive || s.documentMeta?.readOnly);
       const processPending = s.sessionId && s.result == null && s.run == null ? (s.error ? 'error' : 'loading') : 'empty';
       const viewGuide = s.page === 'start'
         ? viewGuides.start
         : s.page === 'references'
           ? viewGuides[s.referenceKind] || viewGuides.policy
           : viewGuides.history;
+      const taskExecution = taskPage
+        ? auditExecutionState(
+          { status: s.run?.status || 'preparing', recordCount: r?.records?.length || 0 },
+          nativeExecution(s.sessionId, catalog),
+          s.stoppingSession === s.sessionId,
+        )
+        : null;
+      const taskItemTotal = r?.items?.length || s.run?.scope?.rows?.length || (s.checklists || []).reduce((sum, c) => sum + (c.sheets || []).reduce((s2, sh) => s2 + (sh.rows?.length || 0), 0), 0);
+      const taskRecordCount = r?.records?.length || 0;
+      const taskWorkpaperCount = r?.workpapers?.length || 0;
+      const taskStatusTone = taskExecution?.canStop ? 'ad-tone-brand' : taskExecution?.label === '已完成' ? 'ad-tone-success' : 'ad-tone-neutral';
       return h('div',{className:'ad-workbench'},
         h(AuditSidebar,{useAudit:select=>select(s),useWorkspaces:select=>select(ws),useSessions:select=>select(catalog),...navigationActions()}),
         h('main',{className:'audit-desktop','aria-label':accessibleTitle},
         taskPage
-          ? h('h1',{className:'ad-sr-only'},viewTitle)
+          ? h(React.Fragment,null,
+            h('h1',{className:'ad-sr-only'},viewTitle),
+            h('div',{className:'ad-task-bar'},
+              h('div',{className:'ad-task-bar-meta'},
+                h('strong',{className:'ad-task-bar-title'},title),
+                taskExecution ? h('span',{className:'ad-status-pill '+taskStatusTone},taskExecution.label) : null,
+                taskItemTotal > 0 ? h('span',{className:'ad-muted'},`记录 ${taskRecordCount}/${taskItemTotal} · 底稿 ${taskWorkpaperCount}`) : null),
+              h('div',{className:'ad-task-bar-actions'},
+                h('div',{className:'ad-segmented',role:'group','aria-label':'审计视图切换'},
+                  h('button',{type:'button',className:'ad-seg-btn'+(s.view==='review'?' active':''),'aria-pressed':s.view==='review',disabled:Boolean(s.busy),onClick:()=>navigate({page:'results',view:'review'})},'审计过程'),
+                  h('button',{type:'button',className:'ad-seg-btn'+(s.view==='word'?' active':''),'aria-pressed':s.view==='word',disabled:Boolean(s.busy),onClick:()=>navigate({page:'results',view:'word'})},'审计成果')),
+                !inspectActive && s.run ? h(Button,{onClick:()=>commit({supplementOpen:true,supplementFiles:[],error:''}),disabled:Boolean(s.busy)||Boolean(taskExecution?.canStop),title:'补充上传缺失佐证资料并继续核查待补事项'},'补充资料续审') : null,
+                r?.records?.length ? h(Button,{icon:ui.IconDownloadOutlineRegular,onClick:exportLedger,disabled:Boolean(s.busy),title:'导出含事项结论、问题定性与待补资料清单的三表 Excel 台账'},'导出核查台账') : null)))
           : h('header',{className:'ad-top'},
             h('div',{className:'ad-top-copy'},
               h('div',{className:'ad-top-heading'},
                 h('span',{className:'ad-top-brand'},'项目全过程智能审计'),
                 h('span',{className:'ad-top-sep','aria-hidden':'true'},'·'),
-                h('h1',null,viewTitle)),
-              viewGuide ? h('p',{className:'ad-top-guide'},viewGuide) : null),
-            (historyOverview&&hasHistoryRuns)||(s.page==='start'&&!s.start.attempt)
-              ? h(Button,{onClick:loadDemoProject,disabled:Boolean(s.busy),title:'加载或打开完整示范审计样例项目'},'加载示范样例')
+                h('h1',null,viewTitle),
+                h(HelpTip,{label:viewTitle+'操作说明',text:viewGuide}))),
+            s.page==='start'&&!s.start.attempt
+              ? h(Button,{icon:ui.IconDownloadOutlineRegular,onClick:downloadChecklistTemplate,disabled:Boolean(s.busy),title:'下载带标准表头与填写说明的空白审计事项表模板 (.xlsx)'},'下载空白事项表模板')
               : null),
 
         s.busy||s.notice?h('div',{role:'status',className:'ad-message'},s.busy||s.notice):null,
@@ -1027,33 +1474,55 @@ window.__ModuleLoader__.load({
         s.page==='start'?h(StartAudit):s.page==='references'?h('section',{className:'ad-stage'},h(ReferencePanel,{key:referencePanelKey,kind:s.referenceKind,canManage:canManageReferences,checklists:s.sharedBootstrap?.checklists||[],exportUrl:referenceExportUrl})):
         h('div',{className:'ad-body'},s.sessionId?h('section',{key:s.sessionId+':'+s.view,className:'ad-stage'+(s.view==='word'?' ad-word-view':'')},h(Progress,{catalog}),
             s.view==='word'?r?h(React.Fragment,null,
-              h('div',{className:'ad-word-toolbar'},h('label',{className:'ad-word-choice'},h('span',null,'文稿'),h('select',{'aria-label':'文稿',value:s.wordKind,disabled:Boolean(s.busy),onChange:e=>navigate({wordKind:e.target.value,wordVersion:''})},h('option',{value:'record'},'审计记录'),h('option',{value:'workpaper'},'审计底稿'))),
-                h('div',{className:'ad-actions'},isHistoryVersion?null:h(Button,{icon:ui.IconSaveOutlineRegular,onClick:()=>action('保存Word',async()=>{if(word)await word.save();}),disabled:!s.wordDirty||s.wordLoading,title:s.wordLoading?'正在打开Word':!s.wordDirty?'当前文稿没有未保存修改':'保存当前Word修改'},'保存Word'),h(Button,{icon:ui.IconDownloadOutlineRegular,primary:true,onClick:exportDocuments,disabled:!r.records.length||s.wordLoading,title:'导出当前选择的Word文件'},'导出Word'))),
-              !isHistoryVersion && r.records.length ? h('p',{className:'ad-view-guide'},'在下方公文画布直接编辑《审计记录》或《审计底稿》，修改后先点「保存Word」再点「导出Word」下载正式文稿。') : null,
+              h('div',{className:'ad-word-toolbar'},
+                h('div',{className:'ad-word-choice'},
+                  h('div',{className:'ad-segmented',role:'group','aria-label':'文稿类型'},
+                    h('button',{type:'button',className:'ad-seg-btn'+(s.wordKind==='record'?' active':''),'aria-pressed':s.wordKind==='record',disabled:Boolean(s.busy),onClick:()=>navigate({wordKind:'record',wordVersion:''})},'审计记录'),
+                    h('button',{type:'button',className:'ad-seg-btn'+(s.wordKind==='workpaper'?' active':''),'aria-pressed':s.wordKind==='workpaper',disabled:Boolean(s.busy),onClick:()=>navigate({wordKind:'workpaper',wordVersion:''})},'审计底稿')),
+                  h(HelpTip,{label:'文稿编辑与导出说明',text:viewGuides.word})),
+                h('div',{className:'ad-actions'},wordReadOnly?null:h(Button,{icon:ui.IconSaveOutlineRegular,onClick:()=>action('保存Word',async()=>{if(word)await word.save();}),disabled:!s.wordDirty||s.wordLoading,title:s.wordLoading?'正在打开Word':!s.wordDirty?'当前文稿没有未保存修改':'保存当前Word修改'},'保存Word'),h(Button,{icon:ui.IconDownloadOutlineRegular,primary:true,onClick:exportDocuments,disabled:!r.records.length||s.wordLoading,title:'导出当前选择的Word文件'},'导出Word'))),
               r.records.length?h(WordEditor,{sessionId:s.sessionId,kind:s.wordKind}):h('p',{className:'ad-muted',role:'status'},'正在等待首份审计记录，生成后即可编辑和导出Word。')):
               h('p',{className:'ad-muted'},'审计记录保存后，Word初稿会在这里出现。'):
-            s.checklists.length?h(React.Fragment,null,...s.checklists.map(checklist=>h(AuditProcess,{key:checklist.path,checklist,result:r,busy:Boolean(s.busy),onEvidence:value=>commit({preview:{...value,sessionId:s.sessionId}})}))):h(AuditProcess,{result:r,pending:processPending}),
+            s.checklists.length?h(React.Fragment,null,...s.checklists.map((checklist,idx)=>h(AuditProcess,{
+              key:checklist.path,
+              checklist,
+              result:r,
+              busy:Boolean(s.busy),
+              filter:s.processFilter,
+              query:s.processQuery,
+              page:s.processPage,
+              onFilterChange:next=>commit({processFilter:next,processPage:0}),
+              onQueryChange:next=>commit({processQuery:next,processPage:0}),
+              onPageChange:next=>commit({processPage:next}),
+              onFollowUpItem:inspectActive||!s.run?undefined:followUpAuditItem,
+              helpTip:idx===0?h(HelpTip,{label:'审计过程核查说明',text:viewGuides.process}):null,
+              onEvidence:value=>commit({preview:{...value,sessionId:s.sessionId}}),
+            }))):h(AuditProcess,{result:r,pending:processPending}),
             s.warnings.length?h('details',{className:'ad-warnings'},h('summary',null,'待核对 '+s.warnings.length),...s.warnings.map((warning,i)=>h('p',{key:i},warning))):null,s.view==='review'?h(ErrorFooter):null):
-          h('section',{className:'ad-stage ad-empty'},
-            h(ui.IconClockOutlineRegular,{size:26}),
-            h('p',null,hasHistoryRuns?'选择左侧任务查看审计详情。':'还没有审计任务，可从“发起审计”开始。'),
-            !hasHistoryRuns?h('div',{className:'ad-empty-demo'},
-              h(Button,{primary:true,onClick:loadDemoProject,disabled:Boolean(s.busy)},'加载示范审计样例项目'),
-              h('p',{className:'ad-empty-caption'},'一键生成含完整取证记录、数电发票(.ofd)验真证据链与可导出底稿的示范项目并自动打开详情。')):null)),
+          hasHistoryRuns
+            ? h(HistoryOverview,{navigation,catalog})
+            : h('section',{className:'ad-stage ad-empty'},
+              h(ui.IconClockOutlineRegular,{size:26}),
+              h('p',null,'当前还没有审计任务，可上传审计事项表与送审资料包发起真实取证核查。'),
+              h('div',{className:'ad-actions'},
+                h(Button,{primary:true,onClick:()=>navigate({page:'start'}),disabled:Boolean(s.busy)},'前往发起审计'),
+                h(Button,{icon:ui.IconDownloadOutlineRegular,onClick:downloadChecklistTemplate,disabled:Boolean(s.busy)},'下载空白事项表模板')))),
         s.error?h('footer',{role:'alert',className:'ad-error ad-message'},h('span',null,s.error),h('div',{className:'ad-actions'},h(Button,{onClick:()=>action('重新读取',async()=>{
           if(state.page==='start'){await recoverStart(true);await refresh();return;}
           await refresh();await pollSelected();if(state.page==='results'&&state.view==='word'&&!word)commit({wordGeneration:state.wordGeneration+1});
         })},'重新读取'),h(Button,{onClick:()=>commit({error:''})},'关闭'))):null,
         s.preview?h(evidencePreview.EvidencePreviewModal,{...s.preview,SessionProvider,renderSlot,onClose:()=>commit({preview:null})}):null,
+        s.supplementOpen?h(SupplementModal):null,
         s.libraryPicker?h(LibraryPickerModal,{
           mode:s.libraryPicker.mode,
           onClose:()=>commit({libraryPicker:null}),
           onSelect:files=>{
-            if(s.libraryPicker.mode==='checklist')updateStart({library:files[0]||null,sharedChecklistId:''});
+            if(s.libraryPicker.mode==='checklist')selectChecklistFile(files[0]||null,'');
+            else if(s.libraryPicker.mode==='supplement')commit({supplementFiles:mergeStagedFiles(s.supplementFiles,files)});
             else stageMaterialFiles(files);
           },
         }):null,
-        s.deleteTask?h(AuditTaskDelete,{task:s.deleteTask,busy:Boolean(s.busy),error:s.deleteError,onClose:()=>commit({deleteTask:null,deleteError:''}),onConfirm:deleteTask}):null,
+        s.deleteTask?h(AuditTaskDelete,{task:s.deleteTask,busy:Boolean(s.busy),error:s.deleteError,useTrash:Boolean(s.singleWorkspace),onClose:()=>commit({deleteTask:null,deleteError:''}),onConfirm:deleteTask}):null,
         s.confirmDialog?h(ConfirmModal,{dialog:s.confirmDialog,onClose:()=>settleConfirm(false),onConfirm:()=>settleConfirm(true)}):null));
     }
     function styles(){

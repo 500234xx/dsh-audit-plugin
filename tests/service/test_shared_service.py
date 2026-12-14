@@ -35,7 +35,7 @@ def test_healthz_and_unauthenticated_guard(client: TestClient) -> None:
     r_root = client.get("/")
     assert r_root.status_code == 200
     assert "text/html" in r_root.headers["content-type"]
-    assert "项目审计专员已开通授权" in r_root.text
+    assert "项目全过程智能审计已开通授权" in r_root.text
     assert "立即重启工作台启用" in r_root.text
     assert "审计智能体" not in r_root.text
     assert "宿主核查工具集" not in r_root.text
@@ -191,6 +191,34 @@ def test_shared_references_optimistic_lock_and_checklists_lifecycle(client: Test
     assert r_dl.status_code == 200
     assert r_dl.content == xlsx_bytes
     assert r_dl.headers["x-checklist-digest"] == r_chk.json()["checklist"]["digest"]
+
+    # 同名事项库默认拒绝静默覆盖（409），显式传 overwrite=true 后原地更新同一 ID
+    xlsx_bytes_v2 = _make_fake_xlsx("招投标合规事项V2")
+    r_dup = client.post(
+        "/api/shared/checklists",
+        params={"fileName": "招投标合规标准事项库.xlsx", "name": "招投标合规事项库"},
+        headers=cur_headers,
+        content=xlsx_bytes_v2,
+    )
+    assert r_dup.status_code == 409
+
+    r_over = client.post(
+        "/api/shared/checklists",
+        params={"fileName": "招投标合规标准事项库.xlsx", "name": "招投标合规事项库", "overwrite": "true"},
+        headers=cur_headers,
+        content=xlsx_bytes_v2,
+    )
+    assert r_over.status_code == 200
+    assert r_over.json()["checklist"]["id"] == chk_id
+    assert client.get(f"/api/shared/checklists/{chk_id}/bytes", headers=inst_headers).content == xlsx_bytes_v2
+
+    # 中文长短语分词二元回退检索
+    fuzzy = client.get(
+        "/api/shared/references",
+        params={"kind": "policy", "q": "工程结算核查制度细则"},
+        headers=inst_headers,
+    ).json()
+    assert fuzzy["total"] >= 1
 
     # 删除公共事项库
     r_del = client.delete(f"/api/shared/checklists/{chk_id}", headers=cur_headers)

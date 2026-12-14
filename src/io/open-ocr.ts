@@ -1,7 +1,30 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { AuditError } from '../core/util.js';
 import { readHostHubToken } from '../core/shared-client.js';
+
+const FILE_BASE64_CACHE_MAX = 4;
+const OFD_PAGE_CACHE_MAX = 24;
+const fileBase64Cache = new Map<string, { sig: string; base64: string }>();
+const ofdPageRenderCache = new Map<string, { page: number; pageCount: number; pngBytes: Buffer }>();
+
+async function readFileBase64Cached(filePath: string): Promise<{ sig: string; base64: string }> {
+    const info = await stat(filePath);
+    const sig = `${info.mtimeMs}:${info.size}:${info.ino}`;
+    const cached = fileBase64Cache.get(filePath);
+    if (cached && cached.sig === sig) {
+        return cached;
+    }
+    const bytes = await readFile(filePath);
+    const base64 = Buffer.from(bytes).toString('base64');
+    if (fileBase64Cache.size >= FILE_BASE64_CACHE_MAX) {
+        const oldestKey = fileBase64Cache.keys().next().value;
+        if (oldestKey !== undefined) fileBase64Cache.delete(oldestKey);
+    }
+    const entry = { sig, base64 };
+    fileBase64Cache.set(filePath, entry);
+    return entry;
+}
 
 export interface OpenGatewayEndpoint {
     baseUrl: string;
@@ -168,8 +191,7 @@ export async function ocrPageViaOpenGateway(
     if (!pagePngBase64) {
         signal?.throwIfAborted();
         const safeFilename = input.filename || basename(input.filePath);
-        const fileBytes = await readFile(input.filePath);
-        const fileBase64 = Buffer.from(fileBytes).toString('base64');
+        const { base64: fileBase64 } = await readFileBase64Cached(input.filePath);
         const convTimeout = AbortSignal.timeout(envTimeoutMs('DSH_OPEN_CONVERT_TIMEOUT_MS', 60_000));
         const convSignal = signal ? AbortSignal.any([signal, convTimeout]) : convTimeout;
 
@@ -292,8 +314,17 @@ export async function renderOfdPageViaOpenGateway(
     const endpoint = resolveOpenGatewayEndpoint();
     if (!endpoint) return null;
     signal?.throwIfAborted();
+    const { sig, base64: fileBase64 } = await readFileBase64Cached(filePath);
+    const pageCacheKey = `${filePath}\0${sig}\0${pageNumber}`;
+    const cachedPage = ofdPageRenderCache.get(pageCacheKey);
+    if (cachedPage) {
+        return {
+            page: cachedPage.page,
+            pageCount: cachedPage.pageCount,
+            pngBytes: Buffer.from(cachedPage.pngBytes),
+        };
+    }
     const headers = buildOpenGatewayAuthHeaders();
-    const fileBytes = await readFile(filePath);
     const convTimeout = AbortSignal.timeout(envTimeoutMs('DSH_OPEN_CONVERT_TIMEOUT_MS', 90_000));
     const convSignal = signal ? AbortSignal.any([signal, convTimeout]) : convTimeout;
     let resp: Response;
@@ -303,7 +334,7 @@ export async function renderOfdPageViaOpenGateway(
             headers,
             body: JSON.stringify({
                 filename: basename(filePath),
-                content_base64: Buffer.from(fileBytes).toString('base64'),
+                content_base64: fileBase64,
                 target_format: 'png_pages',
                 pages: String(pageNumber),
                 dpi: 200,
@@ -338,10 +369,16 @@ export async function renderOfdPageViaOpenGateway(
         throw new AuditError('OFD_FAILED', `平台文档服务未返回 OFD 第${pageNumber}页图像数据`, 502);
     }
     const pageCount = Number(payload.page_count) || 1;
+    const pngBytes = Buffer.from(pngB64, 'base64');
+    if (ofdPageRenderCache.size >= OFD_PAGE_CACHE_MAX) {
+        const oldestKey = ofdPageRenderCache.keys().next().value;
+        if (oldestKey !== undefined) ofdPageRenderCache.delete(oldestKey);
+    }
+    ofdPageRenderCache.set(pageCacheKey, { page: pageNumber, pageCount, pngBytes });
     return {
         page: pageNumber,
         pageCount,
-        pngBytes: Buffer.from(pngB64, 'base64'),
+        pngBytes: Buffer.from(pngBytes),
     };
 }
 
@@ -354,7 +391,7 @@ export async function convertDocViaOpenGateway(
     if (!endpoint) return null;
     signal?.throwIfAborted();
     const headers = buildOpenGatewayAuthHeaders();
-    const fileBytes = await readFile(filePath);
+    const { base64: fileBase64 } = await readFileBase64Cached(filePath);
     const convTimeout = AbortSignal.timeout(envTimeoutMs('DSH_OPEN_CONVERT_TIMEOUT_MS', 90_000));
     const convSignal = signal ? AbortSignal.any([signal, convTimeout]) : convTimeout;
     let resp: Response;
@@ -364,7 +401,7 @@ export async function convertDocViaOpenGateway(
             headers,
             body: JSON.stringify({
                 filename: basename(filePath),
-                content_base64: Buffer.from(fileBytes).toString('base64'),
+                content_base64: fileBase64,
                 target_format: targetFormat,
                 response_mode: 'binary',
             }),

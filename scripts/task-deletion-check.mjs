@@ -228,3 +228,36 @@ test('business cleanup removes verified same-task legacy Word without changing a
   assert.equal(await exists(otherLegacy), true);
   assert.equal(await exists(f.other.directory), true);
 }));
+
+test('container single-workspace deletion moves readable project folders into .trash 7-day recycle bin and prunes empty root', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'audit-container-trash-'));
+  try {
+    const workspace = join(root, '工作空间'), app = join(root, 'app');
+    await mkdir(workspace);
+    const original = join(root, '结算审定单.pdf');
+    await writeFile(original, 'real settlement bytes');
+    const store = new RunStore(app);
+    store.setTrashWorkspaceRoot(workspace);
+    const run = await store.ensure({ workspace, sessionId: 'web-trash-session' }, '2026年配网改造工程结算审计');
+    assert.ok(run.directory.includes('2026年配网改造工程结算审计-'), 'Task directory must include human-readable Chinese project prefix');
+    await store.importFile({ workspace, sessionId: run.sessionId }, original, '结算审定单.pdf', 'materials');
+    await writeFile(join(run.directory, '审计记录.docx'), 'formal record docx');
+
+    await store.deleteRun(run.sessionId, run.createdAt);
+    assert.equal(await exists(run.directory), false);
+    assert.equal(await exists(run.inputDirectory), false);
+    assert.equal(await exists(join(workspace, '项目审计专员')), false, 'Empty employee folder is pruned when last task moves to trash');
+
+    const trashIndex = JSON.parse(await readFile(join(workspace, '.trash', 'index.json'), 'utf8'));
+    assert.equal(trashIndex.version, 1);
+    assert.equal(trashIndex.items.length, 2);
+    for (const item of trashIndex.items) {
+      assert.equal(item.is_folder, true);
+      assert.ok(item.origPath.startsWith('项目审计专员/'));
+      assert.ok(await exists(join(workspace, '.trash', item.storedName)));
+      assert.ok(Date.parse(item.expiresAt) > Date.parse(item.deletedAt));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

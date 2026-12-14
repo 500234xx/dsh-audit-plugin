@@ -60,8 +60,34 @@ export function hostApiUrl(subpath = 'data', loc = globalThis.location) {
  * @param {{ pathname?: string } | null | undefined} [loc]
  * @returns {string}
  */
-export function demoProjectApiUrl(loc = globalThis.location) {
-  return hostApiUrl('demo-project', loc);
+export function checklistPreviewApiUrl(loc = globalThis.location) {
+  return hostApiUrl('checklist-preview', loc);
+}
+
+/**
+ * @param {{ pathname?: string } | null | undefined} [loc]
+ * @returns {string}
+ */
+export function checklistTemplateDownloadUrl(loc = globalThis.location) {
+  return `${hostApiUrl('download', loc)}?kind=template`;
+}
+
+/**
+ * @param {Record<string, string>} params
+ * @param {{ pathname?: string } | null | undefined} [loc]
+ * @returns {string}
+ */
+export function evidenceFileApiUrl(params, loc = globalThis.location) {
+  return `${hostApiUrl('evidence-file', loc)}?${new URLSearchParams(params)}`;
+}
+
+/**
+ * @param {Record<string, string>} params
+ * @param {{ pathname?: string } | null | undefined} [loc]
+ * @returns {string}
+ */
+export function supplementUploadApiUrl(params, loc = globalThis.location) {
+  return `${hostApiUrl('supplement', loc)}?${new URLSearchParams(params)}`;
 }
 
 /**
@@ -124,4 +150,13 @@ export function resetSharedApiBase() {
  */
 export function platformRestartUrl() {
   return '/services/platform/api/instance/restart';
+}
+
+/**
+ * Strip 16-char hex content-hash snapshot prefixes (`<16hex>_<originalName>`) from display strings.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function stripSnapshotHashPrefix(raw) {
+  return String(raw || '').replace(/\b[0-9a-f]{16}_/gi, '');
 }

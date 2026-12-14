@@ -1,6 +1,6 @@
-import { copyFile, mkdir, readdir, rm, stat, realpath, lstat } from 'node:fs/promises';
-import { createReadStream, constants } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, cp, mkdir, readdir, rename, rm, rmdir, stat, realpath, lstat } from 'node:fs/promises';
+import { createReadStream, constants, realpathSync } from 'node:fs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { atomicJson, AuditError, hash, inside, isMissing, jsonFile, KeyedWrites, removeJsonFile, safeName, text } from './util.js';
 import type { ReferenceSnapshot } from './references.js';
@@ -67,8 +67,21 @@ export class RunStore {
     private pointerCache = new Map<string, { stamp: FileStamp; pointer: Pointer }>();
     private summaryCache = new Map<string, { directory: string; stamp: FileStamp; summary: RunSummary }>();
     private writes = new KeyedWrites();
+    private trashWorkspaceRoot: string | null = null;
     warnings: string[] = [];
     constructor(readonly root: string, private removeTree: typeof rm = rm) {}
+    /** Enable DSH Web personal library 7-day `.trash/` recycle bin integration for the container single workspace. */
+    setTrashWorkspaceRoot(workspaceRoot: string | null): void {
+        if (!workspaceRoot) {
+            this.trashWorkspaceRoot = null;
+            return;
+        }
+        try {
+            this.trashWorkspaceRoot = realpathSync(resolve(workspaceRoot));
+        } catch {
+            this.trashWorkspaceRoot = resolve(workspaceRoot);
+        }
+    }
     private pointerPath(sessionId: string) { return join(this.root, 'runs', hash(text(sessionId, 'sessionId', true)) + '.json'); }
     directory(sessionId: string): string | undefined { return this.directories.get(sessionId); }
     private async readPointerCached(filePath: string): Promise<Pointer> {
@@ -243,7 +256,7 @@ export class RunStore {
     }
     private async validateDeletionPaths(run: Run): Promise<void> {
         const label = basename(run.directory);
-        if (!/^\d{8}-\d{6}-\d{3}-[a-f0-9]{12}$/.test(label) || !label.endsWith(hash(run.sessionId).slice(0, 12))
+        if (!/(?:^|-)\d{8}-\d{6}-\d{3}-[a-f0-9]{12}$/.test(label) || !label.endsWith(hash(run.sessionId).slice(0, 12))
             || basename(run.inputDirectory) !== label
             || relative(join(run.workspace, AUDIT_EMPLOYEE_DIR), dirname(run.directory)) !== ''
             || relative(join(run.workspace, AUDIT_EMPLOYEE_DIR, AUDIT_INPUTS_SUBDIR), dirname(run.inputDirectory)) !== '')
@@ -257,14 +270,126 @@ export class RunStore {
         };
         for (const path of [run.directory, run.inputDirectory]) await check(path);
     }
+    private async moveTreeToWorkspaceTrash(wsRoot: string, targetPath: string): Promise<void> {
+        let info;
+        try {
+            info = await lstat(targetPath);
+        } catch (error) {
+            if (isMissing(error)) return;
+            throw error;
+        }
+        if (info.isSymbolicLink()) {
+            throw new AuditError('RUN_DELETE_PATH', '任务目录含链接，请先核对链接后重试删除', 409);
+        }
+        const realRoot = await realpath(resolve(wsRoot));
+        const realTarget = await realpath(targetPath);
+        inside(realRoot, realTarget);
+        const relPath = relative(realRoot, realTarget).replace(/\\/g, '/');
+        const origName = basename(realTarget);
+        const calcBytes = async (p: string, depth = 8): Promise<number> => {
+            if (depth < 0) return 0;
+            const st = await lstat(p).catch(() => null);
+            if (!st || st.isSymbolicLink()) return 0;
+            if (st.isFile()) return st.size;
+            if (!st.isDirectory()) return 0;
+            let total = 0;
+            for (const child of await readdir(p).catch(() => [])) {
+                total += await calcBytes(join(p, child), depth - 1);
+            }
+            return total;
+        };
+        const sizeBytes = await calcBytes(realTarget);
+        const trashDir = join(realRoot, '.trash');
+        const indexFile = join(trashDir, 'index.json');
+        await mkdir(trashDir, { recursive: true });
+        const nowMs = Date.now();
+        const retentionMs = 7 * 24 * 60 * 60 * 1000;
+        const id = `${nowMs.toString(36)}_${randomBytes(4).toString('hex')}`;
+        const safeLeaf = origName.replace(/[/\\:\x00-\x1f]/g, '_').slice(0, 100) || 'audit-task';
+        const storedName = `${id}__${safeLeaf}`;
+        const storedFull = join(trashDir, storedName);
+        try {
+            await rename(realTarget, storedFull);
+        } catch (err) {
+            if (err && typeof err === 'object' && 'code' in err && err.code === 'EXDEV') {
+                await cp(realTarget, storedFull, { recursive: true });
+                await rm(realTarget, { recursive: true, force: true });
+            } else {
+                throw err;
+            }
+        }
+        let existingItems: Record<string, unknown>[] = [];
+        try {
+            const raw = await jsonFile<{ version?: number; items?: unknown[] }>(indexFile);
+            if (Array.isArray(raw?.items)) {
+                existingItems = raw.items.filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'));
+            }
+        } catch (error) {
+            if (!isMissing(error)) throw error;
+        }
+        const parentRel = dirname(relPath).replace(/\\/g, '/');
+        const entry = {
+            id,
+            storedName,
+            origName,
+            origPath: relPath,
+            parentPath: parentRel === '.' ? '' : parentRel,
+            ext: '',
+            is_folder: info.isDirectory(),
+            size_bytes: sizeBytes,
+            deletedAt: new Date(nowMs).toISOString(),
+            expiresAt: new Date(nowMs + retentionMs).toISOString(),
+        };
+        const kept: Record<string, unknown>[] = [];
+        for (const it of existingItems) {
+            const deletedMs = Date.parse(String(it.deletedAt || '')) || 0;
+            if (deletedMs > 0 && nowMs - deletedMs > retentionMs) {
+                const prevStored = typeof it.storedName === 'string' ? basename(it.storedName) : '';
+                if (prevStored && prevStored !== 'index.json') {
+                    await rm(join(trashDir, prevStored), { recursive: true, force: true }).catch(() => undefined);
+                }
+                continue;
+            }
+            kept.push(it);
+        }
+        await atomicJson(indexFile, { version: 1, items: [entry, ...kept] });
+    }
+    private async pruneEmptyAuditDirs(workspace: string): Promise<void> {
+        const empDir = join(workspace, AUDIT_EMPLOYEE_DIR);
+        const inputsDir = join(empDir, AUDIT_INPUTS_SUBDIR);
+        for (const candidate of [inputsDir, empDir]) {
+            try {
+                const entries = await readdir(candidate);
+                if (entries.length === 0) {
+                    await rmdir(candidate).catch(() => undefined);
+                }
+            } catch {
+                // Directory already absent or non-empty.
+            }
+        }
+    }
     /** Delete only this run's owned trees; retain a retry record until every cleanup has succeeded. */
     async deleteRun(sessionId: string, createdAt: string, cleanup?: (run: Run) => Promise<void>): Promise<void> {
         return this.writes.run(sessionId, async () => {
             const run = await this.deletionTarget(sessionId, createdAt);
             await atomicJson(this.pointerPath(sessionId), { sessionId, directory: run.directory, deletion: run });
             this.deletions.set(sessionId, run);
-            await this.removeTree(run.inputDirectory, { recursive: true, force: true });
-            await this.removeTree(run.directory, { recursive: true, force: true });
+            const runWsReal = await realpath(run.workspace).catch(() => resolve(run.workspace));
+            const trashWsReal = this.trashWorkspaceRoot
+                ? await realpath(this.trashWorkspaceRoot).catch(() => this.trashWorkspaceRoot)
+                : null;
+            const useTrash =
+                trashWsReal !== null
+                && this.removeTree === rm
+                && runWsReal === trashWsReal;
+            if (useTrash) {
+                await this.moveTreeToWorkspaceTrash(run.workspace, run.inputDirectory);
+                await this.moveTreeToWorkspaceTrash(run.workspace, run.directory);
+                await this.pruneEmptyAuditDirs(run.workspace);
+            } else {
+                await this.removeTree(run.inputDirectory, { recursive: true, force: true });
+                await this.removeTree(run.directory, { recursive: true, force: true });
+            }
             await cleanup?.(run);
             await removeJsonFile(this.pointerPath(sessionId), this.removeTree);
             this.directories.delete(sessionId);
@@ -300,7 +425,11 @@ export class RunStore {
             } catch (e) { if (!(e instanceof AuditError && e.code === 'RUN_NOT_FOUND')) throw e; }
             const date = new Date(), createdAt = date.toISOString();
             const pad = (n: number, length = 2) => String(n).padStart(length, '0');
-            const label = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}-${pad(date.getMilliseconds(), 3)}-${hash(ctx.sessionId).slice(0, 12)}`;
+            const cleanPrefix = projectName.trim()
+                ? Array.from(safeName(projectName.trim(), 72).replace(/^[-_.\s]+|[-_.\s]+$/g, '')).slice(0, 32).join('')
+                : '';
+            const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}-${pad(date.getMilliseconds(), 3)}-${hash(ctx.sessionId).slice(0, 12)}`;
+            const label = cleanPrefix ? `${cleanPrefix}-${stamp}` : stamp;
             const directory = join(workspace, AUDIT_EMPLOYEE_DIR, label), inputDirectory = join(workspace, AUDIT_EMPLOYEE_DIR, AUDIT_INPUTS_SUBDIR, label);
             const run: Run = { schemaVersion: 1, sessionId: ctx.sessionId, workspace, name: text(projectName, '项目名'), createdAt, updatedAt: createdAt,
                 status: 'preparing', directory, inputDirectory, inputs: [], reads: [], errors: [],

@@ -5,6 +5,8 @@ import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import { atomicJson, AuditError, hash, isMissing, KeyedWrites, replaceFile, recoverFile } from './util.js';
 import { qualityWarnings, type AuditService } from './service.js';
+import { cleanEvidencePathParts, formatEvidencePosition } from './ledger.js';
+import type { Run } from './runs.js';
 import type { Evidence, Result, Workpaper } from './types.js';
 type Fields = Record<string, string>;
 export type DocumentKind = 'record' | 'workpaper';
@@ -95,7 +97,7 @@ export class WordExporter {
             const held=await this.readDocuments(sessionId),old=held.bytes[kind],meta=held.metadata.documents[kind];
             if(!old||!meta)throw new AuditError('DOCUMENT_MISSING','请先打开当前Word文稿',404);
             if(hash(old)!==expectedDigest)throw new AuditError('DOCUMENT_CONFLICT','当前Word已被修改，请重新打开后核对',409);
-            const generated=await this.renderDocument(result,kind);
+            const generated=await this.renderDocument(sessionId,result,kind);
             const dir=this.service.directory(sessionId),current=await readFile(join(dir,filenames[kind]));
             if(hash(current)!==expectedDigest)throw new AuditError('DOCUMENT_CONFLICT','生成期间Word被外部修改，原稿保留',409);
             const id=randomUUID(),date=new Date(),pad=(n:number)=>String(n).padStart(2,'0');
@@ -192,7 +194,7 @@ export class WordExporter {
         for (const kind of kinds) {
             const meta = held.metadata.documents[kind];
             if (held.bytes[kind] !== undefined && (meta?.edited || (meta?.sourceRevision === result.revision && meta.sourceHash === sourceHash))) continue;
-            pending[kind] = await this.renderDocument(result,kind);
+            pending[kind] = await this.renderDocument(sessionId,result,kind);
         }
         if (hash(JSON.stringify(await this.service.get(sessionId))) !== sourceHash)
             throw new AuditError('REVISION_CONFLICT', '生成Word时审计分析已更新，请刷新后重试', 409);
@@ -210,11 +212,12 @@ export class WordExporter {
         await atomicJson(join(dir, 'documents.json'), held.metadata);
         return held;
     }
-    private async renderDocument(result: Result, kind: DocumentKind): Promise<Buffer> {
+    private async renderDocument(sessionId: string, result: Result, kind: DocumentKind): Promise<Buffer> {
         if(!result.records.length)throw new AuditError('NOT_READY','尚未形成可导出的审计记录');
+        const run = await this.service.runs?.read(sessionId).catch(() => null) ?? null;
         const forms = kind === 'record'
             ? result.records.map(rec => ({ ...common(result), index: rec.index, title: rec.title, body: rec.body,
-                attachments: evidenceList([...rec.evidence, ...rec.findings.flatMap(finding => finding.evidence)], rec.attachments), feedback: rec.feedback }))
+                attachments: evidenceList([...rec.evidence, ...rec.findings.flatMap(finding => finding.evidence)], rec.attachments, run), feedback: rec.feedback }))
             : result.workpapers.length ? result.workpapers.map(w => paperFields(result, w))
             : [{ ...common(result), index: `DG-${result.project.indexPrefix}-00`, title: '当前核查结果说明', body: '当前已保存的审计事项未形成问题底稿。具体已核查范围、事实及尚待复核内容见审计记录。', attachments: '对应记录：\n' + result.records.map(rec => rec.index + ' ' + rec.title).join('\n'), classification: '', remediation: '', policyBasis: '', suggestion: '', auditeeOpinion: '' }];
         return this.fill(kind,forms);
@@ -329,22 +332,14 @@ async function validateDocx(bytes: Buffer): Promise<void> {
         throw new AuditError('BAD_DOCX', '上传内容不是有效的DOCX文稿，请在Word编辑器中保存后重试：' + String(error));
     }
 }
-function field(text: string): string { if (!text.trim()) return '</w:t></w:r><w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t xml:space="preserve">　</w:t></w:r><w:r><w:t xml:space="preserve">'; return inline(text); }
+function field(text: string): string { if (!text.trim()) return '　'; return inline(text); }
 function inline(text: string): string { return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\r\n?/g, '\n').replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">'); }
 function common(r: Result): Fields { return { projectName: r.project.name, auditee: r.project.auditee, date: r.project.date, index: '', title: '', body: '', preparer: r.project.preparer, reviewer: r.project.reviewer }; }
-function evidenceLocation(e: Pick<Evidence, 'position' | 'locator'>): string {
-    const p = e.position;
-    if (p?.page !== undefined && Number.isInteger(p.page) && p.page > 0) return `第${p.page}页`;
-    if (p?.sheet) return p.sheet + (p.range ? '!' + p.range : '');
-    if (p?.range) return '单元格' + p.range;
-    if (p?.line !== undefined && Number.isInteger(p.line) && p.line > 0) return `第${p.line}行`;
-    return e.locator.trim() || '定位待核实';
-}
 /** Presentation only: original paths and verified positions remain in the result. */
-function evidenceList(evidence: Pick<Evidence, 'path' | 'locator' | 'position'>[], supplement = ''): string {
-    const sources = [...new Map(evidence.map(e => [JSON.stringify([e.path, evidenceLocation(e)]), e])).values()];
+function evidenceList(evidence: Pick<Evidence, 'path' | 'locator' | 'position'>[], supplement = '', run: Pick<Run, 'inputs'> | null = null): string {
+    const sources = [...new Map(evidence.map(e => [JSON.stringify([e.path, formatEvidencePosition(e)]), e])).values()];
     const paths = [...new Set(sources.map(e => e.path))];
-    const parts = new Map(paths.map(path => [path, path.split(/[\\/]+/).filter(p => p && !/^[A-Za-z]:$/.test(p))]));
+    const parts = new Map(paths.map(path => [path, cleanEvidencePathParts(path, run)]));
     const names = new Map(paths.map((path, index) => {
         const own = parts.get(path)!;
         const peers = paths.filter(other => other !== path && parts.get(other)!.at(-1) === own.at(-1));
@@ -355,7 +350,7 @@ function evidenceList(evidence: Pick<Evidence, 'path' | 'locator' | 'position'>[
         return [path, name];
     }));
     const list = sources.length
-        ? '依据资料：\n' + sources.map((e, i) => `${i + 1}. ${names.get(e.path)}（${evidenceLocation(e)}）`).join('\n')
+        ? '依据资料：\n' + sources.map((e, i) => `${i + 1}. ${names.get(e.path)}（${formatEvidencePosition(e)}）`).join('\n')
         : '附件名称及件数、页数待人工核定。';
     return list + (supplement.trim() ? '\n补充说明：\n' + supplement : '');
 }

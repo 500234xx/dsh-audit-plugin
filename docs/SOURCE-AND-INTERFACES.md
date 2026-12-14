@@ -31,9 +31,11 @@ GET /api/audit-desktop/data?action=referenceExport&kind=policy
 GET /api/audit-desktop/data?action=launchRecover
 GET /api/audit-desktop/data?action=documentVersions&session=...&kind=record|workpaper
 POST /api/audit-desktop/data {action:'createProject',name}
-POST /api/audit-desktop/data {action:'launchBegin',requestId,title,target,workspacePath?,files:[{name,bytes,role:'items'|'materials'}]}
+POST /api/audit-desktop/data {action:'launchBegin',requestId,title,target,workspacePath?,scopeSelection?,files:[{name,bytes,role:'items'|'materials',libraryPath?}]}
+POST /api/audit-desktop/data {action:'launchRevise',requestId,revision,title,target,model,workspacePath?,scopeSelection?}
 POST /api/audit-desktop/data {action:'launchSave',requestId,revision,workspaceId?,fileIndex?,receiptId?}
 POST /api/audit-desktop/data {action:'launchAbandon',requestId,revision}
+POST /api/audit-desktop/data {action:'import-library',dryRun?,sessionId?,requestId?,revision?,paths?,files?}
 POST /api/audit-desktop/data {action:'prepareRun',session,projectName}
 POST /api/audit-desktop/data {action:'deleteRun',sessionId,createdAt}
 POST /api/audit-desktop/data {action:'referenceImport',kind,csv,digest}
@@ -43,8 +45,12 @@ POST /api/audit-desktop/data {action:'save',sessionId,revision,result}
 POST /api/audit-desktop/data {action:'export',sessionId,revision}
 POST /api/audit-desktop/data {action:'createWordVersion',sessionId,revision,kind,digest}
 POST /api/audit-desktop/data {action:'previewOFD',sessionId,path,page:1}
-POST /api/audit-desktop/demo-project
-POST /api/audit-desktop/preview {sessionId,path,page,sheet,range}
+POST /api/audit-desktop/data {action:'previewOffice',sessionId,path}
+POST /api/audit-desktop/checklist-preview?name=<fileName>
+GET /api/audit-desktop/evidence-file?session=...&path=...&mode=binary|text&offset=1&limit=200
+POST /api/audit-desktop/supplement?session=...&name=<fileName>
+GET /api/audit-desktop/download?kind=template
+GET /api/audit-desktop/download?session=...&kind=ledger
 GET /api/audit-desktop/download?session=...&kind=record|workpaper&version=<optional-version-id>
 GET /api/audit-desktop/document?session=...&kind=record|workpaper&version=<optional-version-id>
 POST /api/audit-desktop/document?session=...&kind=record|workpaper
@@ -67,7 +73,7 @@ POST /api/audit-desktop/document?session=...&kind=record|workpaper
 
 Panel切换由原生插槽及业务导航协调。Word/参考编辑缓冲在普通导航切换时保留；业务切换和显式放弃复用dirty/busy保护，失败保持原页。历史时间只选中任务；页头原生图标分别打开既有会话或确认删除，悬浮及键盘聚焦显示解释。会话归档不隐藏审计任务，不提供移出／恢复历史。事项编辑中打开原文弹窗保留未保存输入，保存后标记人工修订并保护该事项。
 
-单任务 `deleteRun` 同时核对session、固定开始时间与实际工作区；先通过原生归档停止活动并等待空闲，再物理删除该轮快照、记录、成果和人工Word，清理该轮索引。外部原件、原生共享附件、工作区根目录及其他任务不在删除范围。失败保留重试身份，不能只隐藏条目后返回成功；归档恢复不能找回已经删除的审计文件。
+单任务 `deleteRun` 同时核对session、固定开始时间与实际工作区；先通过原生归档停止活动并等待空闲，在 Web 容器单工作空间模式下将该轮成果与资料目录移入 `<workspace>/.trash/` 并写入 7 天回收站索引（无剩余任务时自动清理空 `项目审计专员/` 目录），在桌面多工作区模式下物理删除该轮快照、记录、成果和人工Word并清理该轮索引。外部原件、原生共享附件、工作区根目录及其他任务不在删除范围。失败保留重试身份，不能只隐藏条目后返回成功。
 
 每轮目录固定开始时间，run保存输入/回执/异常，result保存分析/点关系/参考快照，两份实际DOCX及documents元数据独立跟踪人工文稿。分析更新不自动写入人工稿；政策/分类维护不改本轮快照。坏一份成果独立提示，不隐藏其他项目。
 

@@ -9,6 +9,7 @@ import JSZip from 'jszip'
 import { References } from '../lib/core/references.js'
 import { AuditService } from '../lib/core/service.js'
 import { WordExporter } from '../lib/core/exporter.js'
+import { buildAuditLedgerXlsx } from '../lib/core/ledger.js'
 
 const root = await mkdtemp(join(tmpdir(), 'audit-documents-check-'))
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -91,6 +92,15 @@ try {
     assert.ok(text.includes('另稿/一组/合同.pdf（第1页）'))
     assert.ok(!text.includes('/synthetic/') && !text.includes('C:\\synthetic'))
   })
+  await attachmentCase('attachment-snapshot-hash-strip', [
+    { path: '项目审计专员/审计资料/配网审计-20261215-083000-001-a1b2c3d4e5f6/9f8e7d6c5b4a3210_竣工结算审定单.pdf', locator: '第2页', position: { page: 2 } },
+    { path: '项目审计专员/审计资料/配网审计-20261215-083000-001-a1b2c3d4e5f6/解压/送审包-112233445566/工程量签证单.xlsx', locator: '签证汇总!C5', position: { sheet: '签证汇总', range: 'C5' } },
+  ], '', text => {
+    assert.ok(text.includes('1. 竣工结算审定单.pdf（第2页）'), '16-char snapshot hex hash must be stripped in exported Word')
+    assert.ok(text.includes('2. 工程量签证单.xlsx（签证汇总!C5）'))
+    assert.ok(!text.includes('9f8e7d6c5b4a3210_'))
+    assert.ok(!text.includes('112233445566'))
+  })
   const ctx = await project('edited')
   const initial = await service.get(ctx.sessionId)
   const firstExport = await exporter.export(ctx.sessionId, initial.revision)
@@ -144,7 +154,13 @@ try {
   assert.equal(renewed.edited, false)
   assert.equal(renewed.sourceRevision, draftUpdated.revision)
   const renewedZip = await JSZip.loadAsync(renewed.bytes)
-  assert.ok((await renewedZip.file('word/document.xml').async('string')).includes('后来保存的审计分析。'))
+  const renewedXml = await renewedZip.file('word/document.xml').async('string')
+  assert.ok(renewedXml.includes('后来保存的审计分析。'))
+  assert.ok(!renewedXml.includes('w:val="yellow"'), 'Empty fields must not emit jarring yellow highlights')
+  const ledgerExport = await buildAuditLedgerXlsx(await service.get(draftCtx.sessionId), null)
+  assert.ok(ledgerExport.fileName.endsWith('-审计核查与待补资料台账.xlsx'))
+  const ledgerZip = await JSZip.loadAsync(ledgerExport.bytes)
+  assert.ok(ledgerZip.file('xl/worksheets/sheet1.xml') && ledgerZip.file('xl/worksheets/sheet2.xml') && ledgerZip.file('xl/worksheets/sheet3.xml'))
   await assert.rejects(() => exporter.export(draftCtx.sessionId, draftUpdated.revision - 1), e => e.code === 'REVISION_CONFLICT')
 
   const legacyCtx = await project('legacy')
