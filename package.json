@@ -1,6 +1,6 @@
 {
   "name": "@dsh-audit/desktop-plugin",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "private": true,
   "type": "module",
   "description": "项目全过程智能审计（DSH Web + 桌面双端同源）：防幻觉读取回执核查、公共标准事项库、全格式与扫描件 OCR 解析、原文定位预览及 Univer 受控版本锁 Word 记录底稿。",

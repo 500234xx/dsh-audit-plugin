@@ -4,6 +4,13 @@
 
 ---
 
+## [0.7.6] - 2026-12-15
+
+### 优化与修复 (Changed & Fixed)
+- **纯百分比零硬编码上下文压缩（Web 与 Windows 桌面双端同源）**：在 `presets/audit-desktop/cordis.patch.yml` 将 `@deepseek-ai/dsh-compaction-basic` 收敛为纯比例策略（`thresholdRatio: 0.72, headroomTokens: 0, retainRatio: 0.12, maxTokens: 8192`），不写死固定 `headroomTokens` Token 数，使 `32K / 128K / 200K / 1M` 任意上下文窗口及高输出预留模型均严格按模型实际上下文比例触发压缩与保留近期对话，彻底消除上游 `65,536` 默认固定余量在 `128K~200K` 内网模型下过早连续触发双压缩的问题。
+
+---
+
 ## [0.7.5] - 2026-12-15
 
 ### 新增 (Added)

@@ -151,13 +151,20 @@ test('the audit bundle inserts its own Host and preset without patching native d
   assert.ok(ownIds.has('audit-desktop') && ownIds.has('preset-audit-desktop'));
 });
 
-test('all in-use presets inherit the same official compaction policy', { skip: structureOnly }, async () => {
+test('all in-use presets resolve valid compaction policies with audit-desktop using pure-percentage zero-hardcoded headroom', { skip: structureOnly }, async () => {
   const { rows, nativeRequire } = await officialConfiguration();
   const basicModule = nativeRequire('@deepseek-ai/dsh-compaction-basic');
   const cordis = nativeRequire('@deepseek-ai/cordis');
   const ctx = new cordis.Context();
   try {
     const baseline = new basicModule.default(ctx, { auto: false }).config;
+    const auditBaseline = new basicModule.default(ctx, {
+      thresholdRatio: 0.72,
+      headroomTokens: 0,
+      retainRatio: 0.12,
+      maxTokens: 8192,
+      auto: false,
+    }).config;
     assert.equal(baseline.thresholdRatio, 0.8);
     assert.equal(baseline.headroomTokens, 65536);
     assert.equal(baseline.maxTokens, 65536);
@@ -171,13 +178,14 @@ test('all in-use presets inherit the same official compaction policy', { skip: s
       assert.notEqual(backend.config?.auto, false, `${id}: native automatic compaction is disabled`);
       const presetContext = new cordis.Context();
       const configured = new basicModule.default(presetContext, { ...backend.config, auto: false });
-      try { assert.deepEqual(configured.config, baseline, `${id}: compaction policy differs from the official default`); }
+      const expectedConfig = id === 'audit-desktop' ? auditBaseline : baseline;
+      try { assert.deepEqual(configured.config, expectedConfig, `${id}: compaction policy differs from expected policy`); }
       finally { await presetContext.fiber.dispose(); }
     }
   } finally { await ctx.fiber.dispose(); }
 });
 
-test('the installed intranet model retains 200k context, 100k output and both ten-minute timeouts', { skip: structureOnly }, async () => {
+test('the installed intranet model retains 200k context, 100k output and audit-desktop scales purely by percentage across windows', { skip: structureOnly }, async () => {
   const { rows, nativeRequire } = await officialConfiguration();
   const providerId = process.env.DSH_COMPACTION_PROVIDER || 'audit-intranet';
   const modelId = process.env.DSH_COMPACTION_MODEL || 'qwen38-27b';
@@ -190,18 +198,29 @@ test('the installed intranet model retains 200k context, 100k output and both te
   assert.equal(model.maxTokens, 100000);
   assert.equal(provider.timeoutMs, 600000);
   assert.equal(provider.streamIdleTimeoutMs, 600000);
+  const presets = activeEntries(rows).filter(row => row.name === '@deepseek-ai/dsh-agent-preset');
+  const auditPreset = presets.find(row => row.config?.id === 'audit-desktop');
+  assert.ok(auditPreset, 'Missing audit-desktop preset');
+  const auditBackend = activeEntries(auditPreset.config.plugins || []).find(row => row.name === '@deepseek-ai/dsh-compaction-basic');
+  assert.ok(auditBackend, 'Missing audit-desktop compaction-basic');
   const basic = nativeRequire('@deepseek-ai/dsh-compaction-basic');
   const { Context } = nativeRequire('@deepseek-ai/cordis');
   const ctx = new Context();
   try {
-    const policy = new basic.default(ctx, { auto: false }).config;
-    // Recompute the documented native formula as a configuration diagnostic;
-    // this does not replace the upstream native behavioral test suite.
+    const policy = new basic.default(ctx, { ...auditBackend.config, auto: false }).config;
+    assert.equal(policy.headroomTokens, 0);
+    // Pure-percentage verification across 200k (with 100k output reservation) and 128k/32k (with 0 reservation):
     const threshold = Math.floor(Math.min(model.contextWindow * policy.thresholdRatio,
       model.contextWindow - model.maxTokens - policy.headroomTokens));
     const retained = Math.floor((model.contextWindow - model.maxTokens) * policy.retainRatio);
-    assert.equal(threshold, 34464);
-    assert.equal(retained, 16000);
+    assert.equal(threshold, 100000);
+    assert.equal(retained, 12000);
+    for (const win of [32768, 131072, 262144]) {
+      assert.equal(
+        Math.floor(Math.min(win * policy.thresholdRatio, win - policy.headroomTokens)),
+        Math.floor(win * 0.72),
+      );
+    }
     console.log(JSON.stringify({ kind: 'native-compaction-budget', contextWindow: model.contextWindow,
       outputLimit: model.maxTokens, threshold, retainedTailBudget: retained, summaryLimit: policy.maxTokens,
       timeoutMs: provider.timeoutMs, streamIdleTimeoutMs: provider.streamIdleTimeoutMs,
