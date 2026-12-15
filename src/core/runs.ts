@@ -2,7 +2,7 @@ import { copyFile, cp, mkdir, readdir, rename, rm, rmdir, stat, realpath, lstat 
 import { createReadStream, constants, realpathSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
-import { atomicJson, AuditError, hash, inside, isMissing, jsonFile, KeyedWrites, removeJsonFile, safeName, text } from './util.js';
+import { atomicJson, AuditError, hash, inside, isMissing, jsonFile, KeyedWrites, removeJsonFile, safeName, sanitizePathWarning, text } from './util.js';
 import type { ReferenceSnapshot } from './references.js';
 import { reconcileNativeVisualErrors } from './native-visual-errors.js';
 import type { ChecklistScope } from './types.js';
@@ -82,6 +82,7 @@ export class RunStore {
             this.trashWorkspaceRoot = resolve(workspaceRoot);
         }
     }
+    workspaceRootForSanitize(): string | null { return this.trashWorkspaceRoot; }
     private pointerPath(sessionId: string) { return join(this.root, 'runs', hash(text(sessionId, 'sessionId', true)) + '.json'); }
     directory(sessionId: string): string | undefined { return this.directories.get(sessionId); }
     private async readPointerCached(filePath: string): Promise<Pointer> {
@@ -113,7 +114,11 @@ export class RunStore {
         if (postStamp) this.summaryCache.set(run.sessionId, { directory: run.directory, stamp: postStamp, summary: toRunSummary(run) });
         else this.summaryCache.delete(run.sessionId);
     }
-    async load(workspaces: readonly string[] = []): Promise<void> {
+    private sanitizeRunWarning(message: string): string {
+        if (!this.trashWorkspaceRoot) return message;
+        return sanitizePathWarning(message, [this.trashWorkspaceRoot, this.root]);
+    }
+    async load(workspaces: readonly string[] = [], options: { skipIndexed?: boolean } = {}): Promise<void> {
         const names = await readdir(join(this.root, 'runs')).catch(e => { if (isMissing(e)) return []; throw e; });
         const directories = new Map<string, string>(), deletions = new Map<string, Run>(); const warnings: string[] = [];
         const seenPointerFiles = new Set<string>(), seenSessions = new Set<string>();
@@ -133,32 +138,45 @@ export class RunStore {
                     directories.set(summary.sessionId, summary.directory);
                     seenSessions.add(summary.sessionId);
                 }
-            } catch (e) { warnings.push(`有一次审计无法读取（${name}）：${e instanceof Error ? e.message : String(e)}`); }
+            } catch (e) {
+                // In Web single-workspace mode, if a task folder was externally removed from the workspace
+                // (e.g. emptied from Personal Library trash), auto-prune the stale pointer instead of leaving a stuck ENOENT banner.
+                if (this.trashWorkspaceRoot && isMissing(e)) {
+                    await removeJsonFile(pointerPath, this.removeTree).catch(() => undefined);
+                    this.pointerCache.delete(pointerPath);
+                    seenPointerFiles.delete(pointerPath);
+                    continue;
+                }
+                const rawErr = e instanceof Error ? e.message : String(e);
+                warnings.push(this.sanitizeRunWarning(`有一次审计无法读取（${name}）：${rawErr}`));
+            }
         }
         for (const key of this.pointerCache.keys()) if (!seenPointerFiles.has(key)) this.pointerCache.delete(key);
         for (const key of this.summaryCache.keys()) if (!seenSessions.has(key)) this.summaryCache.delete(key);
-        // Recovery warnings describe durable history, not this particular pointer read.
-        // `list()` reloads pointers frequently, so retain them across reloads.
-        const recovered = this.warnings.filter(warning => warning.startsWith('工作区 ') || warning.startsWith('成果目录 '));
+        // Recovery warnings describe durable history when `load()` runs without a workspace scan;
+        // when `workspaces` are actively scanned, refresh recovery warnings from the live scan so resolved warnings clear.
+        const recovered = workspaces.length ? [] : this.warnings.filter(warning => warning.startsWith('工作区 ') || warning.startsWith('成果目录 '));
         this.directories = directories; this.deletions = deletions; this.warnings = [...new Set([...warnings, ...recovered])];
         for (const workspace of [...new Set(workspaces)]) {
             // One unreadable project must not prevent the remaining history from loading.
-            try { await this.recoverWorkspace(workspace); }
+            try { await this.recoverWorkspace(workspace, options); }
             catch (error) {
-                if (!isMissing(error)) this.warnings.push(`工作区 ${basename(workspace)} 未恢复索引：${error instanceof Error ? error.message : String(error)}`);
+                if (!isMissing(error)) this.warnings.push(this.sanitizeRunWarning(`工作区 ${basename(workspace)} 未恢复索引：${error instanceof Error ? error.message : String(error)}`));
             }
         }
     }
     /** Only caller-supplied native workspace roots are searched; run payloads never supply scan roots. */
-    async recoverWorkspace(workspace: string): Promise<void> {
+    async recoverWorkspace(workspace: string, options: { skipIndexed?: boolean } = {}): Promise<void> {
         const root = await realpath(resolve(workspace));
         const results = join(root, AUDIT_EMPLOYEE_DIR);
         const entries = await readdir(results, { withFileTypes: true }).catch(error => { if (isMissing(error)) return []; throw error; });
+        const alreadyIndexedDirs = options.skipIndexed ? new Set([...this.directories.values()].map(d => resolve(d))) : null;
         const found = new Map<string, Run>();
         for (const entry of entries) {
             if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name === AUDIT_INPUTS_SUBDIR) continue;
             try {
                 const directory = await realpath(join(results, entry.name)); inside(results, directory);
+                if (alreadyIndexedDirs?.has(resolve(directory))) continue;
                 const candidate = await jsonFile<Run>(join(directory, 'run.json'));
                 const run = await this.readAt(text(candidate.sessionId, 'sessionId', true), directory);
                 if (await realpath(run.workspace) !== root) throw new AuditError('RUN_WORKSPACE_CONFLICT', '成果不属于当前原生工作区');
@@ -167,7 +185,7 @@ export class RunStore {
                 found.set(run.sessionId, run);
             } catch (error) {
                 if (error instanceof AuditError && error.code === 'RUN_RECOVERY_AMBIGUOUS') throw error;
-                this.warnings.push(`成果目录 ${entry.name} 未恢复索引：${error instanceof Error ? error.message : String(error)}`);
+                this.warnings.push(this.sanitizeRunWarning(`成果目录 ${entry.name} 未恢复索引：${error instanceof Error ? error.message : String(error)}`));
             }
         }
         for (const scanned of found.values()) await this.writes.run(scanned.sessionId, async () => {
@@ -228,7 +246,7 @@ export class RunStore {
         return structuredClone(run);
     }
     async list(): Promise<RunSummary[]> {
-        await this.load();
+        await this.load(this.trashWorkspaceRoot ? [this.trashWorkspaceRoot] : [], { skipIndexed: true });
         const runs: RunSummary[] = [];
         for (const [id, directory] of this.directories.entries()) {
             const pending = this.deletions.get(id);
@@ -239,7 +257,7 @@ export class RunStore {
                 continue;
             }
             try { runs.push(await this.readSummaryAt(id, directory)); }
-            catch (e) { this.warnings.push(`审计 ${id} 暂时无法读取：${e instanceof Error ? e.message : String(e)}`); }
+            catch (e) { this.warnings.push(this.sanitizeRunWarning(`审计 ${id} 暂时无法读取：${e instanceof Error ? e.message : String(e)}`)); }
         }
         return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.sessionId.localeCompare(b.sessionId));
     }

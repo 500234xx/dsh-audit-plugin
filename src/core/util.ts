@@ -167,6 +167,17 @@ export async function jsonFile<T>(path: string): Promise<T> {
     return value;
 }
 export function isMissing(e: unknown): boolean { return typeof e === 'object' && e !== null && 'code' in e && e.code === 'ENOENT'; }
+/** Strip sensitive absolute container/data roots from user-facing diagnostic warning strings. */
+export function sanitizePathWarning(message: string, roots: readonly (string | null | undefined)[]): string {
+    let out = message.replace(/\\/g, '/');
+    for (const raw of roots) {
+        if (!raw) continue;
+        const norm = raw.replace(/\\/g, '/').replace(/\/+$/, '');
+        if (!norm || norm === '/') continue;
+        out = out.split(norm + '/').join('').split(norm).join('工作空间');
+    }
+    return out;
+}
 /** Serialize only writes to the same result. No worker, job queue or background service. */
 export class KeyedWrites {
     private tails = new Map<string, Promise<unknown>>();

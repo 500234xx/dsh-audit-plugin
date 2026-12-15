@@ -261,7 +261,7 @@ try {
     const Scope = Function('Service', 'defineTool', 'AuditError', 'int', 'text', 'AUDIT_PROMPT', 'auditCoverageComplete', code + '\nreturn AuditScope;')(Service, value => value, util.AuditError, util.int, util.text, '审计专用规则', auditCoverageComplete);
     const tools = new Map();
     const scope = new Scope({ auditDesktop: runtime, sessions:ctx.sessions, tools: { register: spec => tools.set(spec.name, spec) }, systemPrompt: { section: () => {} } });
-    scope[Service.init](); assert.equal(tools.size, 10); assert.ok(tools.has('audit_check_material')); assert.ok(tools.has('audit_checkpoints'));
+    scope[Service.init](); assert.equal(tools.size, 11); assert.ok(tools.has('audit_check_material')); assert.ok(tools.has('audit_checkpoints')); assert.ok(tools.has('audit_compute'));
     assert.equal(tools.get('audit_record').parameters.findings.items.properties.basis.required, true);
     assert.deepEqual(tools.get('audit_record').parameters.findings.items.properties.basis.enum, ['documented_fact', 'material_not_located']);
     const originalEvents=native.snapshotEvents,turnEvents=[...originalEvents(),{type:'turn/start',seq:10,data:{}}]; native.id='one'; native.snapshotEvents=()=>turnEvents;

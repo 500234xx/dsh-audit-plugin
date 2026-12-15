@@ -46,16 +46,23 @@ export function csvRows(raw: string): string[][] {
     return rows;
 }
 function slices(raw: string): string[] { return csvRows(raw).map(r => r.length > 1 ? r.slice(1).join(',') : r[0]!).filter(v => v && v.trim() !== '切片' && !v.includes('ARG0-ARG11')); }
-function terms(q: string): string[] {
-    const out = new Set<string>();
-    for (const w of q.normalize('NFKC').toLowerCase().match(/[a-z0-9]{2,}|[\p{Script=Han}]{2,}/gu) ?? []) {
-        if (/^[a-z]/.test(w))
-            out.add(w);
-        else
-            for (let i = 0; i < w.length - 1; i++)
-                out.add(w.slice(i, i + 2));
+function terms(q: string): { ngrams3: string[]; ngrams2: string[]; alnum: string[]; hanChars: string[] } {
+    const ngrams3 = new Set<string>();
+    const ngrams2 = new Set<string>();
+    const alnum = new Set<string>();
+    const hanChars = new Set<string>();
+    const norm = q.normalize('NFKC').toLowerCase();
+    for (const w of norm.match(/[a-z0-9]+(?:[-_./][a-z0-9]+)*|[\p{Script=Han}]+/gu) ?? []) {
+        if (/^[a-z0-9]/.test(w)) {
+            if (w.length >= 2) alnum.add(w);
+            for (const sub of w.split(/[-_./]+/).filter(s => s.length >= 2)) alnum.add(sub);
+        } else {
+            for (const ch of w) hanChars.add(ch);
+            for (let i = 0; i < w.length - 1; i++) ngrams2.add(w.slice(i, i + 2));
+            for (let i = 0; i < w.length - 2; i++) ngrams3.add(w.slice(i, i + 3));
+        }
     }
-    return [...out];
+    return { ngrams3: [...ngrams3], ngrams2: [...ngrams2], alnum: [...alnum], hanChars: [...hanChars] };
 }
 function parsePolicies(raw: string): Policy[] {
     const structured = structuredRows(raw, ['id', 'documentNumber', 'name', 'article', 'text']);
@@ -174,11 +181,79 @@ export class References {
         fileName(kind);
         if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(offset) || offset < 0)
             throw new AuditError('INVALID_REFERENCE', '参考库分页参数无效');
-        // Agent retrieval ranks related candidates. Maintenance requires every complete query word.
-        const words = matchMode === 'all' ? query.trim().toLowerCase().split(/\s+/u).filter(Boolean) : terms(query);
         const all = kind === 'policy' ? this.policies : this.classifications;
-        const scored = all.map((value, i) => { const s = JSON.stringify(value).toLowerCase(); return { value, i, score: matchMode === 'all' ? (words.every(w => s.includes(w)) ? 1 : 0) : query ? (s.includes(query.toLowerCase()) ? 100 : 0) + words.reduce((n, w) => n + (s.includes(w) ? 1 : 0), 0) : 1 }; })
-            .filter(x => x.score > 0).sort((a, b) => b.score - a.score || a.i - b.i);
+        const cleanQuery = query.trim();
+        if (!cleanQuery) {
+            return { digest: this.digest, total: all.length, offset, results: structuredClone(all.slice(offset, offset + limit)), nextOffset: offset + limit < all.length ? offset + limit : null };
+        }
+        if (matchMode === 'all') {
+            const words = cleanQuery.normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
+            const matched = all.filter(value => {
+                const s = JSON.stringify(value).normalize('NFKC').toLowerCase();
+                return words.every(w => s.includes(w));
+            });
+            return { digest: this.digest, total: matched.length, offset, results: structuredClone(matched.slice(offset, offset + limit)), nextOffset: offset + limit < matched.length ? offset + limit : null };
+        }
+        // Dynamic IDF + multi-granularity field-weighted scoring so abbreviations like "质保金"
+        // match "质量保证金" and "签章" matches "签字盖章" without hardcoding domain dictionaries.
+        const normQuery = cleanQuery.normalize('NFKC').toLowerCase();
+        const parsed = terms(cleanQuery);
+        const docs = all.map(value => {
+            if (kind === 'policy') {
+                const p = value as Policy;
+                const primary = `${p.name} ${p.documentNumber} ${p.article}`.normalize('NFKC').toLowerCase();
+                const full = `${primary} ${p.text} ${p.id}`.normalize('NFKC').toLowerCase();
+                return { primary, full };
+            }
+            const c = value as Classification;
+            const primary = `${c.levels[2]} ${c.levels[1]} ${c.levels[0]}`.normalize('NFKC').toLowerCase();
+            const full = `${primary} ${c.examples.join(' ')} ${c.id}`.normalize('NFKC').toLowerCase();
+            return { primary, full };
+        });
+        const totalDocs = Math.max(1, docs.length);
+        const idfOf = (tok: string): number => {
+            let df = 0;
+            for (const d of docs) if (d.full.includes(tok)) df++;
+            return df === 0 ? 0 : Math.log(1 + totalDocs / df);
+        };
+        const idf3 = new Map(parsed.ngrams3.map(t => [t, idfOf(t)]));
+        const idf2 = new Map(parsed.ngrams2.map(t => [t, idfOf(t)]));
+        const idfAlnum = new Map(parsed.alnum.map(t => [t, idfOf(t)]));
+        const idfChar = new Map(parsed.hanChars.map(t => [t, idfOf(t)]));
+        const scored = all.map((value, i) => {
+            const { primary, full } = docs[i]!;
+            let score = 0;
+            if (primary.includes(normQuery)) score += 160;
+            else if (full.includes(normQuery)) score += 100;
+            for (const t of parsed.alnum) {
+                const w = idfAlnum.get(t) ?? 0;
+                if (w > 0 && full.includes(t)) score += (primary.includes(t) ? 14 : 9) * w;
+            }
+            for (const t of parsed.ngrams3) {
+                const w = idf3.get(t) ?? 0;
+                if (w > 0 && full.includes(t)) score += (primary.includes(t) ? 12 : 7) * w;
+            }
+            for (const t of parsed.ngrams2) {
+                const w = idf2.get(t) ?? 0;
+                if (w > 0 && full.includes(t)) score += (primary.includes(t) ? 7 : 4) * w;
+            }
+            let charHits = 0;
+            let charScore = 0;
+            for (const ch of parsed.hanChars) {
+                const w = idfChar.get(ch) ?? 0;
+                // Ubiquitous stop-characters appearing in >65% of entries carry negligible weight
+                if (w > 0.9 && full.includes(ch)) {
+                    charHits++;
+                    charScore += (primary.includes(ch) ? 2.2 : 1.1) * w;
+                }
+            }
+            if (charHits >= Math.min(2, parsed.hanChars.length)) {
+                score += charScore;
+            }
+            return { value, i, score };
+        })
+            .filter(x => x.score > 0)
+            .sort((a, b) => b.score - a.score || a.i - b.i);
         return { digest: this.digest, total: scored.length, offset, results: structuredClone(scored.slice(offset, offset + limit).map(x => x.value)), nextOffset: offset + limit < scored.length ? offset + limit : null };
     }
     exportCsv(kind: ReferenceKind): string {

@@ -1,11 +1,15 @@
 import { mkdir, readdir, readFile, rm, lstat, realpath, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { array, atomicJson, AuditError, existingInside, hash, inside, int, isMissing, jsonFile, KeyedWrites, now, object, strings, text } from './util.js';
+import { array, atomicJson, AuditError, existingInside, hash, inside, int, isMissing, jsonFile, KeyedWrites, now, object, sanitizePathWarning, strings, text } from './util.js';
 import { References } from './references.js';
 import { validateChecklistScope } from './checklist.js';
 import type { Run, RunRead, RunStore, RunSummary } from './runs.js';
 import type { AuditRecord, CheckpointDefinition, CheckpointResult, Evidence, Finding, Item, Result, SessionContext, Summary, Workpaper } from './types.js';
-const sourceText = (v: string) => v.normalize('NFC').replace(/\s+/gu, '');
+const sourceText = (v: string) =>
+    v
+        .normalize('NFC')
+        .replace(/(?<=\d),(?=\d{3}(?!\d))/gu, '')
+        .replace(/\s+/gu, '');
 function quoteInSource(quote: string, values: string[]): boolean {
     const parts = quote.split(/(?:…+|\.{3,}|[|｜])/u).map(sourceText).filter(Boolean);
     return parts.length > 0 && parts.every(part => values.some(value => sourceText(value).includes(part)));
@@ -320,7 +324,11 @@ export class AuditService {
             try { out.push(summaryFrom(await this.getSummary(run.sessionId), run)); }
             catch (e) {
                 if (e instanceof AuditError && e.code === 'NOT_FOUND') out.push({ sessionId: run.sessionId, projectName: run.name || basename(run.workspace), workspace: run.workspace, auditee: '', createdAt: run.createdAt, updatedAt: run.updatedAt, itemCount: 0, recordCount: 0, workpaperCount: 0, revision: 0, status: run.status, errorCount: run.errorCount });
-                else warnings.push(`审计 ${run.name || run.sessionId} 成果无法读取：${e instanceof Error ? e.message : String(e)}`);
+                else {
+                    const msg = `审计 ${run.name || run.sessionId} 成果无法读取：${e instanceof Error ? e.message : String(e)}`;
+                    const wsSan = this.runs?.workspaceRootForSanitize?.();
+                    warnings.push(wsSan ? sanitizePathWarning(msg, [wsSan, this.root]) : msg);
+                }
             }
         }
         for (const entry of entries.filter(e => e.isDirectory())) {
@@ -350,7 +358,9 @@ export class AuditService {
                 out.push(summaryFrom(parsedSummary));
             }
             catch (e) {
-                warnings.push(`有一份本机成果无法读取（${entry.name}）：${e instanceof Error ? e.message : String(e)}；其余成果不受影响。`);
+                const msg = `有一份本机成果无法读取（${entry.name}）：${e instanceof Error ? e.message : String(e)}；其余成果不受影响。`;
+                const wsSan = this.runs?.workspaceRootForSanitize?.();
+                warnings.push(wsSan ? sanitizePathWarning(msg, [wsSan, this.root]) : msg);
             }
         }
         for (const key of this.resultSummaryCache.keys()) {
@@ -544,6 +554,18 @@ export class AuditService {
             return record;
         });
     }
+    async writeRecordWithGuidance(ctx: SessionContext, value: unknown): Promise<AuditRecord & { auditProgress?: ReturnType<typeof buildAuditProgress>; advisories?: string[] }> {
+        const record = await this.writeRecord(ctx, value);
+        const result = await this.get(ctx.sessionId).catch(() => null);
+        const refs = await this.referencesFor(ctx.sessionId).catch(() => this.references);
+        const advisories = buildRecordAdvisories(record, refs);
+        const auditProgress = result ? buildAuditProgress(result) : undefined;
+        return {
+            ...record,
+            ...(auditProgress ? { auditProgress } : {}),
+            ...(advisories.length ? { advisories } : {}),
+        };
+    }
     async finish(ctx: SessionContext): Promise<{
         result: Result;
         warnings: string[];
@@ -731,6 +753,40 @@ export function qualityWarnings(r: Result): string[] {
             warnings.push(`${rec.index} 建议改用具体事实描述`);
     }
     return warnings;
+}
+export function buildAuditProgress(r: Result): {
+    recordedCount: number;
+    totalItems: number;
+    remainingCount: number;
+    remainingItems: { id: string; title: string; source: string }[];
+} {
+    const recordedIds = new Set(r.records.map(rec => rec.itemId));
+    const remaining = r.items.filter(item => !recordedIds.has(item.id));
+    return {
+        recordedCount: r.records.length,
+        totalItems: r.items.length,
+        remainingCount: remaining.length,
+        remainingItems: remaining.slice(0, 8).map(item => ({ id: item.id, title: item.title, source: item.source })),
+    };
+}
+export function buildRecordAdvisories(record: AuditRecord, references?: References): string[] {
+    const advisories: string[] = [];
+    const unresolvedRe = /(?:待核实|尚未核实|无法确认|尚不能确认|待补充|未能确认|尚不明确)/u;
+    if (record.outcome === 'no_issue' && unresolvedRe.test(record.body)) {
+        advisories.push('自检提示：本事项 outcome 为 no_issue（未发现问题），但记录正文中含有“待核实/无法确认”等未闭合表述；若关键判断前提尚未闭合，可核对是否应调整为 insufficient（如仅为不影响结论的旁支说明可忽略）。');
+    }
+    for (const [idx, f] of record.findings.entries()) {
+        if (f.kind === 'confirmed' && unresolvedRe.test(f.body)) {
+            advisories.push(`自检提示：findings[${idx}] 标记为 confirmed（已确认问题），但问题描述中含有待核/无法确认表述；请确认已证差异与未闭合前提是否已清晰切分（未闭合部分可单独拆为 insufficient）。`);
+        }
+        if (f.kind === 'confirmed' && !f.classificationId && (references?.classifications.length ?? 0) > 0) {
+            advisories.push(`自检提示：findings[${idx}] 已确认问题尚未填写三级问题分类 classificationId；可调用 audit_reference(kind="classification") 检索匹配，若本轮参考库确无适用分类可保持留空。`);
+        }
+        if (f.kind === 'confirmed' && !f.suggestion.trim()) {
+            advisories.push(`自检提示：findings[${idx}] 已确认问题尚未填写审计建议 suggestion；建议针对已证差异补充核减、整改或补签建议。`);
+        }
+    }
+    return advisories;
 }
 /** Completion is row/identity coverage, not a count that extra or duplicate records can satisfy. */
 export function auditCoverageComplete(r: Result): boolean {

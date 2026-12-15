@@ -25,7 +25,7 @@
  *   singleWorkspace:boolean, sharedServiceEnabled:boolean, sharedBootstrap:any|null,
  *   libraryAvailable:boolean|null, libraryPicker:{ mode:LibraryPickerMode }|null,
  *   processFilter:'all'|'issue'|'insufficient'|'blocked'|'no_issue'|'pending', processQuery:string, processPage:number,
- *   supplementOpen:boolean, supplementFiles:StagedAuditFile[], start:StartState }} AuditState
+ *   supplementOpen:boolean, supplementFiles:StagedAuditFile[], supplementNote:string, start:StartState }} AuditState
  */
 
 /** @returns {AuditState} */
@@ -43,7 +43,7 @@ export function createInitialState() {
     singleWorkspace: false, sharedServiceEnabled: false, sharedBootstrap: null,
     libraryAvailable: null, libraryPicker: null,
     processFilter: 'all', processQuery: '', processPage: 0,
-    supplementOpen: false, supplementFiles: [],
+    supplementOpen: false, supplementFiles: [], supplementNote: '',
     start: {
       target: 'new', name: '', library: null, sharedChecklistId: '', packages: [], model: null,
       scopeMode: 'all', selectedSources: [], scopeFilter: '', checklistPreview: null,
@@ -73,7 +73,7 @@ export function taskOpenPatch(sessionId, context) {
     page: 'results', view: context.view, wordKind: context.wordKind, wordVersion: context.wordVersion || '',
     sessionId, run: null, live: null, result: null, checklists: [], checklistWarnings: [],
     wordDirty: false, documentMeta: null, nativeSessionError: '', preview: null, libraryPicker: null,
-    processFilter: 'all', processQuery: '', processPage: 0, supplementOpen: false, supplementFiles: [],
+    processFilter: 'all', processQuery: '', processPage: 0, supplementOpen: false, supplementFiles: [], supplementNote: '',
     error: '', notice: '',
   };
 }
@@ -86,7 +86,7 @@ export function clearTaskPatch(page) {
   return {
     page, sessionId: null, run: null, live: null, result: null, checklists: [], checklistWarnings: [],
     preview: null, libraryPicker: null, wordVersion: '', exported: null, warnings: [], nativeSessionError: '', wordDirty: false,
-    processFilter: 'all', processQuery: '', processPage: 0, supplementOpen: false, supplementFiles: [],
+    processFilter: 'all', processQuery: '', processPage: 0, supplementOpen: false, supplementFiles: [], supplementNote: '',
   };
 }
 

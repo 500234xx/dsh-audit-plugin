@@ -255,6 +255,12 @@ export class DocumentReader {
         const sheets = selected ? [selected] : grid.sheets;
         const offset = int(o.offset, 0, 2000000), length = int(o.length, 800, 2500, 1);
         const all = sheets.flatMap(s => s.cells.map(cell => ({ sheet: s.name, ...cell })));
+        const headerEnd = new Map(grid.sheets.map(sheet => {
+            const bottoms = sheet.merges.map(range => /^(?:[A-Z]+)(\d+):(?:[A-Z]+)(\d+)$/i.exec(range)).filter((m): m is RegExpExecArray => Boolean(m)).filter(m => Number(m[1]) <= 5 && Number(m[2]) <= 10).map(m => Number(m[2]));
+            return [sheet.name, bottoms.length ? Math.max(...bottoms) : Math.min(2, Math.max(1, sheet.cells.length ? 2 : 1))] as const;
+        }));
+        const collectHeadersFor = (sheetNames: ReadonlySet<string>) =>
+            all.filter(c => sheetNames.has(c.sheet) && Number(/\d+/.exec(c.ref)?.[0] ?? 0) <= (headerEnd.get(c.sheet) ?? 1) && String(c.display || (c.value === null ? '' : c.value)).trim() !== '');
         const query = o.query?.trim();
         if (query) {
             const needle = query.toLocaleLowerCase('zh-CN');
@@ -268,14 +274,13 @@ export class DocumentReader {
             const rows = [...hitRows.values()].sort((a, b) => a.sheet.localeCompare(b.sheet, 'zh-CN') || a.row - b.row);
             const pageRows = rows.slice(offset, offset + Math.min(length, 100));
             const matchedSheets = new Set(pageRows.map(hit => hit.sheet));
-            const headerEnd = new Map(grid.sheets.map(sheet => {
-                const bottoms = sheet.merges.map(range => /^(?:[A-Z]+)(\d+):(?:[A-Z]+)(\d+)$/i.exec(range)).filter((m): m is RegExpExecArray => Boolean(m)).filter(m => Number(m[1]) <= 5 && Number(m[2]) <= 10).map(m => Number(m[2]));
-                return [sheet.name, bottoms.length ? Math.max(...bottoms) : 1] as const;
-            }));
-            const headerCells = all.filter(c => matchedSheets.has(c.sheet) && Number(/\d+/.exec(c.ref)?.[0] ?? 0) <= (headerEnd.get(c.sheet) ?? 1) && String(c.display || (c.value === null ? '' : c.value)).trim() !== '');
-            return { locator: `工作簿查询“${query}”`, query, matches: pageRows.map(hit => ({ sheet: hit.sheet, row: hit.row, cells: all.filter(c => c.sheet === hit.sheet && Number(/\d+/.exec(c.ref)?.[0] ?? 0) === hit.row) })), headerCells, matchRows: rows.length, nextOffset: offset + pageRows.length < rows.length ? offset + pageRows.length : null, sheets: grid.sheets.map(s => ({ name: s.name, cellCount: s.cells.length, merges: s.merges })), note: 'query只在当前工作簿原始单元格值/显示值中定位匹配行；headerCells同时返回命中工作表前5行非空表头，结合单元格ref和merges解释列义。不建立索引、不推断未命中含义；公式只读取已保存缓存值。' };
+            const headerCells = collectHeadersFor(matchedSheets);
+            return { locator: `工作簿查询“${query}”`, query, matches: pageRows.map(hit => ({ sheet: hit.sheet, row: hit.row, cells: all.filter(c => c.sheet === hit.sheet && Number(/\d+/.exec(c.ref)?.[0] ?? 0) === hit.row) })), headerCells, matchRows: rows.length, nextOffset: offset + pageRows.length < rows.length ? offset + pageRows.length : null, sheets: grid.sheets.map(s => ({ name: s.name, cellCount: s.cells.length, merges: s.merges })), note: 'query只在当前工作簿原始单元格值/显示值中定位匹配行；headerCells同时返回命中工作表顶部非空表头，结合单元格ref和merges解释列义。不建立索引、不推断未命中含义；公式只读取已保存缓存值。' };
         }
-        return { locator: o.sheet ?? '工作簿', sheets: grid.sheets.map(s => ({ name: s.name, cellCount: s.cells.length, merges: s.merges })), cells: all.slice(offset, offset + length), totalCells: all.length, nextOffset: offset + length < all.length ? offset + length : null, note: '公式只读取已保存的缓存值，不重新计算；cachedMissing=true表示缓存缺失，不得当作0。合并单元格只在左上角有值。' };
+        const pageCells = all.slice(offset, offset + length);
+        const activeSheets = new Set(pageCells.length ? pageCells.map(c => c.sheet) : sheets.map(s => s.name));
+        const headerCells = collectHeadersFor(activeSheets);
+        return { locator: o.sheet ?? '工作簿', sheets: grid.sheets.map(s => ({ name: s.name, cellCount: s.cells.length, merges: s.merges })), headerCells, cells: pageCells, totalCells: all.length, nextOffset: offset + length < all.length ? offset + length : null, note: 'headerCells随分页始终保留当前工作表顶部表头以防跨页列义错位；公式只读取已保存的缓存值，不重新计算；cachedMissing=true表示缓存缺失，不得当作0。合并单元格只在左上角有值。' };
     }
     private async pdf(workspace: string, path: string, o: ReadOptions, signal?: AbortSignal): Promise<PageResult> {
         const canvas = await bundled('@napi-rs/canvas');

@@ -1,6 +1,6 @@
 {
   "name": "@dsh-audit/desktop-plugin",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "private": true,
   "type": "module",
   "description": "项目全过程智能审计（DSH Web + 桌面双端同源）：防幻觉读取回执核查、公共标准事项库、全格式与扫描件 OCR 解析、原文定位预览及 Univer 受控版本锁 Word 记录底稿。",
@@ -36,7 +36,7 @@
     "./presets/audit-desktop/cordis.patch.yml": "./presets/audit-desktop/cordis.patch.yml"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/build-client.mjs",
+    "build": "node -e \"import('node:fs').then(f=>f.rmSync('lib',{recursive:true,force:true}))\" && tsc -p tsconfig.json && node scripts/build-client.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "components:build": "mvn -B -f components/ofdrw-renderer/pom.xml package -DskipTests",
     "pack:source": "node scripts/pack-source.mjs",

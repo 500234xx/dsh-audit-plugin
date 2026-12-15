@@ -43,7 +43,7 @@ flowchart LR
 
     subgraph HostEngine["个人实例容器 / 桌面本机宿主（src/ → lib/plugin.js + lib/scope.js）"]
         API_H["plugin.ts Connection Fetch 相对路由<br/>/api/audit-desktop/{data,document,download,evidence-file}"]
-        CORE["core/{service,runs,launches,checklist,references,exporter,ledger}.ts<br/>写锁顺序(exporter→service→runs→launches) + 回执强校验 + 母版与台账渲染"]
+        CORE["core/{service,runs,launches,checklist,references,compute,exporter,ledger}.ts<br/>写锁顺序(exporter→service→runs→launches) + 回执强校验/精确复算 + 母版与台账渲染"]
         IO_H["io/{archive,office,pdf,excel,ofd,process}.ts<br/>DSH_DOC_RUNTIME_DIR(/opt/dsh-runtime) 或随包 win32-x64 离线运行时"]
         SCLIENT["core/shared-client.ts<br/>内网只读同步公共参考库与标准事项库字节"]
     end
@@ -109,7 +109,7 @@ flowchart TB
     subgraph Gates["仓库统一自动化硬门禁（python tools/verify.py fast --strict）"]
         G1["青衡 UI 与主题门禁（tools/ui-lint.mjs）<br/>0 Emoji · 0 硬编码色值 · 0 dashed 虚线框 · 浅色/深色双主题令牌齐全"]
         G2["仓库卫生与合规门禁（tools/repo-check.py + check-agents-docs）<br/>R1 零个人路径 · R2 相对链接全通 · R3 零废弃接口 · R4 ADR 元数据 · R5 P-CHECK-1~6 · R6 手册 .docx 同源同步"]
-        G3["全链路确定性回归（pytest + npm run verify）<br/>公共素材 RBAC/乐观锁/实名日志 + 44 项宿主与前端双端契约测试"]
+        G3["全链路确定性回归（pytest + npm run verify）<br/>公共素材 RBAC/乐观锁/实名日志 + 49 项双端构建与契约门禁"]
     end
 
     Onboarding --> Gates

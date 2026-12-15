@@ -12,6 +12,7 @@ import { join, basename, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdir, readFile, writeFile, stat, lstat, realpath } from 'node:fs/promises';
 import { AuditService, normalizeRegistrationItems, qualityWarnings } from './core/service.js';
+import { aggregateWorkbookRange, evaluateAuditExpression } from './core/compute.js';
 import { References } from './core/references.js';
 import { SharedAssetsClient } from './core/shared-client.js';
 import { WordExporter } from './core/exporter.js';
@@ -21,7 +22,7 @@ import { RunStore, auditWorkspaceRoots, type Run, type RunRequest } from './core
 import { LaunchStore, recoverLaunch, declaredChecklistPaths, requestWasAccepted, type Launch } from './core/launches.js';
 import { captureChecklist, checklistFromWorkbook, bindChecklistItems, itemsFromChecklists, selectedChecklistSources, freezeChecklistScope, validateChecklistScope, type ChecklistSnapshot } from './core/checklist.js';
 import { DocumentReader, type ReadOptions } from './io/reader.js';
-import { runtimePaths, scratch } from './io/process.js';
+import { officeConvert, runtimePaths, scratch } from './io/process.js';
 import { extractArchive } from './io/archives.js';
 import type { Item, SessionContext } from './core/types.js';
 export interface Config {
@@ -622,6 +623,42 @@ export class AuditDesktop extends Service {
         const target = request ? { ...request, ...(request.path ? { path: normalize(request.path) } : {}), ...(request.directory ? { directory: normalize(request.directory) } : {}) } : undefined;
         await this.runs.recordError(ctx.sessionId, { operation, code, message: local ? message : (path ? `${message}（请求路径：${path}）` : message), ...(local ? { path: local } : {}), ...(itemId ? { itemId } : {}), ...(target ? { request: target } : {}) });
     }
+    async compute(
+        ctx: SessionContext,
+        options: { expression?: string; baseline?: number; path?: string; sheet?: string; range?: string },
+        signal?: AbortSignal,
+    ): Promise<unknown> {
+        const hasExpr = typeof options.expression === 'string' && options.expression.trim().length > 0;
+        const hasRange = typeof options.path === 'string' && options.path.trim().length > 0;
+        if (!hasExpr && !hasRange) {
+            throw new AuditError('INVALID_INPUT', 'audit_compute 请至少提供 expression（数学算式）或 path+range（Excel工作表区间）');
+        }
+        const out: Record<string, unknown> = {};
+        if (hasExpr) {
+            out.formula = evaluateAuditExpression(options.expression!, options.baseline);
+        }
+        if (hasRange) {
+            const rangeStr = text(options.range, '单元格范围', true, 200);
+            const local = await this.sourceSnapshot(ctx, options.path!);
+            const run = await this.runs.read(ctx.sessionId);
+            const absolute = await existingInside(run.workspace, local);
+            const ext = extname(absolute).toLowerCase();
+            if (!['.xlsx', '.xls'].includes(ext)) {
+                throw new AuditError('INVALID_INPUT', 'audit_compute 的工作表区间聚合仅支持 .xlsx 或 .xls 工作簿');
+            }
+            const rawBytes = await readFile(absolute);
+            const isOle = rawBytes.subarray(0, 8).equals(Buffer.from('d0cf11e0a1b11ae1', 'hex'));
+            const xlsxBytes = ext === '.xls' || isOle
+                ? await scratch(async work => readFile(await officeConvert(this.reader.runtime, absolute, 'xlsx', work, signal)))
+                : rawBytes;
+            out.sheetRange = await aggregateWorkbookRange(xlsxBytes, {
+                path: local,
+                sheet: options.sheet,
+                range: rangeStr,
+            });
+        }
+        return out;
+    }
     async list(ctx: SessionContext, options: { directory?: string; query?: string; offset?: number; limit?: number } = {}): Promise<unknown> {
         const run = await this.ensureRun(ctx);
         let directory = options.directory;
@@ -918,7 +955,15 @@ export class AuditDesktop extends Service {
                     return json(await this.list(ctx, { directory: url.searchParams.get('directory') ?? undefined, offset: numericParam(url.searchParams.get('offset'), 0, 1000000), limit: numericParam(url.searchParams.get('limit'), 300, 1000, 1) }));
                 }
                 if (action === 'get') {
-                    const result = await this.service.get(text(url.searchParams.get('session'), 'session', true));
+                    const sid = text(url.searchParams.get('session'), 'session', true);
+                    if (url.searchParams.get('allowEmpty') === '1') {
+                        const result = await this.service.get(sid).catch(error => {
+                            if (error instanceof AuditError && error.code === 'NOT_FOUND') return null;
+                            throw error;
+                        });
+                        return json({ result, warnings: result ? qualityWarnings(result) : [] });
+                    }
+                    const result = await this.service.get(sid);
                     return json({ result, warnings: qualityWarnings(result) });
                 }
                 if(action==='documentVersions'){

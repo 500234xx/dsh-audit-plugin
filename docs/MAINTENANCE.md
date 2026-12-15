@@ -1,6 +1,6 @@
 # 审计场景源码维护与验证分层
 
-本仓库（`dsh-audit-plugin`）是 **「项目全过程智能审计」** 的唯一权威源码仓，一套源码同时产出 **DSH 内网多用户平台全栈一体包（`dsh-web-audit`）** 与 **DSH Desktop 桌面离线插件包（`@dsh-audit/desktop-plugin`）**，统一对齐 `@deepseek-ai/dsh@0.2.2-rc.2`（当前版本 `0.7.4`）。完整场景介绍见 [docs/scenario-overview.md](scenario-overview.md)，权威行为契约见 [docs/specs/audit.md](specs/audit.md)。
+本仓库（`dsh-audit-plugin`）是 **「项目全过程智能审计」** 的唯一权威源码仓，一套源码同时产出 **DSH 内网多用户平台全栈一体包（`dsh-web-audit`）** 与 **DSH Desktop 桌面离线插件包（`@dsh-audit/desktop-plugin`）**，统一对齐 `@deepseek-ai/dsh@0.2.2-rc.2`（当前版本 `0.7.5`）。完整场景介绍见 [docs/scenario-overview.md](scenario-overview.md)，权威行为契约见 [docs/specs/audit.md](specs/audit.md)。
 
 ## 源码模块地图
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | 工作台界面、事项子集预览、补充续审、原文弹窗与 Univer Word 改稿 | `src/client/`（`client.js`、`urls.js`、`state.js`、`audit-process.js`、`library-picker.js`、`evidence-preview.js`、`audit-word-editor.js`、`references.js`、`audit-ui.css`） |
 | 审计提示词、「项目审计专员」原生预设与内置技能 | `src/skill.ts`、`src/scope.ts`、`presets/audit-desktop/cordis.patch.yml` |
-| 宿主路由、事项范围冻结、回执强校验、三表核查台账与回收站衔接 | `src/plugin.ts`、`src/core/`（`service.ts`、`runs.ts`、`launches.ts`、`checklist.ts`、`ledger.ts`、`references.ts`、`shared-client.ts`） |
+| 宿主路由、事项范围冻结、回执强校验、确定性复算、三表核查台账与回收站自愈 | `src/plugin.ts`、`src/core/`（`service.ts`、`compute.ts`、`runs.ts`、`launches.ts`、`checklist.ts`、`ledger.ts`、`references.ts`、`shared-client.ts`） |
 | 多格式文档解析、开放网关扫描件 OCR 联动与 Word/Excel 成稿 | `src/io/`（`archives.ts`、`ooxml.ts`、`xlsx-writer.ts`、`reader.ts`、`open-ocr.ts`、`process.ts`）、`src/core/exporter.ts`、`assets/templates/` |
 | Web 公共素材托管微后端（标准事项库、政策库、问题分类与审计管理员） | `service/app.py`、`tests/service/` |
 | 跨平台纯 Java 17 OFD 签章版式渲染器 | `components/ofdrw-renderer/` → `assets/ofd/ofdrw-renderer.jar` |
@@ -25,7 +25,7 @@
    - 青衡 2.0 UI 规范静态门禁（`node tools/ui-lint.mjs src/client`：零 Emoji、零硬编码色值、零虚线框、浅/深双主题令牌完备）；
    - 仓库防漂移与安全红线巡检（`python tools/repo-check.py --strict`：`R1~R6` 路径脱敏、相对链接连通、无废弃接口、ADR 元数据、`P-CHECK-1~6` 结构契约及 `.md/.docx` 同源手册同步校验）；
    - 公共素材服务 `pytest` RBAC / 乐观锁 / 实名日志测试；
-   - 44 项宿主与前端双端契约回归测试（`npm run verify`）及 Web `.tgz` 打包体积与兼容性校验。
+   - 49 项双端构建与契约门禁（`npm run verify`，含 45 项宿主与前端回归脚本）及 Web `.tgz` 打包体积与兼容性校验。
 2. **第二步 · 独立子智能体双盲审查（`>=3` 文件或功能/界面重构自动触发）**：
    自动调用 `code-review` 派发零历史上下文的独立只读 Subagent，对照规格与全局「六维代码与产品表面洁净度规范」（僵尸文件、死导出、废弃兼容分支、同仓重复轮子、死依赖、交互双入口/同域重叠能力/黑盒状态点/私货设置槽位）盲审 `git diff`，清零全部「必须改」。
 3. **第三步 · 动作级真栈浏览器闭环走查**：

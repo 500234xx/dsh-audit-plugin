@@ -47,7 +47,7 @@ export default class AuditScope extends Service {
                         return JSON.stringify(result);
                     }
                     catch (error) {
-                        if (name !== 'audit_read' && name !== 'audit_unpack' && name !== 'audit_list') { try { await runtime.reportError(ctxOf(exec), name, error, typeof args.path === 'string' ? args.path : undefined, name === 'audit_record' && typeof args.itemId === 'string' && args.itemId.trim() ? args.itemId.trim() : undefined); } catch { /* original tool error remains authoritative */ } }
+                        if (name !== 'audit_read' && name !== 'audit_unpack' && name !== 'audit_list' && name !== 'audit_compute') { try { await runtime.reportError(ctxOf(exec), name, error, typeof args.path === 'string' ? args.path : undefined, name === 'audit_record' && typeof args.itemId === 'string' && args.itemId.trim() ? args.itemId.trim() : undefined); } catch { /* original tool error remains authoritative */ } }
                         if (exec.signal?.aborted) { try { await runtime.runs.update(ctxOf(exec).sessionId, { status: 'cancelled' }, run => currentTurn() && (run.status === 'running' || run.status === 'preparing')); } catch { /* preserve original cancellation */ } }
                         else if (name === 'audit_finish') { try { await runtime.runs.update(ctxOf(exec).sessionId, { status: 'failed' }, run => currentTurn() && (run.status === 'running' || run.status === 'preparing' || run.status === 'completed')); } catch { /* preserve original finish error */ } }
                         throw error;
@@ -76,6 +76,13 @@ export default class AuditScope extends Service {
             await runtime.ensureRun(ctxOf(e));
             const refs = await runtime.service.referencesFor(ctxOf(e).sessionId);
             return a.id ? (a.kind === 'policy' ? refs.policy(a.id) : refs.classification(a.id)) : refs.search(a.kind, a.query ?? '', 12, int(a.offset, 0, 100000));
+        });
+        register('audit_compute', '可选确定性算术复算与Excel工作表区间数值聚合辅助工具，用于精确计算金额合计、含税/不含税换算、预留比例、差额与超支幅度，消除心算误差。expression支持+ - * / ( )、百分比%及sum/avg/min/max/abs/round/diff/ratio/tax_excl/tax_incl（算式内数字勿带千分位逗号，如585000*3%或tax_excl(585000,9%)），可选填baseline自动输出差额与偏差百分比；或提供path+sheet+range（如E3:E20，注意避开原表合计行防翻倍）对工作簿区间求精确合计。只读辅助，不替代audit_read读取回执及条款适用性判断。', {
+            expression: { type: 'string' }, baseline: { type: 'number' },
+            path: { type: 'string' }, sheet: { type: 'string' }, range: { type: 'string' }
+        }, async (a, e) => {
+            if (typeof runtime.compute !== 'function') throw new AuditError('UNAVAILABLE', '当前运行实例未启用复算组件');
+            return runtime.compute(ctxOf(e), { expression: a.expression, baseline: a.baseline, path: a.path, sheet: a.sheet, range: a.range }, e.signal);
         });
         const textOrList = { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] } as const;
         register('audit_begin', '登记本轮准备执行的审计事项。直接填写project和items，不把整份清单包进data字符串。有本轮Excel事项库时，按ID、原名称和source选择原行，系统回填明确表头字段；来源或表头歧义会报错。source填写已返回的文件、sheet和单行范围。返回登记与已有成果概要；核查定义须用audit_checkpoints分页读取，政策和分类通过audit_reference查询本轮冻结依据。', {
@@ -185,7 +192,9 @@ export default class AuditScope extends Service {
                     if (typeof imagePath === 'string') visualReads.push({ imagePath, callId: call.callId });
                 } catch { /* malformed native call cannot establish visual provenance */ }
             }
-            return runtime.service.writeRecord({ ...ctxOf(e), visualReads }, a);
+            return typeof runtime.service.writeRecordWithGuidance === 'function'
+                ? runtime.service.writeRecordWithGuidance({ ...ctxOf(e), visualReads }, a)
+                : runtime.service.writeRecord({ ...ctxOf(e), visualReads }, a);
         }, false);
         register('audit_finish', '保存核查成果并返回工作台入口。具有原Excel核查点的新任务须全部事项已登记结果且无pending/blocked，读取受阻先处理或保留当前记录继续；缺证可形成明确待补结论。每个有confirmed问题的事项形成自己的底稿，不跨事项归并。不要在回复中重新生成另一份版本。', {}, async (_a, e, currentTurn) => {
             const ctx = ctxOf(e);

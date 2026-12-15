@@ -34,6 +34,7 @@ const sourceCases = [
     'client-check', 'audit-navigation-check', 'audit-process-ui-check', 'audit-task-delete-check', 'audit-word-editor-check',
     'runtime-flow-check', 'unified-contract-recovery-check', 'unified-service-check', 'windows-core-smoke',
     'task-deletion-check', 'task-document-delete-check', 'native-upload-contract-check', 'web-package-and-shared-check',
+    'accuracy-and-selfheal-check',
   ].map(name => [name, [...(['read-recovery-check', 'native-visual-errors-check', 'checkpoint-evidence-check', 'pdf-assets-check'].includes(name) ? ['--experimental-transform-types'] : []), 'scripts/' + name + '.mjs']]),
   ['upload-import-check', ['scripts/upload-import-check.mjs']],
   ['modular-native-dependency-structure', ['scripts/modular-compaction-check.mjs', '--structure-only']],

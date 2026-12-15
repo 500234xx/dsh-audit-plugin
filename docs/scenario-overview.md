@@ -1,6 +1,6 @@
 # 项目全过程智能审计场景全景详解
 
-> **对应版本**：`v0.7.4` ｜ **适用宿主**：DSH 内网多用户平台（「渝电小信」V3）& DSH Desktop 桌面客户端（`@deepseek-ai/dsh@0.2.2-rc.2`）
+> **对应版本**：`v0.7.5` ｜ **适用宿主**：DSH 内网多用户平台（「渝电小信」V3）& DSH Desktop 桌面客户端（`@deepseek-ai/dsh@0.2.2-rc.2`）
 
 本文档面向业务归口部门、审计实务人员、平台运维及场景研发团队，完整介绍当前仓库中 **「项目全过程智能审计」** 场景的真实设计逻辑、业务闭环、防幻觉技术机制、双端同源架构与数据安全边界。工程契约与准入红线核验表另见 [docs/specs/audit.md](specs/audit.md)，五维架构图另见 [docs/architecture.md](architecture.md)。
 
@@ -33,7 +33,7 @@
 
 ### 2.2 三种同源入口（共享同一内核与同一资料库目录）
 
-无论审计员习惯可视化表单操作、自然语言对话还是外部系统集成，底层均驱动同一个原生数字员工预设 **`项目审计专员`（`audit-desktop`）** 与同一套 10 项宿主核查工具：
+无论审计员习惯可视化表单操作、自然语言对话还是外部系统集成，底层均驱动同一个原生数字员工预设 **`项目审计专员`（`audit-desktop`）** 与同一套 11 项宿主核查工具：
 
 1. **左侧主导航「项目全过程智能审计」全屏工作台（主力推荐）**
    - **发起审计**：三步引导式选件——① 选择或新建审计项目及思考/极速模型，支持一键 **`下载空白事项表模板 (.xlsx)`**；② 选择审计事项库 Excel（一键下拉选用**公共标准事项库模板**、从本地上传或**从个人资料库多级目录树选取**），选表后即时解析工作表与核查点数量，支持 **`整表全审`** 或勾选 **`自选核查子集`**；③ 分批添加送审资料包（`.zip/.rar/.7z/.tar.gz` 或散件单据），确认无误后点击 **`开始智能取证核查`**。
@@ -46,20 +46,20 @@
 
 ---
 
-## 三、全流程六阶段闭环与 10 个确定性核查工具
+## 三、全流程六阶段闭环与 11 个确定性核查工具
 
-为防止大模型走捷径作弊，`audit-desktop` 预设在插件树中**显式移除了通用 `tool-bash` 与文件任意写入工具**，仅向模型开放 `read_image`（原生视觉看图）、`tool-skill` 与以下 **10 个进程内强校验审计工具**（定义于 [src/scope.ts](../src/scope.ts)）：
+为防止大模型走捷径作弊，`audit-desktop` 预设在插件树中**显式移除了通用 `tool-bash` 与文件任意写入工具**，仅向模型开放 `read_image`（原生视觉看图）、`tool-skill` 与以下 **11 个进程内强校验审计工具**（定义于 [src/scope.ts](../src/scope.ts)）：
 
 ```mermaid
 flowchart LR
     S1["1. 快照导入与解包<br/>audit_import_uploads<br/>audit_unpack"] --> S2["2. 原表范围冻结<br/>audit_begin<br/>audit_checkpoints"]
-    S2 --> S3["3. 目录穷举与逐页取证<br/>audit_list · audit_read<br/>read_image · audit_check_material"]
+    S2 --> S3["3. 目录穷举、逐页取证与精确复算<br/>audit_list · audit_read · audit_compute<br/>read_image · audit_check_material"]
     S3 --> S4["4. 制度与分类匹配<br/>audit_reference"]
     S4 --> S5["5. 回执强校验落库<br/>audit_record"]
     S5 --> S6["6. 完备性门禁与出稿<br/>audit_finish"]
 ```
 
-### 3.1 10 个宿主核查工具职责与防伪约束总表
+### 3.1 11 个宿主核查工具职责与防伪约束总表
 
 | 阶段 | 工具名称 | 核心职责 | 宿主层硬性防伪与容错机制 |
 | --- | --- | --- | --- |
@@ -68,6 +68,7 @@ flowchart LR
 | **候选检索** | `audit_list` | 在本轮独立资料目录子树中分页列举或按文件名片段检索候选材料 | 明确向模型声明“文件名零命中不代表资料缺失”，强制后续配合目录清点与正文读取。 |
 | **深度读取** | `audit_read` | 按物理页码（PDF/OFD/转版 Office）、工作表行列（Excel）或图片页图读取原始内容 | **签发持久化读取回执（`receiptId`）**：记录精确路径、页码/工作表区间与读取内容摘要；`query` 仅作跨页快速定位（`searchOnly`），必须对命中页执行正式读取后方可作为证据引用；`image` 模式生成物理页高清 PNG 后强制要求模型紧接调用 `read_image` 实际查看。 |
 | **漏读清点** | `audit_check_material` | 递归清点目标目录下全部候选文件及本轮已读回执覆盖率 | 即使关键词未命中也返回改名/截断候选与 `unreadCandidates`（未读文件清单），防止模型漏看关键补充协议或签证附件。 |
+| **精确复算** | `audit_compute` | 可选确定性四则/百分比/含税不含税换算/差额偏差求值与工作簿单元格区间数值聚合 | 纯语法树求值（零动态代码执行）；工作表区间聚合自动剥离百分比、日期序列、表头文本及无缓存公式单元格，消除内网中小模型心算误差，不干预业务定性判断。 |
 | **范围冻结** | `audit_begin` | 登记项目元信息并锁定本轮待审事项集合 | 存在事项库 Excel 时，宿主直接从原表物理行解析回填事项字段并切分**程序核查点（Checkpoints）**，丢弃模型自行编造的核查点；同时拍下当期政策依据与三级问题分类的任务级静态快照。 |
 | **核查点分页** | `audit_checkpoints` | 只读分页读取某事项已冻结的原表核查要求全文 | 自动按 `< 5900` 字符预算精准切片长文本要求并提供确定性游标，防止超长事项表撑爆上下文或因历史压缩遗忘细分核查点。 |
 | **依据检索** | `audit_reference` | 在本轮冻结的政策法规库与三级问题分类快照中检索匹配条目 | 引用制度与问题分类必须传入本工具返回的真实 `id`，严禁模型凭训练记忆胡乱编造法规文号；库中无适用条款时明确标为待补充。 |
@@ -152,8 +153,8 @@ flowchart LR
 | --- | --- |
 | `cordis.patch.yml` & `presets/audit-desktop/cordis.patch.yml` | 原生 DSH Bundle 补丁与「项目审计专员」（`audit-desktop`）数字员工预设声明（零私有方言字段） |
 | `src/plugin.ts` | 宿主服务主入口：注册 `/api/audit-desktop/*` 同源相对路由、事项表即时预解析、证据快照直读、补充资料续审与生命周期管理 |
-| `src/scope.ts` & `src/skill.ts` | 10 个确定性审计工具定义、会话事件流视觉回执核验器、审计方法论系统提示词与内置 `audit-project` 技能注册 |
-| `src/core/` | 审计领域核心（`service.ts` 事项与证据强校验、`runs.ts` 任务账本与 `.trash/` 回收站衔接、`checklist.ts` 原表核查点解析与子集冻结、`ledger.ts` 空白模板与三表核查台账生成、`references.ts` 政策与三级分类匹配、`exporter.ts` 标准 Word 母版渲染、`shared-client.ts` 公共素材只读同步与双网关回退） |
+| `src/scope.ts` & `src/skill.ts` | 11 个确定性审计工具定义、会话事件流视觉回执核验器、审计方法论系统提示词与内置 `audit-project` 技能注册 |
+| `src/core/` | 审计领域核心（`service.ts` 事项与证据强校验及自检提示、`compute.ts` 确定性数值复算与工作簿区间聚合、`runs.ts` 任务账本与 `.trash/` 回收站自愈、`checklist.ts` 原表核查点解析与子集冻结、`ledger.ts` 空白模板与三表核查台账生成、`references.ts` 动态 IDF 政策与三级分类匹配、`exporter.ts` 标准 Word 母版渲染、`shared-client.ts` 公共素材只读同步与双网关回退） |
 | `src/io/` | 跨平台文档解析层（`archives.ts`、`ooxml.ts`、`xlsx-writer.ts`、`reader.ts`、`open-ocr.ts` 扫描件 OCR 联动与多页缓存、`process.ts` 运行时探测） |
 | `src/client/` | 青衡 2.0 浅/深双主题自适应前端工作台（`client.js`、`urls.js` 子路径与 Mode A/B 双网关适配、`library-picker.js` 个人资料库目录树选件、`word-editor.js` & `evidence-preview.js` 基于 `@dsh-web/ui` `Univer` 缓冲预览编辑、`references.js` 分角色参考库与审计管理员面板） |
 | `service/app.py` | Web 一体包随附的 FastAPI 公共素材微后端（部署为 `dsh-app-audit`，管理审计管理员名单、公共事项库模板与公共参考库） |
@@ -165,4 +166,4 @@ flowchart LR
 - **极轻量 Web 一体包（`< 1.5 MB`）**：构建期彻底剥离前端重复表格/PDF 引擎与容器无用大体积 JAR，100% 复用底座 `@dsh-web/ui`、`dsh-univer-office`、`/opt/dsh-runtime` 与内网 `verdaccio` 黄金依赖包，秒级完成上传与 `7/7` 离线兼容性预检。
 - **双网关自动回退与门户 HTML 报错净化**：前端与实例宿主自动兼容 `/services/platform/apps/audit`（模式 A）与 `/services/audit`（模式 B）两种底座网关挂载路径；当网关因冷启动或权限拦截返回 `text/html` 页面时，自动提炼为直白中文提示，绝不向界面倾泻原始 HTML 代码。
 - **热挂载未重启安全引导**：新授权应用在尚未重启的在线容器中被动态预载时，自动渲染青衡风格「立即重启工作台启用」一键引导卡，杜绝空指针白屏。
-- **全自动化门禁闭环**：每次提交均由 `python tools/verify.py fast --strict` 串行执行 Python/TS/JS 语法检查、`ui-lint` 零硬编码色值/零 Emoji 检查、`repo-check --strict`（`R1~R6` 路径脱敏、链接有效、接口合规、`.docx` 手册同源同步）、公共服务 RBAC/乐观锁 `pytest` 单测、44 项宿主与前端双端契约回归及 Web `.tgz` 打包体积红线校验。
+- **全自动化门禁闭环**：每次提交均由 `python tools/verify.py fast --strict` 串行执行 Python/TS/JS 语义检查、`ui-lint` 零硬编码色值/零 Emoji 检查、`repo-check --strict`（`R1~R6` 路径脱敏、链接有效、接口合规、`.docx` 手册同源同步）、公共服务 RBAC/乐观锁 `pytest` 单测、49 项双端构建与契约门禁（含 45 项回归脚本）及 Web `.tgz` 打包体积红线校验。
